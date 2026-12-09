@@ -167,3 +167,17 @@ a.ui-list-row:hover, button.ui-list-row:hover { background: var(--rite-surface);
 .ui-bars__bar[aria-pressed="true"] .ui-bars__fill:not([data-zero]) { opacity: 1; }
 .ui-bars__label { position: absolute; bottom: 0; left: 0; right: 0; text-align: center; font-size: 10px; line-height: 16px; color: var(--rite-muted); white-space: nowrap; overflow: hidden; }
 .ui-bars__readout { font-size: 13px; color: var(--rite-text); min-height: 1.3em; }
+
+/* ---------- Radar (Pillar Spider Charts) ---------- */
+.ui-radar { display: block; width: 100%; max-width: 310px; height: auto; margin: 0 auto; overflow: visible; }
+.ui-radar__ring { fill: none; stroke: var(--rite-border); stroke-width: 1; }
+.ui-radar__axis { stroke: var(--rite-hair); stroke-width: 1; }
+.ui-radar__momentum { fill: rgba(212, 168, 83, 0.16); stroke: #d4a853; stroke-width: 1.6; stroke-dasharray: 3 2; }
+.ui-radar__base { fill: rgba(185, 62, 62, 0.28); stroke: var(--rite-accent-light); stroke-width: 2; }
+.ui-radar__spoke { cursor: pointer; outline: none; }
+.ui-radar__hit { fill: transparent; }
+.ui-radar__dot { fill: var(--rite-accent-light); stroke: var(--rite-surface); stroke-width: 1.4; transition: r .15s ease; }
+.ui-radar__spoke.is-selected .ui-radar__dot { fill: #f4d06f; }
+.ui-radar__label { font-size: 10px; fill: var(--rite-muted); font-weight: 500; }
+.ui-radar__score { font-size: 10.5px; fill: var(--rite-text); font-weight: 600; }
+.ui-radar__spoke.is-selected .ui-radar__label { fill: #f4d06f; }

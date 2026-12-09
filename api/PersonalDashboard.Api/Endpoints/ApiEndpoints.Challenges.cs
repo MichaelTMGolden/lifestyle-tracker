@@ -16,8 +16,10 @@ using PersonalDashboard.Api.Schedule;
 
 namespace PersonalDashboard.Api.Endpoints;
 
-public record ChallengeInput(string Name, string Mode, int Target, string? Unit, bool? Strict, DateOnly? StartDate, DateOnly? TargetDate, string? ColorHex);
+public record ChallengeInput(string Name, string Mode, int Target, string? Unit, bool? Strict, DateOnly? StartDate, DateOnly? TargetDate, string? ColorHex, string? Kind = null);
 public record ChallengeDayInput(DateOnly Date);
+/// <summary>Set one day of a Daily challenge. State: done | clean | slip | none (clear the day).</summary>
+public record ChallengeDaySetInput(string State, string? Label = null);
 public record ChallengeIncrementInput(double? Amount, string? Label, DateOnly? Date);
 
 // Challenges.
@@ -48,14 +50,17 @@ public static partial class ApiEndpoints
                 return Results.BadRequest(new { error = "Name and a positive target are required." });
             if (!Enum.TryParse<ChallengeMode>(input.Mode, true, out var mode))
                 return Results.BadRequest(new { error = "Mode must be Daily or Quantity." });
+            var kind = mode == ChallengeMode.Daily ? ChallengeProgress.NormalizeKind(input.Kind) : ChallengeProgress.KindDo;
 
             var c = new Challenge
             {
                 Name = input.Name.Trim(),
                 Mode = mode,
+                Kind = kind,
                 Target = input.Target,
                 Unit = string.IsNullOrWhiteSpace(input.Unit) ? null : input.Unit.Trim(),
-                Strict = mode == ChallengeMode.Daily && (input.Strict ?? false),
+                // An avoid challenge is always a chain: a slip restarts it.
+                Strict = mode == ChallengeMode.Daily && (kind == ChallengeProgress.KindAvoid || (input.Strict ?? false)),
                 StartDate = input.StartDate ?? today,
                 TargetDate = input.TargetDate,
                 ColorHex = input.ColorHex,
@@ -73,7 +78,7 @@ public static partial class ApiEndpoints
             if (!string.IsNullOrWhiteSpace(input.Name)) c.Name = input.Name.Trim();
             if (input.Target > 0) c.Target = input.Target;
             c.Unit = string.IsNullOrWhiteSpace(input.Unit) ? null : input.Unit.Trim();
-            if (c.Mode == ChallengeMode.Daily && input.Strict is bool strict) c.Strict = strict;
+            if (c.Mode == ChallengeMode.Daily && input.Strict is bool strict && !ChallengeProgress.IsAvoid(c)) c.Strict = strict;
             if (input.StartDate is DateOnly sd) c.StartDate = sd;
             c.TargetDate = input.TargetDate;
             if (input.ColorHex is not null) c.ColorHex = input.ColorHex;
@@ -99,6 +104,7 @@ public static partial class ApiEndpoints
             var c = await db.Challenges.Include(x => x.Entries).FirstOrDefaultAsync(x => x.Id == id);
             if (c is null) return Results.NotFound();
             if (c.Mode != ChallengeMode.Daily) return Results.BadRequest(new { error = "Day toggle is only for Daily challenges." });
+            if (ChallengeProgress.IsAvoid(c)) return Results.BadRequest(new { error = "Avoid challenges set days with PUT /challenges/{id}/days/{date}." });
             if (body.Date > today) return Results.BadRequest(new { error = "Can't tick a future day." });
             if (body.Date < c.StartDate) return Results.BadRequest(new { error = "Day is before the challenge start." });
 
@@ -110,6 +116,19 @@ public static partial class ApiEndpoints
             else
                 c.Entries.Add(new ChallengeEntry { ChallengeId = c.Id, Date = body.Date, Amount = 1 });
 
+            ChallengeProgress.ApplyCompletion(c, today, DateTimeOffset.UtcNow);
+            await db.SaveChangesAsync();
+            return Results.Ok(ChallengeProgress.ToDto(c, today));
+        });
+
+        // Daily: set one day to an exact state (back-filling forgotten days included).
+        api.MapPut("/challenges/{id:int}/days/{date}", async (int id, DateOnly date, ChallengeDaySetInput body, AppDbContext db, HttpRequest req) =>
+        {
+            var today = ClientClock.From(req).Today;
+            var c = await db.Challenges.Include(x => x.Entries).FirstOrDefaultAsync(x => x.Id == id);
+            if (c is null) return Results.NotFound();
+            var (ok, error) = SetChallengeDay(c, date, body.State, body.Label, today);
+            if (!ok) return Results.BadRequest(new { error });
             ChallengeProgress.ApplyCompletion(c, today, DateTimeOffset.UtcNow);
             await db.SaveChangesAsync();
             return Results.Ok(ChallengeProgress.ToDto(c, today));
@@ -151,5 +170,28 @@ public static partial class ApiEndpoints
             await db.SaveChangesAsync();
             return c is null ? Results.NoContent() : Results.Ok(ChallengeProgress.ToDto(c, today));
         });
+    }
+
+    /// <summary>
+    /// Sets one day of a Daily challenge to an exact state. "do": done | none.
+    /// "avoid": clean | slip | none; a past day with no slip is already clean, so
+    /// clean removes any slip and only today stores a confirmation.
+    /// </summary>
+    public static (bool Ok, string? Error) SetChallengeDay(Challenge c, DateOnly date, string? state, string? label, DateOnly today)
+    {
+        if (c.Mode != ChallengeMode.Daily) return (false, "Only Daily challenges have days.");
+        if (date > today) return (false, "Can't log a future day.");
+        if (date < c.StartDate) return (false, "Day is before the challenge start.");
+        var s = (state ?? "").Trim().ToLowerInvariant();
+        var avoid = ChallengeProgress.IsAvoid(c);
+        var allowed = avoid ? new[] { "clean", "slip", "none" } : new[] { "done", "none" };
+        if (!allowed.Contains(s)) return (false, $"State must be one of: {string.Join(", ", allowed)}.");
+
+        foreach (var e in c.Entries.Where(e => e.Date == date).ToList()) c.Entries.Remove(e);
+        var note = string.IsNullOrWhiteSpace(label) ? null : label.Trim()[..Math.Min(label.Trim().Length, 80)];
+        if (s == "done") c.Entries.Add(new ChallengeEntry { ChallengeId = c.Id, Date = date, Amount = 1, Label = note });
+        else if (s == "slip") c.Entries.Add(new ChallengeEntry { ChallengeId = c.Id, Date = date, Amount = 0, IsSlip = true, Label = note });
+        else if (s == "clean" && date == today) c.Entries.Add(new ChallengeEntry { ChallengeId = c.Id, Date = date, Amount = 0 });
+        return (true, null);
     }
 }

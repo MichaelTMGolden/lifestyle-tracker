@@ -1,0 +1,189 @@
+// Challenges: things with a finish line. Daily chains ("do it" or "avoid it")
+// shown as beads you don't want to break, counts toward a number, and the ones
+// you've finished. Finishing is what earns XP; individual days don't.
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { api, type Challenge, type ChallengeInput } from '../api'
+import { isRunning, useChallengeCache, useChallenges } from '../challengesData'
+import { Celebration } from '../components/Celebration'
+import { dateKey } from '../dailyPlanning'
+import { fmtCount, fmtDate } from '../lib'
+import { Button, Card, Progress, Sheet, Skeleton, Tabs } from '../ui'
+import { useToast } from '../ui/hooks'
+import { challengeXp } from './habits/levels'
+import { ChainCard, type DayState } from './challenges/ChainCard'
+import { dayName } from '../challengeChain'
+import '../components/Challenges.css'
+import './challenges/challenges.css'
+
+// Celebrate a challenge's finish only once, not on every load.
+const CELEB_KEY = 'pd:challenges-celebrated'
+const loadCelebrated = (): number[] => { try { return JSON.parse(localStorage.getItem(CELEB_KEY) || '[]') } catch { return [] } }
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+export default function ChallengesPage() {
+  const toast = useToast()
+  const challenges = useChallenges()
+  const cache = useChallengeCache()
+  const [adding, setAdding] = useState(false)
+  const [celebrated, setCelebrated] = useState(loadCelebrated)
+  const today = dateKey()
+
+  const all = challenges.data ?? []
+  const running = all.filter(isRunning)
+  const finished = all.filter(c => c.isComplete && !c.archived)
+
+  const failed = (e: unknown) => { toast.show({ message: `Couldn't save: ${message(e)}`, tone: 'error' }); void cache.refetch() }
+
+  const setDay = (c: Challenge) => async (date: string, state: DayState, label?: string | null) => {
+    try {
+      cache.put(await api.setChallengeDay(c.id, date, state, label))
+      if (state === 'slip') toast.show({ message: `${dayName(date, today)} logged as a slip. The chain picks up again the next day.` })
+    } catch (e) { failed(e) }
+  }
+  const remove = (c: Challenge) => {
+    if (!confirm(`Delete the challenge "${c.name}" and all its days? This can't be undone.`)) return
+    api.deleteChallenge(c.id).then(() => cache.drop(c.id), failed)
+  }
+  const create = async (input: ChallengeInput) => {
+    try { cache.put(await api.createChallenge(input)); setAdding(false) } catch (e) { failed(e) }
+  }
+
+  const celebrating = finished.find(c => !celebrated.includes(c.id)) ?? null
+  const markCelebrated = (id: number) => {
+    const ids = [...new Set([...loadCelebrated(), id])]
+    try { localStorage.setItem(CELEB_KEY, JSON.stringify(ids)) } catch { /* private mode */ }
+    setCelebrated(ids)
+  }
+
+  return <div className="cg-page">
+    <header className="cg-head">
+      <div>
+        <h1>Challenges</h1>
+        <p>Don't break the chain.</p>
+      </div>
+      <Button size="sm" variant="quiet" icon="plus" onClick={() => setAdding(true)}>New challenge</Button>
+    </header>
+
+    {challenges.error && <p className="ch-error" role="alert">Couldn't load challenges ({message(challenges.error)}). <Button size="sm" variant="quiet" onClick={() => void challenges.refetch()}>Retry</Button></p>}
+    {challenges.isPending && <div className="ch-grid"><Skeleton height={220} radius={18} /><Skeleton height={220} radius={18} /></div>}
+
+    {!challenges.isPending && <div className="ch-grid">
+      {running.map(c => c.mode === 'Daily'
+        ? <ChainCard key={c.id} c={c} today={today} onSet={setDay(c)} onDelete={() => remove(c)} />
+        : <CountCard key={c.id} c={c} onChange={cache.put} onFail={failed} onDelete={() => remove(c)} />)}
+      {challenges.isSuccess && running.length === 0 && <Card>
+        <p className="ch-muted">Nothing running. Start a chain like “30 days no YouTube”, or a count like “write 100 songs”.</p>
+        <Button size="sm" variant="primary" icon="plus" onClick={() => setAdding(true)}>New challenge</Button>
+      </Card>}
+    </div>}
+
+    {finished.length > 0 && <Card title="Finished" flush>
+      {finished.map(c => <div key={c.id} className="ui-list-row">
+        <span className="cg-finished-star" aria-hidden="true">★</span>
+        <span className="ui-list-row__text">
+          <span className="ui-list-row__title">{c.name}</span>
+          <span className="ui-list-row__meta">{c.mode === 'Quantity' ? `${fmtCount(c.target)} ${c.unit ?? ''}`.trim() : `${c.target} days, unbroken`}{c.completedAt ? ` · ${fmtDate(c.completedAt.slice(0, 10))}` : ''}</span>
+        </span>
+        <Button size="sm" variant="quiet" icon="close" className="ch-danger" aria-label={`Delete ${c.name}`} onClick={() => remove(c)} />
+      </div>)}
+    </Card>}
+
+    <Sheet open={adding} onClose={() => setAdding(false)} title="New challenge" labelledBy="cg-new-title">
+      {adding && <NewChallengeForm onSubmit={input => void create(input)} />}
+    </Sheet>
+
+    {celebrating && !adding && <FinishCelebration key={celebrating.id} c={celebrating} onDone={() => markCelebrated(celebrating.id)} />}
+  </div>
+}
+
+/** The moment a challenge is finished. The close callback is kept stable so the auto-close isn't restarted by re-renders. */
+function FinishCelebration({ c, onDone }: { c: Challenge; onDone: () => void }) {
+  const latest = useRef(onDone)
+  useEffect(() => { latest.current = onDone })
+  const done = useCallback(() => latest.current(), [])
+  return <Celebration eyebrow="Challenge finished" title={c.name}
+    figure={c.mode === 'Quantity' ? fmtCount(c.target) : `${c.target} days`}
+    note={`+${challengeXp([c])} XP · ${c.mode === 'Quantity' ? 'target reached.' : 'chain unbroken.'}`} onDone={done} />
+}
+
+/** A count toward a number ("write 100 songs"): add one at a time, optionally named. */
+function CountCard({ c, onChange, onFail, onDelete }: { c: Challenge; onChange: (c: Challenge) => void; onFail: (e: unknown) => void; onDelete: () => void }) {
+  const [label, setLabel] = useState('')
+  const unit = c.unit || 'done'
+  const add = (e: FormEvent) => {
+    e.preventDefault()
+    api.incrementChallenge(c.id, { amount: 1, label: label.trim() || undefined }).then(r => { onChange(r); setLabel('') }, onFail)
+  }
+  const recent = [...c.entries].reverse()
+  return <Card className="ch-card">
+    <div className="ch-head">
+      <h3>{c.name}</h3>
+      <Button size="sm" variant="quiet" icon="close" className="ch-danger" aria-label={`Delete ${c.name}`} onClick={onDelete} />
+    </div>
+    <div className="cg-headline">
+      <span className="cg-big">{fmtCount(c.total)}<small>{unit}</small></span>
+      <span className="cg-note">heading for {fmtCount(c.target)}</span>
+    </div>
+    <Progress value={c.total} max={c.target} label={`${c.name}: ${fmtCount(c.total)} of ${fmtCount(c.target)}`} />
+    <form className="ch-add" onSubmit={add}>
+      <label className="ui-sr-only" htmlFor={`cg-label-${c.id}`}>Name (optional)</label>
+      <input id={`cg-label-${c.id}`} className="ch-input" placeholder={unit === 'songs' ? 'Song title (optional)' : 'Note (optional)'} value={label} onChange={e => setLabel(e.target.value)} />
+      <Button size="sm" variant="primary" type="submit">Add</Button>
+    </form>
+    {recent.length > 0 && <details className="ch-entries">
+      <summary>Entries <span>{recent.length}</span></summary>
+      <ul>{recent.map(e => <li key={e.id}>
+        <span>{e.label || `+${fmtCount(e.amount)}`}</span>
+        <span className="ch-muted">{fmtDate(e.date)}</span>
+        <Button size="sm" variant="quiet" icon="close" className="ch-danger" aria-label={`Remove ${e.label || 'entry'}`}
+          onClick={() => api.deleteChallengeEntry(e.id).then(onChange, onFail)} />
+      </li>)}</ul>
+    </details>}
+  </Card>
+}
+
+type Kind = 'do' | 'avoid' | 'count'
+const kinds = [{ value: 'do', label: 'Do it' }, { value: 'avoid', label: 'Avoid it' }, { value: 'count', label: 'Count' }] as const
+const LENGTHS = [7, 30, 60, 90]
+
+function NewChallengeForm({ onSubmit }: { onSubmit: (input: ChallengeInput) => void }) {
+  const [kind, setKind] = useState<Kind>('avoid')
+  const [name, setName] = useState('')
+  const [days, setDays] = useState(30)
+  const [target, setTarget] = useState('100')
+  const [unit, setUnit] = useState('')
+  const count = kind === 'count'
+  const goal = count ? parseInt(target, 10) || 0 : days
+  const reward = count ? challengeXp([{ mode: 'Quantity', target: goal, isComplete: true }]) : challengeXp([{ mode: 'Daily', target: days, isComplete: true }])
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!name.trim() || goal <= 0) return
+    onSubmit(count
+      ? { name: name.trim(), mode: 'Quantity', target: goal, unit: unit.trim() || null }
+      : { name: name.trim(), mode: 'Daily', target: days, strict: true, kind: kind === 'avoid' ? 'avoid' : 'do' })
+  }
+  return <form className="ch-form" onSubmit={submit}>
+    <Tabs options={kinds} value={kind} onChange={setKind} label="Kind of challenge" />
+    <p className="ch-muted">{kind === 'avoid'
+      ? <>Every day counts as clean unless you tap <b>I slipped</b>. A slip restarts the chain, but your best run stays on record.</>
+      : kind === 'do' ? 'Tick each day you do it. A missed day restarts the chain.' : 'Add to a running count toward a number.'}</p>
+    <label className="ch-field"><span>Name</span>
+      <input className="ch-input" value={name} onChange={e => setName(e.target.value)} required maxLength={80}
+        placeholder={kind === 'avoid' ? 'e.g. No YouTube' : kind === 'do' ? 'e.g. 10 pull-ups a day' : 'e.g. Write 100 songs'} />
+    </label>
+    {count ? <div className="ch-two">
+      <label className="ch-field"><span>Target</span>
+        <input className="ch-input" type="number" min={1} inputMode="numeric" value={target} onChange={e => setTarget(e.target.value)} />
+      </label>
+      <label className="ch-field"><span>Unit (optional)</span>
+        <input className="ch-input" value={unit} onChange={e => setUnit(e.target.value)} placeholder="songs" />
+      </label>
+    </div> : <div className="ch-field"><span>Length</span>
+      <div className="cg-lengths" role="group" aria-label="Length">
+        {LENGTHS.map(l => <button key={l} type="button" className="cg-length" aria-pressed={days === l} onClick={() => setDays(l)}>{l} days</button>)}
+      </div>
+    </div>}
+    <p className="ch-muted">Finish it{count ? '' : ' unbroken'} for <span className="cg-reward">+{reward} XP</span>.</p>
+    <Button type="submit" variant="primary" block disabled={!name.trim() || goal <= 0}>Start challenge</Button>
+  </form>
+}

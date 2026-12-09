@@ -5,6 +5,7 @@ import Layout from './Layout'
 const pages = {
   today: () => import('./pages/TodayPage'),
   habits: () => import('./pages/HabitsPage'),
+  challenges: () => import('./pages/ChallengesPage'),
   habit: () => import('./pages/HabitPage'),
   stats: () => import('./pages/StatsPage'),
   focus: () => import('./pages/FocusPage'),
@@ -18,6 +19,7 @@ const TodayPage = lazy(pages.today)
 const SchedulePage = lazy(pages.schedule)
 const TasksPage = lazy(pages.plan)
 const HabitsPage = lazy(pages.habits)
+const ChallengesPage = lazy(pages.challenges)
 const HabitPage = lazy(pages.habit)
 const StatsPage = lazy(pages.stats)
 const FocusPage = lazy(pages.focus)
@@ -56,6 +58,7 @@ export default function AppRoutes() {
       <Route path="/connect" element={<Suspense fallback={loading}><ConnectionsPage /></Suspense>} />
       <Route path="/habits" element={<Suspense fallback={loading}><HabitsPage /></Suspense>} />
       <Route path="/habits/:id" element={<Suspense fallback={loading}><HabitPage /></Suspense>} />
+      <Route path="/challenges" element={<Suspense fallback={loading}><ChallengesPage /></Suspense>} />
       <Route path="/focus" element={<Suspense fallback={loading}><FocusPage /></Suspense>} />
       <Route path="/focus/:id" element={<Suspense fallback={loading}><FocusPage /></Suspense>} />
       <Route path="/stats" element={<Suspense fallback={loading}><StatsPage /></Suspense>} />

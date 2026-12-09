@@ -49,6 +49,7 @@ export function TaskRow({ task, busy, onToggle, onOpen, swipe, handle, draggable
   const overdue = !task.completedAt && !!task.dueAt && task.dueAt.slice(0, 10) < today
   const slipped = !task.completedAt && !!task.plannedFor && task.plannedFor < today
   const meta = [
+    task.scope === 'work' ? 'Work' : null,
     task.isPriority && !task.completedAt ? 'Priority' : null,
     task.priority === 1 ? 'High' : task.priority === 3 ? 'Low' : null,
     task.dueAt ? `${overdue ? 'Overdue' : 'Due'} ${readableDate(task.dueAt)}` : null,
@@ -113,8 +114,8 @@ function TaskForm({ task, selectedDay, busy, onCreate, onSave, onDelete, onActio
   onAction: PlanningAction
 }) {
   const [form, setForm] = useState<TodoInput>(task
-    ? { title: task.title, notes: taskNotes(task.notes), priority: task.priority, dueAt: toDateInput(task.dueAt) }
-    : { title: '', notes: '', priority: 2, dueAt: '' })
+    ? { title: task.title, notes: taskNotes(task.notes), priority: task.priority, dueAt: toDateInput(task.dueAt), scope: task.scope ?? 'personal' }
+    : { title: '', notes: '', priority: 2, dueAt: '', scope: 'personal' })
   const today = dateKey()
   const [destination, setDestination] = useState<Destination>(selectedDay === today ? 'today' : 'day')
   const submit = (e: FormEvent) => {
@@ -129,6 +130,16 @@ function TaskForm({ task, selectedDay, busy, onCreate, onSave, onDelete, onActio
     <label className="pl-field"><span>What needs doing?</span>
       <input className="pl-input" value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="A clear next action…" required maxLength={300} />
     </label>
+    <fieldset className="pl-field pl-plan">
+      <legend>Space</legend>
+      <div className="pl-chips">
+        {(['personal', 'work'] as const).map(sc =>
+          <button key={sc} type="button" className={`pl-chip${(form.scope ?? 'personal') === sc ? ' pl-chip--on' : ''}`}
+            aria-pressed={(form.scope ?? 'personal') === sc} onClick={() => setForm({ ...form, scope: sc })}>
+            {sc === 'personal' ? 'Personal' : 'Work'}
+          </button>)}
+      </div>
+    </fieldset>
     {!task && <fieldset className="pl-field pl-plan">
       <legend>Plan for</legend>
       <div className="pl-chips">

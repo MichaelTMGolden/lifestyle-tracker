@@ -3,7 +3,8 @@
 // once saved it folds down to a one-line summary.
 import { useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, type DailyTodo, type Habit, type Todo } from '../../api'
+import { api, type Challenge, type DailyTodo, type Habit, type Todo } from '../../api'
+import { chainOf, isAvoid } from '../../challengeChain'
 import { dailyPlanning, dateKey, nextDateKey } from '../../dailyPlanning'
 import type { PlanningAction } from '../../components/DailyPlanning'
 import { Button } from '../../ui'
@@ -12,7 +13,7 @@ import { useToast } from '../../ui/hooks'
 
 import { EVENING_HOUR, MOODS } from './mood'
 
-export function CheckIn({ openHabits, tasks, daily, busy, onAction, onTapHabit, forced }: {
+export function CheckIn({ openHabits, tasks, daily, busy, onAction, onTapHabit, forced, chains = [], onSetChain }: {
   /** Focus habits not done yet today. */
   openHabits: Habit[]
   /** Unfinished tasks planned for today. */
@@ -24,6 +25,9 @@ export function CheckIn({ openHabits, tasks, daily, busy, onAction, onTapHabit, 
   onTapHabit: (h: Habit) => void
   /** Opened on purpose (?checkin=1): show the form whatever the time. */
   forced?: boolean
+  /** Running daily challenges, asked about one tap each. */
+  chains?: Challenge[]
+  onSetChain?: (c: Challenge, state: 'done' | 'clean' | 'slip' | 'none') => void
 }) {
   const day = dateKey()
   const qc = useQueryClient()
@@ -78,9 +82,32 @@ export function CheckIn({ openHabits, tasks, daily, busy, onAction, onTapHabit, 
       <Button size="sm" disabled={busy} onClick={() => void moveAll()}>Move to tomorrow</Button>
     </div>}
 
+    {chains.length > 0 && onSetChain && <div className="td-checkin__part">
+      <span className="td-checkin__label">Chains</span>
+      {chains.map(c => <ChainRow key={c.id} c={c} day={day} onSet={s => onSetChain(c, s)} />)}
+    </div>}
+
     <NoteForm key={saved ? `${saved.mood}:${saved.note}` : 'new'} day={day} mood={saved?.mood ?? null} note={saved?.note ?? ''}
       onSaved={async () => { await qc.invalidateQueries({ queryKey: ['day-notes'] }); setEditing(false) }} />
   </section>
+}
+
+function ChainRow({ c, day, onSet }: { c: Challenge; day: string; onSet: (s: 'done' | 'clean' | 'slip' | 'none') => void }) {
+  const avoid = isAvoid(c)
+  const state = chainOf(c, day).today
+  return <div className="td-checkin__chain">
+    <span>{avoid ? <>Still clean on <b>{c.name}</b>?</> : <>Did you do <b>{c.name}</b>?</>}</span>
+    {state === 'pending'
+      ? <span className="td-checkin__chain-btns">
+        {avoid
+          ? <><Button size="sm" onClick={() => { haptic(); onSet('clean') }}>✓ Clean</Button><Button size="sm" variant="quiet" onClick={() => onSet('slip')}>Slipped</Button></>
+          : <Button size="sm" onClick={() => { haptic(); onSet('done') }}>✓ Done</Button>}
+      </span>
+      : <span className="td-checkin__chain-btns">
+        <span className={state === 'slip' ? 'td-checkin__chain-slip' : 'td-checkin__chain-done'}>{state === 'slip' ? '✕ Slip logged' : '✓ Logged'}</span>
+        <Button size="sm" variant="quiet" onClick={() => onSet('none')}>Undo</Button>
+      </span>}
+  </div>
 }
 
 function NoteForm({ day, mood: savedMood, note: savedNote, onSaved }: { day: string; mood: number | null; note: string; onSaved: () => Promise<void> }) {

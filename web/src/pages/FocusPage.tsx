@@ -18,10 +18,46 @@ import { goalForHabit } from './habits/stats'
 import { FocusGoals } from './habits/SkillGoals'
 import { useSeasons } from './habits/useSeasons'
 import { splitByFocus } from '../seasons'
-import { skillProgressApi } from '../skillProgressApi'
+import { skillGoalsApi } from '../skillGoals'
+import { useSkillGoals } from './habits/useSkillGoals'
+import { pillarsApi } from '../pillarsApi'
 import { loadTarget, saveTarget, type Target } from './focus/alerts'
-import { countdown, isWork, PRESETS, rollMinutes, rollOne, WORK } from './focus/session'
+import { countdown, isWork, PRESETS, rollMinutes, rollOne } from './focus/session'
 import './focus.css'
+
+const FOCUS_SPOKES: Record<string, { key: string; label: string }[]> = {
+  singing: [
+    { key: 'breath_efficiency', label: 'Breath' },
+    { key: 'pitch_ear', label: 'Pitch' },
+    { key: 'range_register', label: 'Range' },
+    { key: 'tone_resonance', label: 'Tone' },
+    { key: 'distortion_extreme', label: 'Distortion' },
+    { key: 'phrasing_expression', label: 'Phrasing' },
+  ],
+  guitar: [
+    { key: 'rhythm_groove', label: 'Rhythm' },
+    { key: 'technique_speed', label: 'Speed' },
+    { key: 'lead_phrasing', label: 'Lead' },
+    { key: 'fretboard_harmony', label: 'Harmony' },
+    { key: 'ear_fluency', label: 'Ear' },
+    { key: 'tone_articulation', label: 'Tone' },
+  ],
+  writing: [
+    { key: 'observation_ideas', label: 'Ideas' },
+    { key: 'imagery_wordcraft', label: 'Imagery' },
+    { key: 'hooks_central_line', label: 'Hooks' },
+    { key: 'rhythm_prosody', label: 'Prosody' },
+    { key: 'structure_arc', label: 'Structure' },
+    { key: 'revision_finishing', label: 'Revision' },
+  ],
+  athleticism: [
+    { key: 'strength', label: 'Strength' },
+    { key: 'hypertrophy', label: 'Hypertrophy' },
+    { key: 'calisthenics', label: 'Calisthenics' },
+    { key: 'cardio_engine', label: 'Cardio' },
+    { key: 'mobility', label: 'Mobility' },
+  ],
+}
 
 const message = (e: unknown) => e instanceof Error ? e.message : String(e)
 
@@ -140,26 +176,41 @@ function Focus() {
   const goalLiveMs = goal ? timers.filter(t => goal.sources.some(s => s.habitId === t.habitId)).reduce((sum, t) => sum + elapsedMs(t.habitId), 0) : 0
   return <FocusView key={habit.id} habit={habit} running={running} ms={running ? elapsedMs(habit.id) : 0} goal={goal} goalLiveMs={goalLiveMs} busy={busy} note={note} error={error} onClose={close}
     onStart={() => { haptic(); void act(() => start(habit.id, habit.name)) }}
-    onStop={() => { haptic(); const mins = Math.round(elapsedMs(habit.id) / 60000); void act(() => stop(habit.id), mins > 0 ? `${mins} min logged` : 'Stopped. Under a minute isn’t logged.') }} />
+    onStop={(spokeKey, bossId) => {
+      haptic()
+      const mins = Math.round(elapsedMs(habit.id) / 60000)
+      void act(async () => {
+        await stop(habit.id)
+        if (mins > 0) {
+          if (habit.pillarKey && spokeKey) {
+            await pillarsApi.logSpokePractice(habit.pillarKey, spokeKey, {
+              minutes: mins, habitId: habit.id, skillGoalId: bossId ?? undefined, alsoLogHabit: false,
+            })
+          } else if (bossId) {
+            await pillarsApi.investSkillGoal(bossId, mins, null)
+          }
+          await qc.invalidateQueries({ queryKey: ['pillars'] })
+          await qc.invalidateQueries({ queryKey: ['skill-goals'] })
+          void skillGoalsApi.list()
+        }
+      }, mins > 0 ? `${mins} min logged` : 'Stopped. Under a minute isn’t logged.')
+    }} />
 }
 
 const MAX_MINUTES = 600
 
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
-/** Pick what to focus on: Work, a roll of the dice, or any timed habit. */
+/** Pick a personal practice habit or roll the dice (Work is excluded from the Sanctuary). */
 function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error: unknown; onClose: () => void }) {
   const navigate = useNavigate()
-  const qc = useQueryClient()
   const { current: season } = useSeasons()
   const [roll, setRoll] = useState<{ habit: Habit; minutes: number } | null>(null)
   const [spinning, setSpinning] = useState(false)
-  const [workState, setWorkState] = useState<'idle' | 'saving' | string>('idle')
   const spin = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
   useEffect(() => () => clearInterval(spin.current), [])
 
   const timed = (habits ?? []).filter(h => h.tracksTime)
-  const work = (habits ?? []).find(h => isWork(h.name))
   const practice = timed.filter(h => !isWork(h.name))
   // The dice favours this season's focus habits; with none, any timed habit.
   const inSeason = splitByFocus(practice, season).focus
@@ -181,24 +232,6 @@ function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error
   function go(r: { habit: Habit; minutes: number }) {
     saveTarget(r.habit.id, { minutes: r.minutes, rolled: true })
     navigate(`/focus/${r.habit.id}`, { replace: true, state: { autostart: true } })
-  }
-  // Work is a timed habit like any other, made on first use (5 days a week, so
-  // weekends don't count as missed).
-  async function openWork() {
-    if (workState === 'saving') return
-    try {
-      setWorkState('saving')
-      // Decide from the server's list, not a possibly stale or unloaded copy.
-      let w = (await api.habits()).find(h => isWork(h.name))
-      if (w && !w.tracksTime) await api.toggleHabitTracksTime(w.id)
-      if (!w) {
-        w = await api.createHabit(WORK, true)
-        await skillProgressApi.cadence(w.id, 'weekly', 5).catch(() => { /* daily is fine too */ })
-      }
-      // Refresh either way: a stale copy could toggle tracking back off next time.
-      await qc.invalidateQueries({ queryKey: ['habits'] })
-      navigate(`/focus/${w.id}`, { replace: true })
-    } catch (e) { setWorkState(message(e)) }
   }
 
   return <div className="fx" role="dialog" aria-modal="true" aria-labelledby="fx-pick">
@@ -222,25 +255,24 @@ function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error
       </section>
 
       <ul>
-        <li>
-          <button type="button" className="fx__choice fx__choice--work" onClick={() => void openWork()} disabled={!habits || workState === 'saving'}>
-            <span className="fx__dot" aria-hidden="true" />Work<small>{work?.minutesToday ? `${work.minutesToday} min today` : 'Deep work sessions'}</small>
-          </button>
-          {!['idle', 'saving'].includes(workState) && <p className="fx__error" role="alert">{workState}</p>}
-        </li>
         {practice.map(h => <li key={h.id} style={habitStyle(h)}>
           <Link replace to={`/focus/${h.id}`} className="fx__choice"><span className="fx__dot" aria-hidden="true" />{h.name}<small>{h.minutesToday ? `${h.minutesToday} min today` : ''}</small></Link>
         </li>)}
       </ul>
-      {habits && practice.length === 0 && <p className="fx__muted">No other habits track time yet. Turn on “Track time” in a habit's settings.</p>}
+      {habits && practice.length === 0 && <p className="fx__muted">No habits track time yet. Turn on “Track time” in a habit's settings.</p>}
     </div>
   </div>
 }
 
 function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error, onClose, onStart, onStop }: {
   habit: Habit; running: boolean; ms: number; goal: Goal | undefined; goalLiveMs: number
-  busy: boolean; note: string; error: string; onClose: () => void; onStart: () => void; onStop: () => void
+  busy: boolean; note: string; error: string; onClose: () => void; onStart: () => void; onStop: (spokeKey?: string, bossId?: number | null) => void
 }) {
+  const { all: allSkillGoals } = useSkillGoals()
+  const openBosses = allSkillGoals.filter(g => g.habitId === h.id && !g.doneOn)
+  const spokes = FOCUS_SPOKES[h.pillarKey ?? ''] ?? []
+  const [selectedSpoke, setSelectedSpoke] = useState<string>('')
+  const [selectedBossId, setSelectedBossId] = useState<number | null>(null)
   const live = ms / 60000
   const goalNow = goal ? goal.accumulatedMinutes + goalLiveMs / 60000 : 0
   const today = h.minutesToday + live
@@ -299,6 +331,33 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
         <div><dt>Streak</dt><dd>{h.currentStreak}</dd></div>
       </dl>
 
+      {spokes.length > 0 && (
+        <div className="fx__lengths" role="group" aria-label="Tag pillar spoke (optional)" style={{ flexWrap: 'wrap' }}>
+          <button type="button" role="radio" aria-checked={!selectedSpoke} onClick={() => setSelectedSpoke('')}>General</button>
+          {spokes.map(s => (
+            <button key={s.key} type="button" role="radio" aria-checked={selectedSpoke === s.key} onClick={() => setSelectedSpoke(s.key)}>
+              {s.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {openBosses.length > 0 && (
+        <div style={{ width: '100%', maxWidth: 340 }}>
+          <select
+            className="hb-input"
+            aria-label="Invest elapsed time toward Boss / Trial"
+            value={selectedBossId ?? ''}
+            onChange={e => setSelectedBossId(e.target.value ? Number(e.target.value) : null)}
+          >
+            <option value="">No specific Boss / Trial linked</option>
+            {openBosses.map(b => (
+              <option key={b.id} value={b.id}>{b.title}</option>
+            ))}
+          </select>
+        </div>
+      )}
+
       {goal && <div className="fx__goal">
         <div className="fx__goal-line"><span>{goal.name}</span><span>{fmtHours(Math.floor(goalNow))} of {fmtHours(goal.targetMinutes)}</span></div>
         <Progress value={Math.min(100, Math.round((goalNow / Math.max(1, goal.targetMinutes)) * 100))} max={100} label={`${goal.name} progress`} />
@@ -311,7 +370,7 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
       {note && <p className="fx__muted" role="status">{note}</p>}
       {error && <p className="fx__error" role="alert">{error}</p>}
       {running
-        ? <Button variant="primary" block icon="stop" disabled={busy} onClick={onStop}>Stop &amp; log</Button>
+        ? <Button variant="primary" block icon="stop" disabled={busy} onClick={() => onStop(selectedSpoke || undefined, selectedBossId)}>Stop &amp; log</Button>
         : <Button variant="primary" block icon="play" disabled={busy} onClick={onStart}>{target ? `Start ${target.minutes} min` : 'Start'}</Button>}
     </div>
   </div>

@@ -54,7 +54,7 @@
   /* Installed on iOS the status bar is translucent, so pages start below it. */
   .shell-content > main { padding: calc(24px + env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) calc(var(--rite-tabbar) + 32px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); }
   .dashboard-shell .skip-link { left: 12px; }
-  .tab-bar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 55; height: calc(var(--rite-tabbar) + env(safe-area-inset-bottom)); padding: 6px max(12px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(12px, env(safe-area-inset-left)); background: var(--rite-bg); border-top: 1px solid var(--rite-hair); }
+  .tab-bar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 55; height: calc(var(--rite-tabbar) + env(safe-area-inset-bottom)); padding: 6px max(12px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(12px, env(safe-area-inset-left)); background: var(--rite-bg); border-top: 1px solid var(--rite-hair); }
   .ui-toasts { --ui-toast-offset: calc(var(--rite-tabbar) + 16px); }
 }
 @media (max-width: 768px) {

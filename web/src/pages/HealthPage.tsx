@@ -9,11 +9,13 @@ import { useTodayBundle } from '../todayData'
 import { Button, Card, Pill, Ring, SectionHead, Skeleton, Spark, Stat, Tabs } from '../ui'
 import { useToast } from '../ui/hooks'
 import { ageDays, ago, daily, trend, validReading } from './health/data'
+import { pillarsApi } from '../pillarsApi'
 import './health/health.css'
 
 const METRICS = [
   { key: 'sleep_score', label: 'Sleep score', fmt: (v: number) => Math.round(v).toString(), unit: '', better: 'up' },
   { key: 'resting_hr', label: 'Resting HR', fmt: (v: number) => Math.round(v).toString(), unit: 'bpm', better: 'down' },
+  { key: 'hrv', label: 'HRV', fmt: (v: number) => Math.round(v).toString(), unit: 'ms', better: 'up' },
   { key: 'sleep_total_min', label: 'Sleep', fmt: (v: number) => `${Math.floor(v / 60)}h ${Math.round(v % 60)}m`, unit: '', better: 'up' },
   { key: 'steps', label: 'Steps', fmt: (v: number) => Math.round(v).toLocaleString(), unit: '', better: 'up' },
   { key: 'stress_avg', label: 'Stress', fmt: (v: number) => Math.round(v).toString(), unit: 'avg', better: 'down' },
@@ -26,6 +28,7 @@ export default function HealthPage() {
   const [range, setRange] = useState<(typeof ranges)[number]['value']>('30')
   const days = Number(range)
   const bundle = useTodayBundle()
+  const trajectory = useQuery({ queryKey: ['health-trajectory'], queryFn: pillarsApi.healthTrajectory })
   const series = useQueries({ queries: METRICS.map(m => ({ queryKey: ['metric', m.key], queryFn: () => api.metric(m.key, 180) })) })
   const t = bundle.data?.today
   // When today has no reading yet, the latest one stands in, dimmed and dated.
@@ -56,6 +59,7 @@ export default function HealthPage() {
           <div className="hl-today__stats">
             <Stat label="Sleep" {...reading(t.lastSleepScore, 'sleep_score', v => String(Math.round(v)))} />
             <Stat label="Resting HR" unit="bpm" {...reading(t.restingHr, 'resting_hr', v => String(Math.round(v)))} />
+            <Stat label="HRV" unit="ms" {...reading(t.hrv ?? null, 'hrv', v => String(Math.round(v)))} />
             <Stat label="Body Battery" {...reading(t.bodyBattery, 'body_battery', v => String(Math.round(v)))} />
             <Stat label="Steps" {...reading(t.stepsToday, 'steps', v => Math.round(v).toLocaleString())} />
           </div>
@@ -69,6 +73,38 @@ export default function HealthPage() {
         </ul>
       </>}
     </Card>
+
+    {trajectory.data && trajectory.data.metrics.some(m => m.sampleCount > 0 || m.startingBaseline != null) && (
+      <Card title="Where I Was → Where I Am" aside={<Pill>Rolling vs Baseline</Pill>}>
+        <div className="hl-trends">
+          {trajectory.data.metrics.filter(m => m.sampleCount > 0 || m.startingBaseline != null).map(m => {
+            const fmtVal = (v: number | null) => {
+              if (v == null) return '—'
+              if (m.key === 'sleep_total_min') return `${Math.floor(v / 60)}h ${Math.round(v % 60)}m`
+              return `${Number.isInteger(v) ? v : v.toFixed(1)}${m.unit ? ` ${m.unit}` : ''}`
+            }
+            const tone = m.direction === 'improving' ? 'good' : m.direction === 'declining' ? 'warn' : undefined
+            const sign = m.deltaFromStart != null && m.deltaFromStart > 0 ? '+' : ''
+            return (
+              <div key={m.key} className="hl-trend">
+                <div className="hl-trend__text">
+                  <span className="hl-trend__label">{m.label}</span>
+                  <span className="hl-trend__value" style={{ fontSize: 16 }}>
+                    {fmtVal(m.startingBaseline)} → {fmtVal(m.current14d)}
+                  </span>
+                  <span className="hl-trend__sub">
+                    {m.ninetyDaysAgo != null && <>90d ago: {fmtVal(m.ninetyDaysAgo)} · </>}
+                    {m.deltaFromStart != null && <>Net {sign}{m.deltaFromStart.toFixed(1)} {m.unit}</>}
+                    {m.target != null && <> · Goal {fmtVal(m.target)}</>}
+                  </span>
+                </div>
+                <Pill tone={tone}>{m.direction}</Pill>
+              </div>
+            )
+          })}
+        </div>
+      </Card>
+    )}
 
     <section aria-labelledby="hl-trends" className="hl-section">
       <SectionHead id="hl-trends" title="Trends" />

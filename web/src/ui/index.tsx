@@ -9,6 +9,7 @@ import './ui.css'
 export { Icon } from './icons'
 export { ToastProvider } from './toast'
 export { Bars, type Bar } from './Bars'
+export { Radar, type RadarProps, type RadarSpokeInput } from './Radar'
 
 const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ')
 

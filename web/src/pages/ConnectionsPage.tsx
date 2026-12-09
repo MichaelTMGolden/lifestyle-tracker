@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { api, type Connection } from '../api'
 import { Button, Card, Pill } from '../ui'
 import { useToast } from '../ui/hooks'
-import { HealthCard, HevyCard, WorkoutHabitsCard } from './connect/WorkoutCards'
+import { HealthCard, HevyCard, StravaCard, StudioIngestCard, WorkoutHabitsCard } from './connect/WorkoutCards'
 import './connect/connect.css'
 
 /** "Synced 12 Jun, 18:53 · 3h ago"; "Never synced" when it hasn't run. */
@@ -35,7 +35,7 @@ export default function ConnectionsPage() {
   const load = () => { api.connections().then(c => { setConns(c); setError(null) }, e => setError(e instanceof Error ? e.message : String(e))) }
   useEffect(load, [])
   const { busy, run } = useRunner(load)
-  const others = (conns ?? []).filter(c => !['Garmin', 'GoogleCalendar', 'Hevy', 'AppleHealth'].includes(c.kind))
+  const others = (conns ?? []).filter(c => !['Garmin', 'GoogleCalendar', 'Hevy', 'AppleHealth', 'Strava', 'StudioRig'].includes(c.kind))
 
   return <div className="cn-page">
     <header className="cn-head">
@@ -43,6 +43,8 @@ export default function ConnectionsPage() {
       <p className="cn-head__sub">Where your data comes from. Sources sync on their own every hour.</p>
     </header>
     <HevyCard />
+    <StravaCard />
+    <StudioIngestCard />
     <HealthCard />
     <WorkoutHabitsCard />
     <GarminCard />

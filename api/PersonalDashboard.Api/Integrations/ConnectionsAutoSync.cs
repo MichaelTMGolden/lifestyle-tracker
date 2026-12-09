@@ -70,5 +70,15 @@ public class ConnectionsAutoSync : BackgroundService
             else if (r.Created + r.Updated + r.Deleted > 0) _log.LogInformation("Auto-sync · Hevy: {Created} new, {Updated} updated, {Deleted} removed.", r.Created, r.Updated, r.Deleted);
         }
         catch (Exception ex) { _log.LogWarning(ex, "Auto-sync · Hevy error."); }
+
+        // Strava — running / cardio workouts (deduplicated against Garmin).
+        try
+        {
+            var clock = await Push.DeviceClock.CurrentAsync(db, DateTime.UtcNow);
+            var s = await StravaSync.SyncStoredAsync(db, _http.CreateClient("strava"), clock.Today, await WorkoutStore.UserDayAsync(db, clock.OffsetMinutes), days: 30);
+            if (!s.Ok) _log.LogWarning("Auto-sync · Strava failed: {Error}", s.Error);
+            else if (s.Configured && (s.Created + s.Updated > 0)) _log.LogInformation("Auto-sync · Strava: {Created} new, {Updated} updated.", s.Created, s.Updated);
+        }
+        catch (Exception ex) { _log.LogWarning(ex, "Auto-sync · Strava error."); }
     }
 }

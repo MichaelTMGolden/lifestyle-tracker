@@ -38,7 +38,8 @@ def health():
 def do_pull(req: PullRequest, x_sidecar_token: str | None = Header(default=None)):
     _auth(x_sidecar_token)
     try:
-        samples = pull(req.email, req.password, req.days, req.end)
+        import garmin_client
+        samples, workouts = garmin_client.pull_bundle(req.email, req.password, req.days, req.end)
     except Exception as e:  # surface login / fetch failures to the caller
         raise HTTPException(status_code=502, detail=f"garmin pull failed: {e}")
-    return {"count": len(samples), "samples": samples}
+    return {"count": len(samples), "samples": samples, "workouts": workouts}

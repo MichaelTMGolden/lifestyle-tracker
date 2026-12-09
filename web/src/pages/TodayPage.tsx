@@ -18,8 +18,11 @@ import { addMinutes, QUEUED } from '../offline/habitSync'
 import { agendaRows } from './today/agenda'
 import { useStreakMilestones } from './habits/milestones'
 import { useLevels } from './habits/useLevels'
-import { titleFor } from './habits/levels'
+import { isWorkPractice, titleFor } from './habits/levels'
 import { Celebration } from '../components/Celebration'
+import { pillarsApi } from '../pillarsApi'
+import { isRunning as challengeRunning, useChallengeCache, useChallenges } from '../challengesData'
+import { TodayChains } from './today/TodayChains'
 import { useSeasons } from './habits/useSeasons'
 import { useSkillGoals } from './habits/useSkillGoals'
 import { sortGoals, type SkillGoal } from '../skillGoals'
@@ -43,12 +46,17 @@ export default function TodayPage() {
   const { timers, isRunning, start, stop, elapsedMs, dataTick } = useTimer()
   const [busy, setBusy] = useState(false)
   const [logging, setLogging] = useState(false)
+  const [taskScope, setTaskScope] = useState<'all' | 'personal' | 'work'>('all')
   const inFlight = useRef(false)
   // Goals only matter for the running-timer card; fetch them while a timer runs.
   const goals = useQuery({ queryKey: ['goals'], queryFn: api.goals, enabled: timers.length > 0 })
+  const deck = useQuery({ queryKey: ['weekly-deck'], queryFn: () => pillarsApi.weeklyDeck() })
+  const challenges = useChallenges()
+  const challengeCache = useChallengeCache()
   const qc = useQueryClient()
-  const milestone = useStreakMilestones(bundle.data?.habits ?? NO_HABITS)
-  const { levels, celebrate: levelUp, dismiss: dismissLevelUp } = useLevels(bundle.data?.habits ?? NO_HABITS, !!bundle.data)
+  const personalOnly = (bundle.data?.habits ?? NO_HABITS).filter(h => !isWorkPractice(h))
+  const milestone = useStreakMilestones(personalOnly)
+  const { levels, celebrate: levelUp, dismiss: dismissLevelUp } = useLevels(personalOnly, !!bundle.data)
   const { current: season } = useSeasons()
   const skillGoals = useSkillGoals().all
   const [params] = useSearchParams()
@@ -96,12 +104,16 @@ export default function TodayPage() {
   const { today, schedule, habits, todos: tasks, dailyTodos: daily, pending, alerts } = data
   const day = dateKey()
   const date = new Date()
-  // This season's habits are the day's tiles and ring; the rest sit below as chips.
-  const { focus, others } = splitByFocus(habits, season)
+  const personalHabits = habits.filter(h => !isWorkPractice(h))
+  const inScope = (s?: string | null) => taskScope === 'all' || (s ?? 'personal') === taskScope
+  // This season's habits are the day's tiles and ring; the rest sit below as chips (Work excluded).
+  const { focus, others } = splitByFocus(personalHabits, season)
   const doneCount = focus.filter(h => h.doneToday).length
   const agenda = agendaRows(schedule.blocks, schedule.events, now)
   const nextUp = agenda.find(r => !r.current) ?? null
-  const planned = tasks.filter(t => t.plannedFor === day)
+  const planned = tasks.filter(t => t.plannedFor === day && inScope(t.scope))
+  const scopedDaily = daily.filter(d => inScope(d.scope))
+  const chains = (challenges.data ?? []).filter(c => c.mode === 'Daily' && challengeRunning(c))
   const quiet = !today.current && !nextUp
   if (quiet !== quietDay) setQuietDay(quiet)
   const tomorrow = nextDateKey()
@@ -150,7 +162,7 @@ export default function TodayPage() {
             : tomorrowTasks ? <>Tomorrow · <b>{tomorrowTasks} {tomorrowTasks === 1 ? 'task' : 'tasks'} planned</b></>
             : 'Nothing else scheduled today'}
         </span>
-        {habits.length > 0 && <Link to="/stats#levels" className="td-head__level">Level {levels.player.level} · {titleFor(levels.player.level)}</Link>}
+        {personalHabits.length > 0 && <Link to="/stats#levels" className="td-head__level">Level {levels.player.level} · {titleFor(levels.player.level)}</Link>}
       </div>
       {focus.length > 0 && <Ring value={doneCount} max={focus.length} label={`${doneCount} of ${focus.length} ${season && others.length ? 'focus ' : ''}habits done today`} />}
     </header>
@@ -158,8 +170,19 @@ export default function TodayPage() {
     {bundle.error && <p className="td-error" role="alert">Couldn't refresh. Showing what was last loaded. <Button size="sm" variant="quiet" onClick={() => void bundle.refetch()}>Retry</Button></p>}
     <Alerts alerts={alerts} onDismiss={id => quick(() => writes.dismissAlert(id))} />
 
+    {deck.data && (
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderRadius: 12, background: 'var(--rite-surface)', border: '1px solid var(--rite-border)', marginBottom: 12 }}>
+        <span style={{ fontSize: 13.5 }}>
+          <b>Weekly Deck</b> · {deck.data.completedSessions}/{deck.data.totalTargetSessions} sessions cleared ({deck.data.mode} mode)
+        </span>
+        <Link className="td-link" to="/schedule">Open Deck →</Link>
+      </div>
+    )}
+
     <RunningTimers timers={timers} goals={goals.data} elapsedMs={elapsedMs}
       onStop={id => { void stop(id).catch(() => { /* TimerProvider shows the error. */ }) }} />
+
+    <TodayChains chains={chains} today={day} />
 
     <section aria-labelledby="td-habits">
       <SectionHead id="td-habits" title="Habits" aside={<span className="td-hint">Tap to log</span>} />
@@ -171,18 +194,33 @@ export default function TodayPage() {
       </div>}
     </section>
 
-    <CheckIn openHabits={focus.filter(h => !h.doneToday)} tasks={planned.filter(t => !t.completedAt)} daily={daily.filter(d => !d.done)}
-      busy={busy} onAction={onAction} onTapHabit={tapHabit} forced={params.get('checkin') === '1'} />
+    <CheckIn openHabits={focus.filter(h => !h.doneToday)} tasks={planned.filter(t => !t.completedAt)} daily={scopedDaily.filter(d => !d.done)}
+      busy={busy} onAction={onAction} onTapHabit={tapHabit} forced={params.get('checkin') === '1'}
+      chains={chains} onSetChain={(c, s) => quick(async () => { challengeCache.put(await api.setChallengeDay(c.id, day, s)) })} />
 
     <section aria-labelledby="td-today">
-      <SectionHead id="td-today" title="Today" aside={<Link className="td-link" to="/tasks?view=today">Plan →</Link>} />
-      <TodayList planned={planned} daily={daily} busy={busy} onAction={onAction}
+      <SectionHead
+        id="td-today"
+        title="Today"
+        aside={<div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+          {(['all', 'personal', 'work'] as const).map(sc => (
+            <Button key={sc} size="sm" variant={taskScope === sc ? 'primary' : 'quiet'} onClick={() => setTaskScope(sc)}>
+              {sc === 'all' ? 'All' : sc === 'personal' ? 'Personal' : 'Work'}
+            </Button>
+          ))}
+          <Link className="td-link" to="/tasks?view=today">Plan →</Link>
+        </div>}
+      />
+      <TodayList planned={planned} daily={scopedDaily} busy={busy} onAction={onAction}
         onCompleteTask={completeTask}
         onToggleDaily={d => quick(() => writes.toggleDaily(d))}
         onRemoveDaily={d => quick(() => writes.removeDaily(d))}
         onLaterDaily={laterDaily}
         onReorderDaily={ids => quick(() => writes.reorderDaily(ids))}
-        onAdd={title => quick(() => writes.addDaily(title))} />
+        onAdd={title => quick(async () => {
+          if (taskScope === 'work') { await api.createDailyTodo(title, undefined, 'work'); await writes.refresh() }
+          else { await writes.addDaily(title) }
+        })} />
     </section>
 
     <CarryForwardPanel items={pending} busy={busy} onAction={onAction} />
@@ -191,7 +229,7 @@ export default function TodayPage() {
       <ComingUp agenda={agenda} tasks={candidates} busy={busy} onAction={onAction} />
     </Collapsible>
 
-    <LogTimeSheet open={logging} habits={habits} onClose={() => setLogging(false)} onLog={logPast} />
+    <LogTimeSheet open={logging} habits={personalHabits} onClose={() => setLogging(false)} onLog={logPast} />
     {levelUp && !logging && <Celebration eyebrow={levelUp.newTitle ? 'New title' : 'Level up'} title={levelUp.newTitle ? levelUp.title : `Level ${levelUp.level}`}
       figure={String(levelUp.level)} note={levelUp.newTitle ? `You're now ${levelUp.title} · level ${levelUp.level}.` : `${levelUp.title} · keep going.`} onDone={dismissLevelUp} />}
   </div>

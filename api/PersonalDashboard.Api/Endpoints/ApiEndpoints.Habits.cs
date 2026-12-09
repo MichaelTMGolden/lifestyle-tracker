@@ -20,7 +20,7 @@ public record HabitInput(string Name, bool TracksTime);
 
 public record MinutesInput(int Minutes);
 /// <summary>Minutes to add; Date and RequestId let an offline tap replay safely (see HabitWrites).</summary>
-public record LogTimeInput(int Minutes, DateOnly? Date = null, Guid? RequestId = null);
+public record LogTimeInput(int Minutes, DateOnly? Date = null, Guid? RequestId = null, string? SpokeKey = null, int? SkillGoalId = null);
 public record DoneInput(bool Done);
 public record ColorInput(string? ColorHex);
 
@@ -51,7 +51,7 @@ public static partial class ApiEndpoints
     public record HabitRow(
         int Id, string Name, string Cadence, int TargetPerPeriod, bool TracksTime, bool ShowInQuickActions,
         int Last30Completed, bool DoneToday, int MinutesToday, int TotalMinutes, int TotalCompletions, int CurrentStreak,
-        int BestStreak, int? ReminderMinutes, string? ColorHex, DateOnly? FirstLoggedOn);
+        int BestStreak, int? ReminderMinutes, string? ColorHex, DateOnly? FirstLoggedOn, string? PillarKey = null);
 
     /// <summary>
     /// The active habits as the Habits and Today pages show them. Pass
@@ -67,7 +67,7 @@ public static partial class ApiEndpoints
             .OrderBy(h => h.Id)
             .Select(h => new
             {
-                h.Id, h.Name, h.Cadence, h.TargetPerPeriod, h.TracksTime, h.ShowInQuickActions, h.ReminderMinutes, h.ColorHex,
+                h.Id, h.Name, h.Cadence, h.TargetPerPeriod, h.TracksTime, h.ShowInQuickActions, h.ReminderMinutes, h.ColorHex, h.PillarKey,
                 last30Completed = h.Logs.Count(l => l.Date >= since && l.Completed),
                 doneToday = h.Logs.Any(l => l.Date == today && l.Completed),
                 minutesToday = h.Logs.Where(l => l.Date == today).Sum(l => (int?)l.Minutes) ?? 0,
@@ -101,7 +101,7 @@ public static partial class ApiEndpoints
             r.Id, r.Name, r.Cadence, r.TargetPerPeriod, r.TracksTime, r.ShowInQuickActions,
             r.last30Completed, r.doneToday, r.minutesToday, r.totalMinutes, r.totalCompletions, streaks[r.Id],
             Math.Max(streaks[r.Id], HabitCadencePolicy.BestStreak(dates.GetValueOrDefault(r.Id) ?? [], today, r.Cadence, r.TargetPerPeriod, windowStart)),
-            r.ReminderMinutes, r.ColorHex, r.firstLoggedOn)).ToList();
+            r.ReminderMinutes, r.ColorHex, r.firstLoggedOn, r.PillarKey)).ToList();
     }
 
     private static async Task<Dictionary<int, HashSet<DateOnly>>> CompletedDatesAsync(AppDbContext db, List<int> habitIds, DateOnly? from, DateOnly to)
@@ -187,6 +187,27 @@ public static partial class ApiEndpoints
                 return Results.BadRequest(new { message = $"date must be within the last {HabitWrites.MaxBackfillDays} days" });
             // A duplicate is acknowledged even if its log (or habit) was deleted since:
             // the write was applied once, which is all a replay needs to hear.
+            if (outcome == HabitWrites.Outcome.Applied)
+            {
+                if (body.SkillGoalId is int sgId)
+                {
+                    var goal = await db.SkillGoals.FindAsync(sgId);
+                    if (goal is not null) goal.InvestedMinutes += body.Minutes;
+                }
+                if (!string.IsNullOrWhiteSpace(body.SpokeKey))
+                {
+                    var pKey = await db.Habits.AsNoTracking().Where(h => h.Id == id).Select(h => h.PillarKey).FirstOrDefaultAsync();
+                    if (pKey is { Length: > 0 } && Pillars.PillarCatalog.IsValidSpoke(pKey, body.SpokeKey))
+                    {
+                        db.SpokePracticeLogs.Add(new SpokePracticeLog
+                        {
+                            PillarKey = pKey, SpokeKey = body.SpokeKey.Trim().ToLowerInvariant(),
+                            HabitId = id, SkillGoalId = body.SkillGoalId, Date = date, Minutes = body.Minutes, LoggedAt = DateTimeOffset.UtcNow,
+                        });
+                    }
+                }
+                await db.SaveChangesAsync();
+            }
             var log = await db.HabitLogs.AsNoTracking().FirstOrDefaultAsync(l => l.HabitId == id && l.Date == date);
             return Results.Ok(new
             {
@@ -298,6 +319,26 @@ public static partial class ApiEndpoints
                 var log = await db.HabitLogs.FirstOrDefaultAsync(l => l.HabitId == habitId && l.Date == today);
                 if (log is null) db.HabitLogs.Add(new HabitLog { HabitId = habitId, Date = today, Completed = true, Minutes = mins });
                 else { log.Minutes += mins; log.Completed = true; }
+
+                var spokeKey = req.Query["spokeKey"].FirstOrDefault()?.Trim().ToLowerInvariant();
+                int? skillGoalId = int.TryParse(req.Query["skillGoalId"].FirstOrDefault(), out var sgId) ? sgId : null;
+                if (skillGoalId is int gid)
+                {
+                    var goal = await db.SkillGoals.FindAsync(gid);
+                    if (goal is not null) goal.InvestedMinutes += mins;
+                }
+                if (!string.IsNullOrEmpty(spokeKey))
+                {
+                    var pKey = await db.Habits.AsNoTracking().Where(h => h.Id == habitId).Select(h => h.PillarKey).FirstOrDefaultAsync();
+                    if (pKey is { Length: > 0 } && Pillars.PillarCatalog.IsValidSpoke(pKey, spokeKey))
+                    {
+                        db.SpokePracticeLogs.Add(new SpokePracticeLog
+                        {
+                            PillarKey = pKey, SpokeKey = spokeKey, HabitId = habitId, SkillGoalId = skillGoalId,
+                            Date = today, Minutes = mins, LoggedAt = DateTimeOffset.UtcNow,
+                        });
+                    }
+                }
             }
             await db.SaveChangesAsync();
             return Results.Ok(new { habitId, minutes = mins, habit = await HabitRowAsync(db, clock.Today, habitId) });

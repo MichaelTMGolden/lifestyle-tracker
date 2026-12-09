@@ -34,6 +34,11 @@ public static class SettingsEndpoints
         if (s.SleepScoreTarget is < 1 or > 100) return "Sleep score target must be between 1 and 100.";
         if (s.RestingHrBaseline is < 20 or > 150) return "Resting heart rate baseline must be between 20 and 150 bpm.";
         if (s.RestingCaloriesEstimate is < 500 or > 5000) return "Resting calorie estimate must be between 500 and 5,000 kcal.";
+        if (s.FallbackBodyweightKg is < 30 or > 250) return "Fallback bodyweight must be between 30 and 250 kg.";
+        if (s.BaselineRestingHr is < 25 or > 150 || s.TargetRestingHr is < 25 or > 150)
+            return "Resting heart rate anchors/targets must be between 25 and 150 bpm.";
+        if (s.BaselineHrvMs is < 5 or > 250 || s.TargetHrvMs is < 5 or > 250)
+            return "HRV anchors/targets must be between 5 and 250 ms.";
         if (s.ArtistMonthlyListenersTarget < 0 || s.ArtistFollowersTarget < 0 || s.ArtistTotalStreamsTarget < 0)
             return "Artist targets cannot be negative; use zero for no target.";
         return null;
