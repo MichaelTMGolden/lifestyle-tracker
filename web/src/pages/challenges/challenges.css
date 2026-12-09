@@ -1,0 +1,45 @@
+/* Challenges page (Rite). Base card and form styles come from components/Challenges.css. */
+.cg-page { display: flex; flex-direction: column; gap: var(--rite-5); }
+.cg-head { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--rite-3); }
+.cg-head h1 { margin: 0; font: 400 38px/1 var(--font-display); }
+.cg-head p { margin: 6px 0 0; font-size: 13px; color: var(--rite-muted); }
+
+.cg-headline { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.cg-big { font-size: 34px; font-weight: 600; line-height: 1; }
+.cg-big small { font-size: 16px; font-weight: 500; color: var(--rite-muted); margin-left: 4px; }
+.cg-note { font-size: 13px; color: var(--rite-muted); }
+
+/* The chain: beads on a string. Clean days are filled and joined; a slip breaks the string. */
+.cg-chain { display: grid; grid-template-columns: repeat(var(--cols, 10), minmax(0, 1fr)); row-gap: 14px; padding: 4px 0; }
+.cg-link { position: relative; height: 22px; display: flex; align-items: center; justify-content: center; border: 0; background: transparent; padding: 0; color: inherit; cursor: pointer; }
+.cg-link:disabled { cursor: default; }
+.cg-link::before { content: ''; position: absolute; top: 50%; right: 50%; width: 100%; height: 2px; transform: translateY(-50%); background: var(--join, var(--rite-border)); }
+.cg-link[data-row-start]::before { display: none; }
+.cg-link i { position: relative; z-index: 1; width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center; font-style: normal; transition: transform .12s ease; }
+.cg-link:not(:disabled):hover i { transform: scale(1.25); }
+.cg-link:focus-visible { outline: none; }
+.cg-link:focus-visible i { box-shadow: 0 0 0 3px var(--rite-accent-light); }
+.cg-link[data-state="clean"] i { background: var(--rite-accent); }
+.cg-link[data-state="today"] i { width: 16px; height: 16px; border: 2px solid var(--rite-text); background: var(--rite-bg); box-shadow: 0 0 0 4px rgba(236, 230, 223, .08); }
+.cg-link[data-state="future"] i { border: 1.5px solid var(--rite-border-strong); background: var(--rite-bg); }
+.cg-link[data-state="slip"] i, .cg-link[data-state="miss"] i { width: 8px; height: 8px; background: var(--rite-border-strong); }
+.cg-link[data-finish] i { width: 18px; height: 18px; color: var(--rite-muted); font-size: 11px; line-height: 1; }
+.cg-link[aria-pressed="true"] i { box-shadow: 0 0 0 3px var(--rite-surface), 0 0 0 5px var(--rite-accent-light); }
+@media (prefers-reduced-motion: reduce) { .cg-link i { transition: none; } }
+
+.cg-day { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; background: var(--rite-surface-2); border: 1px solid var(--rite-border); }
+.cg-day__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cg-day__date { font-size: 15px; font-weight: 600; }
+.cg-day__date small { font-size: 13px; font-weight: 400; color: var(--rite-muted); margin-left: 6px; }
+
+.cg-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--rite-2); flex-wrap: wrap; border-top: 1px solid var(--rite-hair); padding-top: var(--rite-3); }
+.cg-actions__note { font-size: 13px; color: var(--rite-muted); }
+.cg-actions__done { font-size: 13px; font-weight: 600; color: var(--rite-accent-light); }
+.cg-slip { display: flex; flex-direction: column; gap: var(--rite-2); border-top: 1px solid var(--rite-hair); padding-top: var(--rite-3); }
+.cg-slip__btns { display: flex; gap: 6px; }
+
+.cg-lengths { display: flex; gap: 6px; flex-wrap: wrap; }
+.cg-length { min-height: 36px; padding: 0 var(--rite-3); border-radius: var(--rite-pill); border: 1px solid var(--rite-border-strong); background: transparent; color: var(--rite-text); font: 500 13px var(--font-body); cursor: pointer; }
+.cg-length[aria-pressed="true"] { background: var(--rite-tint-strong); border-color: var(--rite-accent); }
+.cg-reward { color: var(--rite-accent-light); font-weight: 600; }
+.cg-finished-star { color: var(--rite-accent-light); }

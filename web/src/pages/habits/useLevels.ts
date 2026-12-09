@@ -4,31 +4,54 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Habit } from '../../api'
 import type { SkillGoal } from '../../skillGoals'
+import { useChallenges } from '../../challengesData'
 import { useToast } from '../../ui/hooks'
 import { useSkillGoals } from './useSkillGoals'
-import { goalXp, levelOf, titleFor, xpFor, type Level } from './levels'
+import { challengeXp, forgeBonusXp, goalXp, isWorkPractice, levelOf, titleFor, xpFor, type Level } from './levels'
 
 const KEY = 'pd:levels-seen'
 type Seen = { player: number; habits: Record<string, number> }
 const read = (): Seen | null => { try { return JSON.parse(localStorage.getItem(KEY) ?? 'null') } catch { return null } }
 const write = (s: Seen) => { try { localStorage.setItem(KEY, JSON.stringify(s)) } catch { /* private mode */ } }
 
-export type Levels = { player: Level; byHabit: Map<number, Level> }
+export type Levels = { player: Level; byHabit: Map<number, Level>; forgeXp: number; bossXp: number }
 
-/** Each habit's level (its logs plus its skill goals) and yours (all of them). */
-export function levelsFor(habits: Habit[], goals: SkillGoal[] = []): Levels {
-  const byHabit = new Map(habits.map(h => [h.id, levelOf(xpFor(h) + goalXp(goals.filter(g => g.habitId === h.id)))] as const))
-  const total = [...byHabit.values()].reduce((s, l) => s + l.xp, 0)
-  return { player: levelOf(total), byHabit }
+/** Each personal habit's level (Work excluded) plus Boss, Iron Mark and finished-challenge XP. */
+export function levelsFor(
+  habits: Habit[],
+  goals: SkillGoal[] = [],
+  extras?: { ironMarksCount?: number; lockedTiersTotal?: number },
+  challenges: Parameters<typeof challengeXp>[0] = [],
+): Levels {
+  const personal = habits.filter(h => !isWorkPractice(h))
+  const byHabit = new Map(personal.map(h => [h.id, levelOf(xpFor(h) + goalXp(goals.filter(g => g.habitId === h.id)))] as const))
+  const forgeFromHabits = personal.reduce((s, h) => s + xpFor(h), 0)
+  const bossFromGoals = personal.reduce((s, h) => s + goalXp(goals.filter(g => g.habitId === h.id)), 0)
+  const fromChallenges = challengeXp(challenges)
+  const bonus = forgeBonusXp(extras)
+  const total = forgeFromHabits + bossFromGoals + bonus + fromChallenges
+  return {
+    player: levelOf(total),
+    byHabit,
+    forgeXp: forgeFromHabits + (extras?.ironMarksCount ?? 0) * 75,
+    bossXp: bossFromGoals + (extras?.lockedTiersTotal ?? 0) * 150 + fromChallenges,
+  }
 }
 
 /** Levels for these habits; a toast for each habit level-up and the player level to celebrate, if any. */
-export function useLevels(habits: Habit[], habitsReady: boolean) {
+export function useLevels(
+  habits: Habit[],
+  habitsReady: boolean,
+  extras?: { ironMarksCount?: number; lockedTiersTotal?: number },
+) {
   const toast = useToast()
   // Until goals load, levels would read low: hold the baseline until they do.
   const goals = useSkillGoals()
-  const ready = habitsReady && goals.loaded
-  const levels = useMemo(() => levelsFor(habits, goals.all), [habits, goals.all])
+  const challenges = useChallenges()
+  const ready = habitsReady && goals.loaded && !challenges.isPending
+  const ironMarks = extras?.ironMarksCount, lockedTiers = extras?.lockedTiersTotal
+  const levels = useMemo(() => levelsFor(habits, goals.all, { ironMarksCount: ironMarks, lockedTiersTotal: lockedTiers }, challenges.data ?? []),
+    [habits, goals.all, ironMarks, lockedTiers, challenges.data])
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const [celebrate, setCelebrate] = useState<{ level: number; title: string; newTitle: boolean } | null>(null)

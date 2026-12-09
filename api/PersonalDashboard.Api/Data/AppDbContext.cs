@@ -42,6 +42,13 @@ public class AppDbContext : DbContext
     public DbSet<DashboardSettings> DashboardSettings => Set<DashboardSettings>();
     public DbSet<SkillBenchmark> SkillBenchmarks => Set<SkillBenchmark>();
     public DbSet<SkillAssessment> SkillAssessments => Set<SkillAssessment>();
+    public DbSet<SpokePracticeLog> SpokePracticeLogs => Set<SpokePracticeLog>();
+    public DbSet<SkillLadderPass> SkillLadderPasses => Set<SkillLadderPass>();
+    public DbSet<SkillTelemetryRecord> SkillTelemetryRecords => Set<SkillTelemetryRecord>();
+    public DbSet<SongProject> SongProjects => Set<SongProject>();
+    public DbSet<WeeklyDeckTemplateItem> WeeklyDeckTemplateItems => Set<WeeklyDeckTemplateItem>();
+    public DbSet<WeeklyDeckWeek> WeeklyDeckWeeks => Set<WeeklyDeckWeek>();
+    public DbSet<ExerciseClassification> ExerciseClassifications => Set<ExerciseClassification>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -149,5 +156,32 @@ public class AppDbContext : DbContext
         b.Entity<ChallengeEntry>()
             .HasOne(x => x.Challenge).WithMany(c => c.Entries)
             .HasForeignKey(x => x.ChallengeId).OnDelete(DeleteBehavior.Cascade);
+
+        b.Entity<SpokePracticeLog>().HasIndex(x => new { x.PillarKey, x.Date });
+        b.Entity<SpokePracticeLog>()
+            .HasOne(x => x.Habit).WithMany()
+            .HasForeignKey(x => x.HabitId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<SpokePracticeLog>()
+            .HasOne(x => x.SkillGoal).WithMany()
+            .HasForeignKey(x => x.SkillGoalId).OnDelete(DeleteBehavior.SetNull);
+
+        b.Entity<SkillLadderPass>().HasIndex(x => new { x.TierCode, x.PassedOn }).IsUnique();
+        b.Entity<SkillLadderPass>().HasIndex(x => new { x.PillarKey, x.SpokeKey });
+
+        b.Entity<SkillTelemetryRecord>()
+            .HasIndex(x => new { x.Source, x.ExternalId })
+            .IsUnique()
+            .HasFilter("\"ExternalId\" IS NOT NULL");
+        b.Entity<SkillTelemetryRecord>().HasIndex(x => new { x.PillarKey, x.SpokeKey, x.RecordedOn });
+
+        b.Entity<SongProject>().HasIndex(x => new { x.InAnvil, x.Stage });
+
+        b.Entity<WeeklyDeckTemplateItem>().HasIndex(x => new { x.IsActive, x.SortOrder });
+        b.Entity<WeeklyDeckTemplateItem>()
+            .HasOne(x => x.Habit).WithMany()
+            .HasForeignKey(x => x.HabitId).OnDelete(DeleteBehavior.SetNull);
+
+        b.Entity<WeeklyDeckWeek>().HasIndex(x => x.WeekStart).IsUnique();
+        b.Entity<ExerciseClassification>().HasIndex(x => x.NormalizedName).IsUnique();
     }
 }

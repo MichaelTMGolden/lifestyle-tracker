@@ -1,9 +1,8 @@
 // Habits: one card per habit (streak, cadence, one-tap action, heatmap) that opens
-// the habit's own page, then goals and challenges.
+// the habit's own page, then the four pillars and hour goals. Challenges have their own tab.
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Goal, type Habit, type HabitHeatmap } from '../api'
-import { ChallengesSection } from '../components/Challenges'
 import { useTimer } from '../timer/useTimer'
 import { Button, Sheet, Skeleton, Tabs } from '../ui'
 import { useToast } from '../ui/hooks'
@@ -19,10 +18,13 @@ import { LevelCard } from './habits/LevelCard'
 import { useLevels } from './habits/useLevels'
 import { useSkillGoals } from './habits/useSkillGoals'
 import { sortGoals } from '../skillGoals'
-import { titleFor } from './habits/levels'
+import { isWorkPractice, titleFor } from './habits/levels'
 import { useSeasons } from './habits/useSeasons'
 import { splitByFocus } from '../seasons'
 import { cellsFor, daysThisWeek, goalForHabit, heatWithToday, isWeekly, minutesByDate, todayKey, weeklyTarget } from './habits/stats'
+import { pillarsApi, type PillarsOverview } from '../pillarsApi'
+import { PillarCard } from './habits/PillarCard'
+import { SongAnvil } from './writing/SongAnvil'
 import './habits/habits.css'
 
 const YEAR_DAYS = 371 // 53 weeks, so the calendar view always fills its first column
@@ -50,8 +52,14 @@ export default function HabitsPage() {
   const [celebrated, setCelebrated] = useState(loadCelebrated)
   const { isRunning, elapsedMs, start, stop, dataTick } = useTimer()
   const toast = useToast()
-  const milestone = useStreakMilestones(habits)
-  const { levels, celebrate: levelUp, dismiss: dismissLevelUp } = useLevels(habits, loaded)
+  const [pillars, setPillars] = useState<PillarsOverview | null>(null)
+  const [anvilOpen, setAnvilOpen] = useState(false)
+  const personalHabits = habits.filter(h => !isWorkPractice(h))
+  const milestone = useStreakMilestones(personalHabits)
+  const { levels, celebrate: levelUp, dismiss: dismissLevelUp } = useLevels(personalHabits, loaded, {
+    ironMarksCount: pillars?.ironMarksCount,
+    lockedTiersTotal: pillars?.lockedTiersTotal,
+  })
   const skillGoals = useSkillGoals().all
   const navigate = useNavigate()
   const { current: season } = useSeasons()
@@ -59,9 +67,15 @@ export default function HabitsPage() {
 
   const setRange = (r: Range) => { setRangeState(r); try { localStorage.setItem(RANGE_KEY, r) } catch { /* private mode */ } }
 
+  const loadPillars = useCallback(() =>
+    pillarsApi.pillars().then(setPillars).catch(() => {}), [])
+
   const load = useCallback(() =>
-    Promise.all([api.habits(), api.habitsHeatmap(YEAR_DAYS), api.goals()])
-      .then(([h, hm, g]) => { setHabits(h); setHeat(hm); setGoals(g); setError(null); setLoaded(true) })
+    Promise.all([api.habits(), api.habitsHeatmap(YEAR_DAYS), api.goals(), pillarsApi.pillars().catch(() => null)])
+      .then(([h, hm, g, p]) => {
+        setHabits(h); setHeat(hm); setGoals(g); if (p) setPillars(p)
+        setError(null); setLoaded(true)
+      })
       .catch(e => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setLoading(false)), [])
   useEffect(() => { void load() }, [load])
@@ -114,8 +128,8 @@ export default function HabitsPage() {
   }, [celebrating])
 
   const heatById = new Map(heat.map(r => [r.id, minutesByDate(r)] as const))
-  // The season's habits lead and make up the week's score; the rest sit below.
-  const { focus, others } = splitByFocus(habits, season)
+  // The season's habits lead and make up the week's score; the rest sit below (Work excluded).
+  const { focus, others } = splitByFocus(personalHabits, season)
   const withWeek = (list: Habit[]) => list.map(h => ({ h, done: daysThisWeek(heatById.get(h.id) ?? new Map()) }))
   const week = withWeek(focus)
   const weekDone = week.reduce((s, { h, done }) => s + Math.min(done, weeklyTarget(h)), 0)
@@ -133,7 +147,7 @@ export default function HabitsPage() {
     <header className="hb-head">
       <div>
         <h1>Habits</h1>
-        {habits.length > 0 && <p className="hb-head__summary">
+        {personalHabits.length > 0 && <p className="hb-head__summary">
           This week <b>{weekDone} of {weekTarget}</b>{longest > 0 && <> · longest run <b>{longest} {longest === 1 ? 'day' : 'days'}</b></>}
         </p>}
       </div>
@@ -143,19 +157,45 @@ export default function HabitsPage() {
       </div>
     </header>
 
-    {habits.length > 0 && <LevelCard level={levels.player} link />}
+    {personalHabits.length > 0 && <LevelCard level={levels.player} forgeXp={levels.forgeXp} bossXp={levels.bossXp} link />}
 
-    {habits.length > 0 && <SeasonBanner habits={habits} current={season} onEdit={() => setSeasonOpen(true)} />}
+    {personalHabits.length > 0 && <SeasonBanner habits={personalHabits} current={season} onEdit={() => setSeasonOpen(true)} />}
+
+    {pillars && pillars.pillars.length > 0 && (
+      <section aria-label="The Four Sanctuary Pillars" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="hb-head__actions" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <h2 style={{ margin: 0, fontSize: 16 }}>The Four Pillars</h2>
+          <Button size="sm" variant={anvilOpen ? 'primary' : 'quiet'} onClick={() => setAnvilOpen(v => !v)}>
+            {anvilOpen ? 'Hide Song Anvil' : 'Writing Vault & Anvil'}
+          </Button>
+        </div>
+        <div className="pillars-grid">
+          {pillars.pillars.map(p => (
+            <PillarCard
+              key={p.key}
+              pillar={p}
+              ladders={pillars.ladders}
+              todayIso={todayKey()}
+              bwLabel={p.key === 'athleticism' ? `${pillars.bodyweightKg.toFixed(1)}kg${pillars.bodyweightIsFallback ? ' ref' : ''}` : undefined}
+              ironMarksCount={p.key === 'athleticism' ? pillars.ironMarksCount : undefined}
+              onUpdated={next => { setPillars(next); void load() }}
+              onOpenWritingAnvil={p.key === 'writing' ? () => setAnvilOpen(true) : undefined}
+            />
+          ))}
+        </div>
+        {anvilOpen && <SongAnvil onScoreChanged={() => void loadPillars()} />}
+      </section>
+    )}
 
     <Tabs options={ranges} value={range} onChange={setRange} label="Heatmap range" />
 
     {error && <p className="hb-error" role="alert">Couldn't load habits ({error}). <Button size="sm" variant="quiet" onClick={() => void load()}>Retry</Button></p>}
 
     <div className={`hb-list hb-list--${range}`}>
-      {loading && habits.length === 0 && Array.from({ length: 4 }, (_, i) => <div key={i} className="hb-card" aria-hidden="true"><Skeleton height={22} width="40%" /><Skeleton height={14} /></div>)}
+      {loading && personalHabits.length === 0 && Array.from({ length: 4 }, (_, i) => <div key={i} className="hb-card" aria-hidden="true"><Skeleton height={22} width="40%" /><Skeleton height={14} /></div>)}
       {loading && <p className="ui-sr-only" role="status">Loading habits…</p>}
       {week.map(w => card(w, range))}
-      {!loading && !error && habits.length === 0 && <p className="hb-hint">No habits yet. Add one to start a streak.</p>}
+      {!loading && !error && personalHabits.length === 0 && <p className="hb-hint">No habits yet. Add one to start a streak.</p>}
     </div>
 
     {others.length > 0 && <section className="hb-others" aria-labelledby="hb-others">
@@ -164,10 +204,9 @@ export default function HabitsPage() {
       <div className="hb-list hb-list--4w">{withWeek(others).map(w => card(w, '4w'))}</div>
     </section>}
 
-    <SeasonSheet open={seasonOpen} habits={habits} current={season} onClose={() => setSeasonOpen(false)} />
+    <SeasonSheet open={seasonOpen} habits={personalHabits} current={season} onClose={() => setSeasonOpen(false)} />
 
     <GoalsSection goals={goals} habits={habits} onChanged={load} />
-    <ChallengesSection />
 
     <NewHabitSheet open={adding} onClose={() => setAdding(false)} onCreated={async () => { setAdding(false); await load() }} />
 

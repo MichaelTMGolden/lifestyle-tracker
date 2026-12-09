@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.Domain;
+using PersonalDashboard.Api.Endpoints;
 using PersonalDashboard.Api.Goals;
 
 namespace PersonalDashboard.Api.Alerts;
@@ -113,6 +114,10 @@ public class StreakBreakDetector : IAlertDetector
 
     public async Task<IEnumerable<Alert>> DetectAsync(AlertContext ctx, CancellationToken ct = default)
     {
+        var weekStart = HabitCadencePolicy.WeekStart(ctx.Today);
+        var week = await ctx.Db.WeeklyDeckWeeks.AsNoTracking().FirstOrDefaultAsync(w => w.WeekStart == weekStart, ct);
+        if (week?.Mode is "travel" or "deload") return Array.Empty<Alert>();
+
         var alerts = new List<Alert>();
         var habits = await ctx.Db.Habits.Where(h => !h.Archived)
             .Select(h => new { h.Id, h.Name, h.TracksTime, h.Cadence, Dates = h.Logs.Where(l => l.Completed).Select(l => l.Date).ToList() })
@@ -170,6 +175,10 @@ public class GoalOffPaceDetector : IAlertDetector
 
     public async Task<IEnumerable<Alert>> DetectAsync(AlertContext ctx, CancellationToken ct = default)
     {
+        var weekStart = HabitCadencePolicy.WeekStart(ctx.Today);
+        var week = await ctx.Db.WeeklyDeckWeeks.AsNoTracking().FirstOrDefaultAsync(w => w.WeekStart == weekStart, ct);
+        if (week?.Mode is "travel" or "deload") return Array.Empty<Alert>();
+
         var pacings = await GoalPacingService.ComputeAsync(ctx.Db, ctx.Today);
         var alerts = new List<Alert>();
         foreach (var g in pacings)

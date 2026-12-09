@@ -29,6 +29,8 @@ export default function TasksPage() {
   const requested = params.get('day')
   const selected = requested && days.includes(requested) ? requested : today
   const query = params.get('q') ?? ''
+  const scopeParam = params.get('scope')
+  const scope: 'all' | 'personal' | 'work' = scopeParam === 'personal' || scopeParam === 'work' ? scopeParam : 'all'
   const [sheet, setSheet] = useState<{ task: Todo | null } | null>(null)
   const [busy, setBusy] = useState(false)
   const [quickText, setQuickText] = useState('')
@@ -63,8 +65,10 @@ export default function TasksPage() {
   }
 
   const all = todos.data ?? []
-  const open = all.filter(t => !t.completedAt)
-  const done = all.filter(t => t.completedAt)
+  const matchesScope = (sc?: string | null) => scope === 'all' || (sc ?? 'personal') === scope
+  const scopedAll = all.filter(t => matchesScope(t.scope))
+  const open = scopedAll.filter(t => !t.completedAt)
+  const done = scopedAll.filter(t => t.completedAt)
   const matches = (t: Todo) => taskMatchesSearch(t, query)
   const plannedOn = (d: string) => open.filter(t => t.plannedFor === d)
   const dayEvents = (events.data ?? []).filter(e => eventOnDay(e, selected))
@@ -116,13 +120,16 @@ export default function TasksPage() {
   }
 
   // Quick to-dos for the selected day (the old "tomorrow planner", for any day).
-  const quickItems = dayTodos.data ?? []
+  const quickItems = (dayTodos.data ?? []).filter(d => matchesScope(d.scope))
   async function addQuick(e: FormEvent) {
     e.preventDefault()
     const title = quickText.trim()
     if (!title) return
     // Clear the draft only once it is saved, so a failure keeps what was typed.
-    await onAction(async () => { await api.createDailyTodo(title, selected); setQuickText(t => t.trim() === title ? '' : t) }, `Added to ${selectedLabel.short.toLowerCase() === 'today' ? 'today' : selectedLabel.long}.`)
+    await onAction(
+      async () => { await api.createDailyTodo(title, selected, scope === 'work' ? 'work' : 'personal'); setQuickText(t => t.trim() === title ? '' : t) },
+      `Added to ${selectedLabel.short.toLowerCase() === 'today' ? 'today' : selectedLabel.long}.`,
+    )
   }
   const reorderQuick = (ids: number[]) => onAction(() => api.reorderDailyTodos(ids), 'Order saved.')
 
@@ -143,7 +150,15 @@ export default function TasksPage() {
         <h1>Plan</h1>
         <p className="pl-head__sub">{open.length} open {open.length === 1 ? 'task' : 'tasks'}{inbox.length ? ` · ${inbox.length} in your inbox` : ''}</p>
       </div>
-      <Button size="sm" variant="primary" icon="plus" onClick={() => setSheet({ task: null })}>New task</Button>
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+        {(['all', 'personal', 'work'] as const).map(sc => (
+          <Button key={sc} size="sm" variant={scope === sc ? 'primary' : 'quiet'}
+            onClick={() => setParam('scope', sc === 'all' ? null : sc)}>
+            {sc === 'all' ? 'All' : sc === 'personal' ? 'Personal' : 'Work'}
+          </Button>
+        ))}
+        <Button size="sm" variant="primary" icon="plus" onClick={() => setSheet({ task: null })}>New task</Button>
+      </div>
     </header>
 
     {loadError && <p className="pl-error" role="alert">Couldn't load everything. {message(loadError)} <Button size="sm" variant="quiet" onClick={() => void resync()}>Retry</Button></p>}

@@ -3,6 +3,7 @@
 // which habit each kind of workout ticks.
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, type Habit, type WorkoutHabits } from '../../api'
+import { pillarsApi, type StravaStatus, type StudioStatus } from '../../pillarsApi'
 import { Button, Card, Pill } from '../../ui'
 import { useToast } from '../../ui/hooks'
 
@@ -133,6 +134,109 @@ export function WorkoutHabitsCard() {
       {row('strength', 'Lifting')}
       {row('run', 'Runs')}
       {row('other', 'Other workouts')}
+    </div>
+  </Card>
+}
+
+export function StravaCard() {
+  const toast = useToast()
+  const [st, setSt] = useState<StravaStatus | null>(null)
+  const [clientId, setClientId] = useState('')
+  const [clientSecret, setClientSecret] = useState('')
+  const [refreshToken, setRefreshToken] = useState('')
+  const [busy, setBusy] = useState(false)
+  const load = () => { pillarsApi.stravaStatus().then(setSt, () => setSt(null)) }
+  useEffect(load, [])
+
+  const act = async (fn: () => Promise<string>) => {
+    setBusy(true)
+    try { toast.show({ message: await fn() }) } catch (e) { toast.show({ message: message(e), tone: 'error' }) }
+    finally { setBusy(false); load() }
+  }
+
+  const connect = (e: FormEvent) => {
+    e.preventDefault()
+    if (!clientId.trim() || !clientSecret.trim() || !refreshToken.trim()) return
+    void act(async () => {
+      const r = await pillarsApi.stravaConnect({ clientId: clientId.trim(), clientSecret: clientSecret.trim(), refreshToken: refreshToken.trim() })
+      setClientSecret(''); setRefreshToken('')
+      if (!r.ok) throw new Error(r.error ?? 'Strava connect failed')
+      return `Strava connected (${r.created} new, ${r.updated} updated).`
+    })
+  }
+
+  return <Card title="Strava" aside={<Pill tone={st?.connected ? 'good' : undefined}>{st?.connected ? 'Connected' : 'Not connected'}</Pill>}>
+    <p className="cn-muted cn-sub">Running and cardio workouts automatically deduplicated within ±5 min against Garmin.</p>
+    {st?.connected ? <>
+      <p className="cn-p">{workouts(st.workouts)} · synced {ago(st.lastSyncedAt, 'never')}</p>
+      <div className="cn-row">
+        <Button size="sm" variant="primary" disabled={busy} onClick={() => void act(async () => {
+          const r = await pillarsApi.stravaSync()
+          if (!r.ok) throw new Error(r.error ?? 'Strava sync failed')
+          return r.created + r.updated === 0 ? 'Strava is up to date.' : `Strava: ${r.created} new, ${r.updated} updated.`
+        })}>{busy ? 'Syncing…' : 'Sync now'}</Button>
+        <Button size="sm" variant="quiet" disabled={busy} onClick={() => void act(async () => {
+          await pillarsApi.stravaDisconnect(); return 'Strava disconnected.'
+        })}>Disconnect</Button>
+      </div>
+    </> : <form className="cn-form" onSubmit={connect}>
+      <p className="cn-muted">Paste your Strava API Client ID, Client Secret, and Refresh Token (stored encrypted server-side).</p>
+      <input className="cn-input" placeholder="Strava Client ID" value={clientId} onChange={e => setClientId(e.target.value)} autoComplete="off" />
+      <input className="cn-input" type="password" placeholder="Strava Client Secret" value={clientSecret} onChange={e => setClientSecret(e.target.value)} autoComplete="off" />
+      <input className="cn-input" type="password" placeholder="Strava Refresh Token" value={refreshToken} onChange={e => setRefreshToken(e.target.value)} autoComplete="off" />
+      <Button type="submit" variant="primary" disabled={busy || !clientId.trim() || !clientSecret.trim() || !refreshToken.trim()}>
+        {busy ? 'Connecting…' : 'Connect Strava'}
+      </Button>
+    </form>}
+  </Card>
+}
+
+export function StudioIngestCard() {
+  const toast = useToast()
+  const [st, setSt] = useState<StudioStatus | null>(null)
+  const [fresh, setFresh] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const load = () => { pillarsApi.studioStatus().then(setSt, () => setSt(null)) }
+  useEffect(load, [])
+
+  const url = `${window.location.origin}${st?.path ?? '/api/ingest/skill-telemetry'}`
+  const copy = (text: string, what: string) => {
+    void navigator.clipboard?.writeText(text).then(
+      () => toast.show({ message: `${what} copied` }),
+      () => toast.show({ message: "Couldn't copy; select it instead.", tone: 'error' }),
+    )
+  }
+
+  async function newKey() {
+    if (st?.hasKey && !confirm('Rotate the Studio Rig ingest key? Existing desktops using the old key will need the new one.')) return
+    setBusy(true)
+    try { setFresh((await pillarsApi.studioNewKey()).key); load() }
+    catch (e) { toast.show({ message: message(e), tone: 'error' }) }
+    finally { setBusy(false) }
+  }
+
+  async function revoke() {
+    if (!confirm('Revoke Studio Rig ingest key?')) return
+    setBusy(true)
+    try { await pillarsApi.studioRevokeKey(); setFresh(null); load() }
+    catch (e) { toast.show({ message: message(e), tone: 'error' }) }
+    finally { setBusy(false) }
+  }
+
+  return <Card title="Studio Rig Telemetry (Track B)" aside={<Pill tone={st?.hasKey ? 'good' : undefined}>{st?.hasKey ? 'Ready' : 'Off'}</Pill>}>
+    <p className="cn-muted cn-sub">Receives pitch, Guitar Pro DI grading, and drill telemetry via POST to {url}.</p>
+    {st?.hasKey && <p className="cn-p">{st.records.toLocaleString()} telemetry records · last received {ago(st.lastReceivedAt, 'not yet')}</p>}
+    {fresh && <div className="cn-key" role="status">
+      <p><b>Studio ingest key</b> (shown once — save to your Studio Rig config):</p>
+      <code className="cn-code">{fresh}</code>
+      <Button size="sm" onClick={() => copy(fresh, 'Studio key')}>Copy key</Button>
+    </div>}
+    <div className="cn-row">
+      <Button size="sm" variant={st?.hasKey ? 'quiet' : 'primary'} disabled={busy} onClick={() => void newKey()}>
+        {st?.hasKey ? 'Rotate ingest key' : 'Generate studio key'}
+      </Button>
+      <Button size="sm" variant="quiet" onClick={() => copy(url, 'Endpoint URL')}>Copy URL</Button>
+      {st?.hasKey && <Button size="sm" variant="quiet" disabled={busy} onClick={() => void revoke()}>Revoke</Button>}
     </div>
   </Card>
 }

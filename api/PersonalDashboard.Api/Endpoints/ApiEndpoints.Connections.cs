@@ -219,7 +219,7 @@ public static partial class ApiEndpoints
         });
 
         // Pull recent days from Garmin (via the sidecar) and upsert under "Garmin (live)".
-        api.MapPost("/connections/garmin/sync", async (GarminSyncInput? body, AppDbContext db, IHttpClientFactory http, IConfiguration cfg) =>
+        api.MapPost("/connections/garmin/sync", async (GarminSyncInput? body, AppDbContext db, IHttpClientFactory http, IConfiguration cfg, HttpRequest req) =>
         {
             var email = await GetSecretAsync(db, "garmin.email");
             var pwEnc = await GetSecretAsync(db, "garmin.pw");
@@ -228,11 +228,13 @@ public static partial class ApiEndpoints
             if (pw is null) return Results.Json(new { error = "stored credentials can't be read — reconnect Garmin" }, statusCode: StatusCodes.Status400BadRequest);
 
             var days = Math.Clamp(body?.Days ?? 14, 1, 365);
-            var (ok, err, samples) = await GarminSyncService.PullAsync(http, cfg, email, pw, days, null);
+            var (ok, err, samples, workouts) = await GarminSyncService.PullBundleAsync(http, cfg, email, pw, days, null);
             if (!ok) return Results.Json(new { error = err }, statusCode: StatusCodes.Status502BadGateway);
 
             var written = await GarminSyncService.UpsertAsync(db, samples!);
-            return Results.Ok(new { written, days });
+            var clock = ClientClock.From(req);
+            var workoutsWritten = await GarminSyncService.UpsertWorkoutsAsync(db, workouts, clock.Today, await WorkoutStore.UserDayAsync(db, clock.OffsetMinutes));
+            return Results.Ok(new { written, workoutsWritten, days });
         });
 
         api.MapDelete("/connections/garmin/credentials", async (AppDbContext db) =>

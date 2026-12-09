@@ -82,6 +82,7 @@ builder.Services.AddSingleton<ReviewSynthesisService>();
 builder.Services.AddHttpClient(); // for calling the Garmin sidecar
 builder.Services.AddHttpClient("push", c => c.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddHttpClient("hevy", c => c.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddHttpClient("strava", c => c.Timeout = TimeSpan.FromSeconds(25));
 builder.Services.AddSingleton<PersonalDashboard.Api.Push.PushSender>();
 builder.Services.AddSingleton<PersonalDashboard.Api.Push.ReminderService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PersonalDashboard.Api.Push.ReminderService>()); // habit reminders, once a minute
@@ -166,8 +167,9 @@ app.Use(async (ctx, next) =>
     if (!string.IsNullOrEmpty(appPassword)
         && path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)
         && !path.StartsWith("/api/auth/", StringComparison.OrdinalIgnoreCase)
-        // The phone's workout upload checks its own key (exact path only).
-        && !string.Equals(path, PersonalDashboard.Api.Endpoints.WorkoutEndpoints.IngestPath, StringComparison.OrdinalIgnoreCase))
+        // Phone workout and Studio Rig telemetry uploads check their own ingest keys (exact paths only).
+        && !string.Equals(path, PersonalDashboard.Api.Endpoints.WorkoutEndpoints.IngestPath, StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(path, PersonalDashboard.Api.Endpoints.PillarEndpoints.IngestPath, StringComparison.OrdinalIgnoreCase))
     {
         if (ctx.Request.Cookies["pd_auth"] != AuthToken(appPassword!))
         {
@@ -204,9 +206,13 @@ app.MapPost("/api/auth/logout", (HttpContext ctx) =>
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok", service = "personal-dashboard-api" }));
 app.MapApiEndpoints();
 PersonalDashboard.Api.Endpoints.WorkoutEndpoints.MapIngest(app);
+PersonalDashboard.Api.Endpoints.PillarEndpoints.MapStudioIngest(app);
 app.MapGroup("/api").MapTodayBundleEndpoints();
 app.MapSettingsEndpoints();
 app.MapSkillProgressEndpoints();
+app.MapPillarEndpoints();
+app.MapSongAnvilEndpoints(builder.Configuration);
+app.MapWeeklyDeckEndpoints();
 app.MapExportEndpoints();
 // An unknown /api path is a 404, not the SPA page (a catch-all ranks below every real route).
 app.Map("/api/{**rest}", () => Results.NotFound(new { error = "No such API endpoint." }));

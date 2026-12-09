@@ -3,15 +3,21 @@
 import { get, send } from './api'
 
 export type SkillGoalStep = { id: number; title: string; doneOn: string | null }
+export type SkillGoalTier = 'trial' | 'ordeal' | 'boss'
 export type SkillGoal = {
   id: number; habitId: number; title: string; note: string | null
   createdOn: string; doneOn: string | null; steps: SkillGoalStep[]
+  tier?: SkillGoalTier; spokeKey?: string | null; investedMinutes?: number
 }
 
 export const skillGoalsApi = {
   list: () => get<SkillGoal[]>('/api/skill-goals'),
-  create: (body: { habitId: number; title: string; note: string | null; steps: string[] }) => send<SkillGoal>('POST', '/api/skill-goals', body),
-  edit: (id: number, body: { title: string; note: string | null }) => send<SkillGoal>('PUT', `/api/skill-goals/${id}`, body),
+  create: (body: { habitId: number; title: string; note: string | null; steps: string[]; tier?: SkillGoalTier; spokeKey?: string | null }) =>
+    send<SkillGoal>('POST', '/api/skill-goals', body),
+  edit: (id: number, body: { title: string; note: string | null; tier?: SkillGoalTier; spokeKey?: string | null }) =>
+    send<SkillGoal>('PUT', `/api/skill-goals/${id}`, body),
+  invest: (id: number, body: { minutes: number; spokeKey?: string | null; note?: string }) =>
+    send<SkillGoal>('POST', `/api/skill-goals/${id}/invest`, body),
   setDone: (id: number, done: boolean) => send<SkillGoal>('PUT', `/api/skill-goals/${id}/done`, { done }),
   remove: (id: number) => send<void>('DELETE', `/api/skill-goals/${id}`),
   addStep: (id: number, title: string) => send<SkillGoal>('POST', `/api/skill-goals/${id}/steps`, { title }),

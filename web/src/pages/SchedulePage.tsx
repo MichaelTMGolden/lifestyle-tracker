@@ -6,8 +6,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type ScheduleBlock, type ScheduleDay } from '../api'
 import { useNowMinutes, usePoll } from '../hooks'
 import { categoryColor, fmtDate, fmtMinutes, withNowLine } from '../lib'
+import { settingsApi } from '../settings'
 import { Button, Sheet, Skeleton, Tabs } from '../ui'
 import { useToast } from '../ui/hooks'
+import { WeeklyDeck } from './schedule/WeeklyDeck'
 import './schedule/schedule.css'
 
 const endOf = (b: ScheduleBlock) => (b.durationMinutes != null ? b.startMinutes + b.durationMinutes : Infinity)
@@ -17,6 +19,7 @@ const views = [{ value: 'day', label: 'Day' }, { value: 'week', label: 'Week' }]
 
 export default function SchedulePage() {
   const toast = useToast()
+  const [deckMode, setDeckMode] = useState<'deck' | 'timetable' | null>(null)
   const [week, setWeek] = useState<ScheduleDay[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<{ hasDefault: boolean; revertOn: string | null }>({ hasDefault: false, revertOn: null })
@@ -28,6 +31,10 @@ export default function SchedulePage() {
   const [busy, setBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const now = useNowMinutes()
+
+  useEffect(() => {
+    settingsApi.get().then(s => setDeckMode(cur => cur ?? (s.showHourlyTimetable ? 'timetable' : 'deck')), () => setDeckMode(cur => cur ?? 'deck'))
+  }, [])
 
   const load = useCallback(() => Promise.all([api.scheduleWeek(), api.scheduleStatus()])
     .then(([w, s]) => { setWeek(w); setStatus(s); setError(null) })
@@ -80,40 +87,54 @@ export default function SchedulePage() {
     {d.blocks.length === 0 && <li className="sc-empty">Nothing in the routine for this day.</li>}
   </ul>
 
+  const activeMode = deckMode ?? 'deck'
+
   return <div className="sc-page">
     <header className="sc-head">
       <div>
-        <h1>Routine</h1>
-        <p className="sc-head__sub">Your weekly template. Calendar events take precedence on the day.</p>
+        <h1>{activeMode === 'deck' ? 'Weekly Deck' : 'Routine'}</h1>
+        <p className="sc-head__sub">
+          {activeMode === 'deck'
+            ? 'Nomad-proof weekly session cards auto-claimed by Hevy, Garmin/Strava & practice logs.'
+            : 'Your weekly hourly template. Calendar events take precedence on the day.'}
+        </p>
       </div>
-      <Button size="sm" variant="quiet" icon="plus" disabled={busy} onClick={() => fileRef.current?.click()}>{busy ? 'Importing…' : 'Upload'}</Button>
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Button size="sm" variant={activeMode === 'deck' ? 'primary' : 'quiet'} onClick={() => setDeckMode('deck')}>Weekly Deck</Button>
+        <Button size="sm" variant={activeMode === 'timetable' ? 'primary' : 'quiet'} onClick={() => setDeckMode('timetable')}>Hourly Timetable (Feb)</Button>
+        {activeMode === 'timetable' && (
+          <Button size="sm" variant="quiet" icon="plus" disabled={busy} onClick={() => fileRef.current?.click()}>{busy ? 'Importing…' : 'Upload'}</Button>
+        )}
+      </div>
       <input ref={fileRef} type="file" accept=".md,.markdown,.txt" hidden onChange={e => { if (e.target.files?.length) setPending(e.target.files[0]); e.target.value = '' }} />
     </header>
 
-    {error && <p className="sc-error" role="alert">{week ? 'Showing the last loaded routine.' : "Couldn't load your routine."} <Button size="sm" variant="quiet" onClick={() => void load()}>Retry</Button></p>}
-    {status.revertOn && <div className="sc-temp">
-      <span>Temporary routine until <b>{fmtDate(status.revertOn)}</b>, then back to your default.</span>
-      <Button size="sm" variant="quiet" disabled={busy} onClick={() => void restoreDefault()}>Restore now</Button>
-    </div>}
-
-    <Tabs options={views} value={view} onChange={setView} label="Show" />
-
-    {!week ? <Skeleton lines={5} height={48} />
-      : view === 'day' ? <>
-        <div className="sc-days" role="group" aria-label="Day">
-          {dayTabs.map(t => <button key={t.value} type="button" aria-pressed={t.value === current?.day} className={`sc-day${t.value === current?.day ? ' sc-day--on' : ''}`} onClick={() => setDay(t.value)}>{t.label}</button>)}
-        </div>
-        {current && dayList(current)}
-      </>
-      : <div className="sc-week">
-        {week.map(d => <section key={d.day} className={`sc-col${isToday(d.day) ? ' sc-col--today' : ''}`} aria-label={d.day}>
-          <h2>{isToday(d.day) ? 'Today' : short(d.day)}</h2>
-          {dayList(d)}
-        </section>)}
+    {activeMode === 'deck' ? <WeeklyDeck /> : <>
+      {error && <p className="sc-error" role="alert">{week ? 'Showing the last loaded routine.' : "Couldn't load your routine."} <Button size="sm" variant="quiet" onClick={() => void load()}>Retry</Button></p>}
+      {status.revertOn && <div className="sc-temp">
+        <span>Temporary routine until <b>{fmtDate(status.revertOn)}</b>, then back to your default.</span>
+        <Button size="sm" variant="quiet" disabled={busy} onClick={() => void restoreDefault()}>Restore now</Button>
       </div>}
 
-    <BlockSheet selected={selected} onClose={() => setSelected(null)} onSave={saveNote} />
-    <ImportSheet file={pending} hasDefault={status.hasDefault} busy={busy} onCancel={() => setPending(null)} onApply={doImport} />
+      <Tabs options={views} value={view} onChange={setView} label="Show" />
+
+      {!week ? <Skeleton lines={5} height={48} />
+        : view === 'day' ? <>
+          <div className="sc-days" role="group" aria-label="Day">
+            {dayTabs.map(t => <button key={t.value} type="button" aria-pressed={t.value === current?.day} className={`sc-day${t.value === current?.day ? ' sc-day--on' : ''}`} onClick={() => setDay(t.value)}>{t.label}</button>)}
+          </div>
+          {current && dayList(current)}
+        </>
+        : <div className="sc-week">
+          {week.map(d => <section key={d.day} className={`sc-col${isToday(d.day) ? ' sc-col--today' : ''}`} aria-label={d.day}>
+            <h2>{isToday(d.day) ? 'Today' : short(d.day)}</h2>
+            {dayList(d)}
+          </section>)}
+        </div>}
+
+      <BlockSheet selected={selected} onClose={() => setSelected(null)} onSave={saveNote} />
+      <ImportSheet file={pending} hasDefault={status.hasDefault} busy={busy} onCancel={() => setPending(null)} onApply={doImport} />
+    </>}
   </div>
 }
 

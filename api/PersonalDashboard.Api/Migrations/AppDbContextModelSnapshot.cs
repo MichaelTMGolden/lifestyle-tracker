@@ -239,6 +239,10 @@ namespace PersonalDashboard.Api.Migrations
                     b.Property<DateTimeOffset?>("CompletedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<int>("Mode")
                         .HasColumnType("integer");
 
@@ -283,6 +287,9 @@ namespace PersonalDashboard.Api.Migrations
                     b.Property<DateOnly>("Date")
                         .HasColumnType("date");
 
+                    b.Property<bool>("IsSlip")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Label")
                         .HasColumnType("text");
 
@@ -310,6 +317,10 @@ namespace PersonalDashboard.Api.Migrations
                     b.Property<bool>("Done")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");
 
@@ -329,6 +340,9 @@ namespace PersonalDashboard.Api.Migrations
                     b.Property<int>("Id")
                         .HasColumnType("integer");
 
+                    b.Property<string>("ActiveSeasonFocus")
+                        .HasColumnType("text");
+
                     b.Property<int>("ArtistFollowersTarget")
                         .HasColumnType("integer");
 
@@ -338,11 +352,20 @@ namespace PersonalDashboard.Api.Migrations
                     b.Property<int>("ArtistTotalStreamsTarget")
                         .HasColumnType("integer");
 
+                    b.Property<double?>("BaselineHrvMs")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("BaselineRestingHr")
+                        .HasColumnType("double precision");
+
                     b.Property<int>("CaloriesTarget")
                         .HasColumnType("integer");
 
                     b.Property<int>("CarbsGTarget")
                         .HasColumnType("integer");
+
+                    b.Property<double>("FallbackBodyweightKg")
+                        .HasColumnType("double precision");
 
                     b.Property<int>("FatGTarget")
                         .HasColumnType("integer");
@@ -356,6 +379,9 @@ namespace PersonalDashboard.Api.Migrations
                     b.Property<int>("RestingHrBaseline")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("ShowHourlyTimetable")
+                        .HasColumnType("boolean");
+
                     b.Property<int>("SleepMinutesTarget")
                         .HasColumnType("integer");
 
@@ -364,6 +390,12 @@ namespace PersonalDashboard.Api.Migrations
 
                     b.Property<int>("StepsTarget")
                         .HasColumnType("integer");
+
+                    b.Property<double?>("TargetHrvMs")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("TargetRestingHr")
+                        .HasColumnType("double precision");
 
                     b.HasKey("Id");
 
@@ -414,6 +446,40 @@ namespace PersonalDashboard.Api.Migrations
                     b.HasKey("Date");
 
                     b.ToTable("DayNotes");
+                });
+
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.ExerciseClassification", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("IsCompound")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("MovementBucket")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("PplGroup")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NormalizedName")
+                        .IsUnique();
+
+                    b.ToTable("ExerciseClassifications");
                 });
 
             modelBuilder.Entity("PersonalDashboard.Api.Domain.FoodEntry", b =>
@@ -580,6 +646,9 @@ namespace PersonalDashboard.Api.Migrations
 
                     b.Property<string>("Name")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("PillarKey")
                         .HasColumnType("text");
 
                     b.Property<DateOnly?>("ReminderLastSentOn")
@@ -1119,9 +1188,19 @@ namespace PersonalDashboard.Api.Migrations
                     b.Property<int>("HabitId")
                         .HasColumnType("integer");
 
+                    b.Property<int>("InvestedMinutes")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Note")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
+
+                    b.Property<string>("SpokeKey")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Tier")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<string>("Title")
                         .IsRequired()
@@ -1164,6 +1243,208 @@ namespace PersonalDashboard.Api.Migrations
                     b.ToTable("SkillGoalSteps");
                 });
 
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.SkillLadderPass", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly>("PassedOn")
+                        .HasColumnType("date");
+
+                    b.Property<string>("PillarKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SpokeKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("TierCode")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PillarKey", "SpokeKey");
+
+                    b.HasIndex("TierCode", "PassedOn")
+                        .IsUnique();
+
+                    b.ToTable("SkillLadderPasses");
+                });
+
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.SkillTelemetryRecord", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int?>("DurationMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ExerciseName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ExternalId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("MetricsJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("PillarKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly>("RecordedOn")
+                        .HasColumnType("date");
+
+                    b.Property<double>("Score")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("Source")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SpokeKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Source", "ExternalId")
+                        .IsUnique()
+                        .HasFilter("\"ExternalId\" IS NOT NULL");
+
+                    b.HasIndex("PillarKey", "SpokeKey", "RecordedOn");
+
+                    b.ToTable("SkillTelemetryRecords");
+                });
+
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.SongProject", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("BandLocked")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("CentralLine")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CriticFeedback")
+                        .HasColumnType("text");
+
+                    b.Property<double?>("CriticScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("CurrentLyricsText")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<double?>("DeterministicScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<bool>("InAnvil")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("InCampaign")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("InitialDraftText")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("MetricsJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("ShippedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InAnvil", "Stage");
+
+                    b.ToTable("SongProjects");
+                });
+
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.SpokePracticeLog", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<int?>("HabitId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("LoggedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Minutes")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text");
+
+                    b.Property<string>("PillarKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int?>("SkillGoalId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SpokeKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HabitId");
+
+                    b.HasIndex("SkillGoalId");
+
+                    b.HasIndex("PillarKey", "Date");
+
+                    b.ToTable("SpokePracticeLogs");
+                });
+
             modelBuilder.Entity("PersonalDashboard.Api.Domain.TodoItem", b =>
                 {
                     b.Property<long>("Id")
@@ -1193,6 +1474,10 @@ namespace PersonalDashboard.Api.Migrations
                     b.Property<int>("Priority")
                         .HasColumnType("integer");
 
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");
 
@@ -1207,6 +1492,88 @@ namespace PersonalDashboard.Api.Migrations
                     b.HasIndex("PlannedFor", "IsPriority");
 
                     b.ToTable("TodoItems");
+                });
+
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.WeeklyDeckTemplateItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AutoMatchKind")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("DeloadTargetCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("HabitId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("PillarKey")
+                        .HasColumnType("text");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TargetCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TargetMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("TravelTargetCount")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HabitId");
+
+                    b.HasIndex("IsActive", "SortOrder");
+
+                    b.ToTable("WeeklyDeckTemplateItems");
+                });
+
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.WeeklyDeckWeek", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ManualClaimsJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly>("WeekStart")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WeekStart")
+                        .IsUnique();
+
+                    b.ToTable("WeeklyDeckWeeks");
                 });
 
             modelBuilder.Entity("PersonalDashboard.Api.Domain.WeeklyReview", b =>
@@ -1524,6 +1891,33 @@ namespace PersonalDashboard.Api.Migrations
                         .HasForeignKey("SkillGoalId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.SpokePracticeLog", b =>
+                {
+                    b.HasOne("PersonalDashboard.Api.Domain.Habit", "Habit")
+                        .WithMany()
+                        .HasForeignKey("HabitId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("PersonalDashboard.Api.Domain.SkillGoal", "SkillGoal")
+                        .WithMany()
+                        .HasForeignKey("SkillGoalId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Habit");
+
+                    b.Navigation("SkillGoal");
+                });
+
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.WeeklyDeckTemplateItem", b =>
+                {
+                    b.HasOne("PersonalDashboard.Api.Domain.Habit", "Habit")
+                        .WithMany()
+                        .HasForeignKey("HabitId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Habit");
                 });
 
             modelBuilder.Entity("PersonalDashboard.Api.Domain.Workout", b =>

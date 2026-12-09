@@ -12,22 +12,52 @@ export type Practice = {
   bestStreak: number
 }
 
+export const isWorkPractice = (p: { name: string }) => p.name.trim().toLowerCase() === 'work'
+
+export const FORGE_BONUS = { ironMark: 75, lockedTier: 150 } as const
+export const BOSS_XP = { trial: 250, ordeal: 600, boss: 1500 } as const
+
 /**
- * XP for one habit. Timed: a point a minute plus 10 per practice day, so short
- * daily sessions still count. Ticked: 30 per day. Best run: 5 a day (20 a week).
+ * Forge XP for one personal habit (Work is strictly excluded from Sanctuary XP).
+ * Timed sessions apply diminishing daily returns past 60 min/day to reward steady cadence over bingeing.
  */
 export function xpFor(p: Practice): number {
-  const work = p.tracksTime ? p.totalMinutes + 10 * p.totalCompletions : 30 * p.totalCompletions
-  const run = p.cadence === 'weekly' ? 20 * p.bestStreak : 5 * p.bestStreak
+  if (isWorkPractice(p)) return 0
+  let work: number
+  if (p.tracksTime) {
+    const days = Math.max(1, p.totalCompletions || (p.totalMinutes > 0 ? 1 : 0))
+    const avg = p.totalMinutes / days
+    const dailyWeighted =
+      Math.min(avg, 60) * 1.5
+      + Math.max(0, Math.min(avg, 120) - 60) * 0.75
+      + Math.max(0, avg - 120) * 0.35
+    work = dailyWeighted * days + 12 * p.totalCompletions
+  } else {
+    work = 35 * p.totalCompletions
+  }
+  const run = p.cadence === 'weekly' ? 25 * p.bestStreak : 6 * p.bestStreak
   return Math.max(0, Math.round(work + run))
 }
 
-/** Bonus XP for skill goals: reaching one, and each step ticked on the way. */
-export const GOAL_XP = 150
-export const STEP_XP = 15
-type GoalLike = { doneOn: string | null; steps: { doneOn: string | null }[] }
+/** Bonus XP for unified Boss / Ordeal / Trial skill goals and ticked steps. */
+export const GOAL_XP = BOSS_XP.trial
+export const STEP_XP = 20
+type GoalLike = { doneOn: string | null; tier?: string | null; steps: { doneOn: string | null }[] }
 export const goalXp = (goals: GoalLike[]) =>
-  goals.reduce((s, g) => s + (g.doneOn ? GOAL_XP : 0) + STEP_XP * g.steps.filter(x => x.doneOn).length, 0)
+  goals.reduce((s, g) => {
+    const payout = g.tier === 'boss' ? BOSS_XP.boss : g.tier === 'ordeal' ? BOSS_XP.ordeal : BOSS_XP.trial
+    return s + (g.doneOn ? payout : 0) + STEP_XP * g.steps.filter(x => x.doneOn).length
+  }, 0)
+
+export const forgeBonusXp = (extras?: { ironMarksCount?: number; lockedTiersTotal?: number }) =>
+  (extras?.ironMarksCount ?? 0) * FORGE_BONUS.ironMark + (extras?.lockedTiersTotal ?? 0) * FORGE_BONUS.lockedTier
+
+/** XP for finishing challenges: only the finish pays, never the individual days. */
+export const CHALLENGE_XP = { standard: 250, long: 600 } as const
+type ChallengeLike = { mode: string; target: number; isComplete: boolean; archived?: boolean }
+export const challengeXp = (challenges: ChallengeLike[]) =>
+  challenges.reduce((s, c) => !c.isComplete || c.archived ? s
+    : s + (c.mode === 'Daily' && c.target >= 60 ? CHALLENGE_XP.long : CHALLENGE_XP.standard), 0)
 
 /** XP needed to reach `level` (level 1 is free): 50 × (level − 1)². */
 export const xpForLevel = (level: number) => 50 * (level - 1) ** 2
@@ -50,14 +80,15 @@ export const nextTitleAt = (level: number) => [...TITLES].reverse().find(([min])
 
 export type Badge = { id: string; name: string; detail: string; earned: boolean; progress: string }
 
-/** Badges across all habits, earned or not, in display order. */
+/** Badges across all personal habits (Work excluded), earned or not, in display order. */
 export function badges(habits: Practice[], goalsReached = 0): Badge[] {
-  const best = (f: (p: Practice) => number) => habits.reduce((m, p) => Math.max(m, f(p)), 0)
+  const personal = habits.filter(h => !isWorkPractice(h))
+  const best = (f: (p: Practice) => number) => personal.reduce((m, p) => Math.max(m, f(p)), 0)
   const dayRun = best(p => p.cadence === 'weekly' ? 0 : p.bestStreak)
   const topHours = best(p => p.tracksTime ? p.totalMinutes / 60 : 0)
-  const allHours = habits.reduce((s, p) => s + (p.tracksTime ? p.totalMinutes / 60 : 0), 0)
-  const days = habits.reduce((s, p) => s + p.totalCompletions, 0)
-  const broad = habits.filter(p => p.totalCompletions >= 10).length
+  const allHours = personal.reduce((s, p) => s + (p.tracksTime ? p.totalMinutes / 60 : 0), 0)
+  const days = personal.reduce((s, p) => s + p.totalCompletions, 0)
+  const broad = personal.filter(p => p.totalCompletions >= 10).length
   const b = (id: string, name: string, detail: string, have: number, need: number, unit: string): Badge =>
     ({ id, name, detail, earned: have >= need, progress: `${Math.min(Math.floor(have), need)} / ${need} ${unit}` })
   return [

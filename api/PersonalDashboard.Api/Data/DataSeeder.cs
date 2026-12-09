@@ -25,6 +25,7 @@ public static class DataSeeder
         await SeedScheduleAsync(db);   // weekly timetable from the bundled markdown
         await SeedHabitsAsync(db);     // practice definitions (no fake history)
         await SeedGoalsAsync(db);      // goal scaffold (needs habits to exist)
+        await SanctuarySeeder.SeedRealScaffoldAsync(db);
 
         // Production keeps a clean slate; everything below is invented sample data.
         if (!dummyData) return;
@@ -33,6 +34,7 @@ public static class DataSeeder
         // dummy DBs alike, like the food backfill below.
         await SeedArtistKpisAsync(db);
         await SeedChallengesAsync(db);
+        await SanctuarySeeder.SeedDummySamplesAsync(db);
 
         // Already-populated dummy DB: just backfill the sample food if missing.
         if (await db.DataSources.AnyAsync()) { await SeedFoodAsync(db); return; }

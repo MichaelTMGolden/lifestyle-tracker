@@ -46,6 +46,9 @@ function GoalCard({ goal: g, onEdit, onDelete, onRetire }: { goal: Goal; onEdit:
   const pace = goalPace(g)
   const done = g.state === 'complete'
   const pct = done ? 100 : Math.round(g.progress * 100)
+  const chapterSizeHours = g.targetMinutes >= 12000 ? 50 : 25
+  const totalChapters = Math.max(1, Math.ceil(g.targetMinutes / (chapterSizeHours * 60)))
+  const currentChapter = Math.min(totalChapters, Math.floor(g.accumulatedMinutes / (chapterSizeHours * 60)) + 1)
   const eta = done
     ? g.completedOn ? `Completed ${fmtDate(g.completedOn)}${g.startDate ? ` in ${fmtDaySpan(Math.max(1, daysBetween(g.startDate, g.completedOn)))}` : ''}` : 'Complete'
     : g.state === 'stalled' ? 'No recent practice'
@@ -53,7 +56,10 @@ function GoalCard({ goal: g, onEdit, onDelete, onRetire }: { goal: Goal; onEdit:
     : 'No recent pace to project from'
 
   return <Card title={g.name} tone={done ? 'accent' : undefined}
-    aside={pace && <Pill tone={pace.tone}>{pace.text}</Pill>}>
+    aside={<div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+      {totalChapters > 1 && !done && <Pill>Ch {currentChapter}/{totalChapters} ({chapterSizeHours}h)</Pill>}
+      {pace && <Pill tone={pace.tone}>{pace.text}</Pill>}
+    </div>}>
     <div className="hb-goal__figures">
       <span className="hb-goal__value">{fmtHours(done ? g.targetMinutes : g.accumulatedMinutes)}</span>
       <span className="hb-hint">of {fmtHours(g.targetMinutes)} · {pct}%</span>

@@ -1,12 +1,14 @@
 using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Domain;
+using PersonalDashboard.Api.Pillars;
 
 namespace PersonalDashboard.Api.Endpoints;
 
-public record SkillGoalInput(int HabitId, string? Title, string? Note, List<string>? Steps);
-public record SkillGoalEdit(string? Title, string? Note);
+public record SkillGoalInput(int HabitId, string? Title, string? Note, List<string>? Steps, string? Tier = null, string? SpokeKey = null);
+public record SkillGoalEdit(string? Title, string? Note, string? Tier = null, string? SpokeKey = null);
 public record SkillGoalDone(bool Done);
+public record SkillGoalInvestInput(int Minutes, string? SpokeKey = null, string? Note = null);
 public record SkillGoalStepInput(string? Title);
 public record SkillGoalStepEdit(string? Title, bool? Done);
 
@@ -23,10 +25,14 @@ public static class SkillGoals
     public const int MaxOpen = 20;
 
     public record StepRow(int Id, string Title, DateOnly? DoneOn);
-    public record GoalRow(int Id, int HabitId, string Title, string? Note, DateOnly CreatedOn, DateOnly? DoneOn, List<StepRow> Steps);
+    public record GoalRow(
+        int Id, int HabitId, string Title, string? Note, DateOnly CreatedOn, DateOnly? DoneOn,
+        List<StepRow> Steps, string Tier = "trial", string? SpokeKey = null, int InvestedMinutes = 0);
 
-    public static GoalRow Row(SkillGoal g) => new(g.Id, g.HabitId, g.Title, g.Note, g.CreatedOn, g.DoneOn,
-        g.Steps.OrderBy(s => s.Position).ThenBy(s => s.Id).Select(s => new StepRow(s.Id, s.Title, s.DoneOn)).ToList());
+    public static GoalRow Row(SkillGoal g) => new(
+        g.Id, g.HabitId, g.Title, g.Note, g.CreatedOn, g.DoneOn,
+        g.Steps.OrderBy(s => s.Position).ThenBy(s => s.Id).Select(s => new StepRow(s.Id, s.Title, s.DoneOn)).ToList(),
+        PillarCatalog.NormalizeTier(g.Tier), g.SpokeKey, g.InvestedMinutes);
 
     /// <summary>A trimmed title, or an error message.</summary>
     static (string? Value, string? Error) Title(string? raw, string what)
@@ -59,6 +65,8 @@ public static class SkillGoals
         var goal = new SkillGoal
         {
             HabitId = input.HabitId, Title = title!, Note = note, CreatedOn = today,
+            Tier = PillarCatalog.NormalizeTier(input.Tier),
+            SpokeKey = string.IsNullOrWhiteSpace(input.SpokeKey) ? null : input.SpokeKey.Trim().ToLowerInvariant(),
             Steps = steps.Select((s, i) => new SkillGoalStep { Title = s, Position = i }).ToList(),
         };
         db.SkillGoals.Add(goal);
@@ -77,6 +85,27 @@ public static class SkillGoals
         if (noteError is not null) return (null, noteError);
         if (await LoadAsync(db, id) is not { } goal) return (null, null);
         goal.Title = title!; goal.Note = note;
+        if (input.Tier is not null) goal.Tier = PillarCatalog.NormalizeTier(input.Tier);
+        if (input.SpokeKey is not null) goal.SpokeKey = string.IsNullOrWhiteSpace(input.SpokeKey) ? null : input.SpokeKey.Trim().ToLowerInvariant();
+        await db.SaveChangesAsync();
+        return (Row(goal), null);
+    }
+
+    public static async Task<(GoalRow? Goal, string? Error)> InvestAsync(AppDbContext db, int id, SkillGoalInvestInput input, DateOnly today)
+    {
+        if (input.Minutes is <= 0 or > 1440) return (null, "minutes must be between 1 and 1440");
+        if (await LoadAsync(db, id) is not { } goal) return (null, null);
+        goal.InvestedMinutes += input.Minutes;
+        var habit = await db.Habits.AsNoTracking().FirstOrDefaultAsync(h => h.Id == goal.HabitId);
+        var spoke = string.IsNullOrWhiteSpace(input.SpokeKey) ? goal.SpokeKey : input.SpokeKey.Trim().ToLowerInvariant();
+        if (habit?.PillarKey is { Length: > 0 } pKey && spoke is { Length: > 0 } sKey && PillarCatalog.IsValidSpoke(pKey, sKey))
+        {
+            db.SpokePracticeLogs.Add(new SpokePracticeLog
+            {
+                PillarKey = pKey, SpokeKey = sKey, HabitId = habit.Id, SkillGoalId = goal.Id,
+                Date = today, Minutes = input.Minutes, Note = input.Note, LoggedAt = DateTimeOffset.UtcNow,
+            });
+        }
         await db.SaveChangesAsync();
         return (Row(goal), null);
     }
@@ -148,6 +177,9 @@ public static class SkillGoals
 
         api.MapPut("/skill-goals/{id:int}/done", async (int id, SkillGoalDone body, AppDbContext db, HttpRequest req) =>
             await SetDoneAsync(db, id, body.Done, ClientClock.From(req).Today) is { } g ? Results.Ok(g) : Results.NotFound());
+
+        api.MapPost("/skill-goals/{id:int}/invest", async (int id, SkillGoalInvestInput body, AppDbContext db, HttpRequest req) =>
+            Reply(await InvestAsync(db, id, body, ClientClock.From(req).Today)));
 
         api.MapDelete("/skill-goals/{id:int}", async (int id, AppDbContext db) =>
         {

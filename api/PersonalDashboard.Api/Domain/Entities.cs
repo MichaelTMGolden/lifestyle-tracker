@@ -18,6 +18,8 @@ public enum SourceKind
     SpotifyArtist = 7, // manual Spotify-for-Artists KPIs (no public artist API)
     Hevy = 8,          // lifting workouts via Hevy's API (Hevy Pro key)
     AppleHealth = 9,   // workouts pushed from the phone (Health Auto Export or a Shortcut)
+    Strava = 10,       // running / cardio workouts synced via Strava OAuth
+    StudioRig = 11,    // pitch/guitar telemetry synced from the local Studio Rig
 }
 
 public class DataSource
@@ -164,6 +166,9 @@ public class Habit
     /// <summary>Display colour as #rrggbb; null means the app picks one from the habit's id.</summary>
     public string? ColorHex { get; set; }
 
+    /// <summary>Optional Placement-A pillar key: singing | guitar | writing | athleticism.</summary>
+    public string? PillarKey { get; set; }
+
     public List<HabitLog> Logs { get; set; } = new();
 }
 
@@ -206,6 +211,16 @@ public class SkillGoal
     public DateOnly CreatedOn { get; set; }
     /// <summary>The day it was reached; null while still working toward it.</summary>
     public DateOnly? DoneOn { get; set; }
+
+    /// <summary>Unified progression tier: trial | ordeal | boss.</summary>
+    public string Tier { get; set; } = "trial";
+
+    /// <summary>Optional spoke key within the habit's pillar (e.g. calisthenics, lead_phrasing).</summary>
+    public string? SpokeKey { get; set; }
+
+    /// <summary>Cumulative practice minutes invested directly toward this boss/trial.</summary>
+    public int InvestedMinutes { get; set; }
+
     public List<SkillGoalStep> Steps { get; set; } = new();
 }
 
@@ -484,6 +499,9 @@ public class DailyTodo
     public DateTimeOffset CreatedAt { get; set; }
     /// <summary>Manual drag-to-reorder position within a day (ascending). Ties break on CreatedAt.</summary>
     public int SortOrder { get; set; }
+
+    /// <summary>Task scope: personal | work. Excluded from Habits/Focus/XP; filters Today and /tasks.</summary>
+    public string Scope { get; set; } = "personal";
 }
 
 public enum ChallengeMode { Daily, Quantity }
@@ -514,6 +532,10 @@ public class Challenge
     public bool Archived { get; set; }
     public string? ColorHex { get; set; }
 
+    /// <summary>Daily only: "do" = tick the days you did it; "avoid" = every day counts as clean
+    /// unless a slip is logged (always a strict chain).</summary>
+    public string Kind { get; set; } = "do";
+
     public List<ChallengeEntry> Entries { get; set; } = new();
 }
 
@@ -525,8 +547,10 @@ public class ChallengeEntry
     public DateOnly Date { get; set; }
     /// <summary>Daily: 1; Quantity: usually 1, custom allowed.</summary>
     public double Amount { get; set; } = 1;
-    /// <summary>Quantity: e.g. a song title; Daily: optional note.</summary>
+    /// <summary>Quantity: e.g. a song title; Daily: optional note (for an avoid slip, what set it off).</summary>
     public string? Label { get; set; }
+    /// <summary>Avoid challenges: true = a slip on this day; false = the day confirmed clean.</summary>
+    public bool IsSlip { get; set; }
 }
 
 public enum ScheduleCategory { Routine, Work, Training, Music, Meal, Personal, Sleep, Other }
@@ -574,6 +598,9 @@ public class TodoItem
     public bool IsPriority { get; set; }
     /// <summary>Manual drag-to-reorder position among open tasks (ascending). Ties break on Priority then DueAt.</summary>
     public int SortOrder { get; set; }
+
+    /// <summary>Task scope: personal | work. Excluded from Habits/Focus/XP; filters Today and /tasks.</summary>
+    public string Scope { get; set; } = "personal";
 }
 
 /// <summary>Personal targets shared by summaries, logging and reviews.</summary>
@@ -592,6 +619,135 @@ public class DashboardSettings
     public int ArtistMonthlyListenersTarget { get; set; } = 1000;
     public int ArtistFollowersTarget { get; set; }
     public int ArtistTotalStreamsTarget { get; set; }
+
+    /// <summary>Fallback bodyweight in kg for strength relative ratios when no weight_kg sample is logged.</summary>
+    public double FallbackBodyweightKg { get; set; } = 75.0;
+
+    /// <summary>Optional resting HR anchor (bpm) and goal target (bpm) for long-term improvement tracking.</summary>
+    public double? BaselineRestingHr { get; set; }
+    public double? TargetRestingHr { get; set; }
+
+    /// <summary>Optional HRV anchor (ms) and goal target (ms) for autonomic recovery tracking.</summary>
+    public double? BaselineHrvMs { get; set; }
+    public double? TargetHrvMs { get; set; }
+
+    /// <summary>Whether /schedule opens the hourly timetable by default (false = Weekly Session Deck until Feb).</summary>
+    public bool ShowHourlyTimetable { get; set; }
+
+    /// <summary>Comma-separated pillar/habit keys emphasized in QuickLog &amp; Today (empty = show all).</summary>
+    public string? ActiveSeasonFocus { get; set; }
+}
+
+/// <summary>Spoke-level practice log attributed to a pillar spoke and optional boss/trial goal.</summary>
+public class SpokePracticeLog
+{
+    public long Id { get; set; }
+    public required string PillarKey { get; set; }
+    public required string SpokeKey { get; set; }
+    public int? HabitId { get; set; }
+    public Habit? Habit { get; set; }
+    public int? SkillGoalId { get; set; }
+    public SkillGoal? SkillGoal { get; set; }
+    public DateOnly Date { get; set; }
+    public int Minutes { get; set; }
+    public string? Note { get; set; }
+    public DateTimeOffset LoggedAt { get; set; }
+}
+
+/// <summary>Single calendar-day pass against a binary skill ladder tier (2 separate days lock the tier).</summary>
+public class SkillLadderPass
+{
+    public long Id { get; set; }
+    public required string PillarKey { get; set; }
+    public required string SpokeKey { get; set; }
+    /// <summary>Unique catalog identifier, e.g. "calisthenics:muscle_up_t2".</summary>
+    public required string TierCode { get; set; }
+    public DateOnly PassedOn { get; set; }
+    public string? Note { get; set; }
+    public DateTimeOffset RecordedAt { get; set; }
+}
+
+/// <summary>Deterministic skill telemetry ingested from Studio Rig or practice analyzers.</summary>
+public class SkillTelemetryRecord
+{
+    public long Id { get; set; }
+    public SourceKind Source { get; set; } = SourceKind.StudioRig;
+    public string? ExternalId { get; set; }
+    public required string PillarKey { get; set; }
+    public required string SpokeKey { get; set; }
+    /// <summary>Normalized score on the 0.0-8.5 Objective Base scale.</summary>
+    public double Score { get; set; }
+    public string? ExerciseName { get; set; }
+    public int? DurationMinutes { get; set; }
+    public string? MetricsJson { get; set; }
+    public DateOnly RecordedOn { get; set; }
+    public DateTimeOffset RecordedAt { get; set; }
+}
+
+/// <summary>Songwriting project in the 30-Song Vault, strict 2-Slot Active Anvil, or 6-Song Campaign.</summary>
+public class SongProject
+{
+    public int Id { get; set; }
+    public required string Title { get; set; }
+    /// <summary>Lifecycle stage: vault | anvil | campaign | shipped | archived.</summary>
+    public string Stage { get; set; } = "vault";
+    public bool InAnvil { get; set; }
+    public bool InCampaign { get; set; }
+    public bool BandLocked { get; set; }
+    /// <summary>First draft captured when entering the Vault/Anvil — preserved to measure revision edit-ratio.</summary>
+    public string InitialDraftText { get; set; } = "";
+    public string CurrentLyricsText { get; set; } = "";
+    public string? CentralLine { get; set; }
+    public string? Notes { get; set; }
+    public double? DeterministicScore { get; set; }
+    public double? CriticScore { get; set; }
+    public string? CriticFeedback { get; set; }
+    public string? MetricsJson { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+    public DateTimeOffset? ShippedAt { get; set; }
+}
+
+/// <summary>Template card in the Monday-resetting Weekly Session Deck.</summary>
+public class WeeklyDeckTemplateItem
+{
+    public int Id { get; set; }
+    public required string Title { get; set; }
+    public string? PillarKey { get; set; }
+    public int? HabitId { get; set; }
+    public Habit? Habit { get; set; }
+    /// <summary>Auto-claim rule: hevy_push | hevy_pull | hevy_legs | run | habit_log | manual.</summary>
+    public string AutoMatchKind { get; set; } = "manual";
+    public int TargetCount { get; set; } = 1;
+    public int TargetMinutes { get; set; } = 30;
+    public int TravelTargetCount { get; set; } = 1;
+    public int DeloadTargetCount { get; set; } = 1;
+    public int SortOrder { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+/// <summary>Per-week state for the Weekly Session Deck (Normal | Travel | Deload mode and manual claims).</summary>
+public class WeeklyDeckWeek
+{
+    public int Id { get; set; }
+    public DateOnly WeekStart { get; set; }
+    /// <summary>Week mode: normal | travel | deload.</summary>
+    public string Mode { get; set; } = "normal";
+    /// <summary>JSON map of templateId (string) to manual completion count for that week.</summary>
+    public string ManualClaimsJson { get; set; } = "{}";
+    public string? Notes { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>Deterministic/custom classification mapping for Hevy exercise names into Strength/PPL buckets.</summary>
+public class ExerciseClassification
+{
+    public int Id { get; set; }
+    public required string NormalizedName { get; set; }
+    public string MovementBucket { get; set; } = "isolation";
+    public string PplGroup { get; set; } = "other";
+    public bool IsCompound { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
 }
 
 /// <summary>A stable, user-defined assessment rubric for a tracked skill.</summary>

@@ -30,7 +30,7 @@ public static partial class ApiEndpoints
         // Multiple syncs/sources replace a day's snapshot; they must not add up.
         var metricEnd = new DateTimeOffset(todayOnly.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
         var metricStart = metricEnd.AddDays(-14);
-        var summaryKeys = new[] { "steps", "calories_in", "sleep_score", "resting_hr", "body_battery" };
+        var summaryKeys = new[] { "steps", "calories_in", "sleep_score", "resting_hr", "body_battery", "hrv" };
         var summaryRows = await db.MetricSamples.AsNoTracking().Include(m => m.DataSource)
             .Where(m => summaryKeys.Contains(m.MetricKey) && m.RecordedAt >= metricStart && m.RecordedAt < metricEnd)
             .ToListAsync();
@@ -42,11 +42,12 @@ public static partial class ApiEndpoints
 
         var settings = await db.DashboardSettings.AsNoTracking().FirstOrDefaultAsync() ?? new DashboardSettings();
         var readinessSamples = await db.MetricSamples.AsNoTracking().Include(m => m.DataSource)
-            .Where(m => m.MetricKey == "sleep_score" || m.MetricKey == "resting_hr" || m.MetricKey == "stress_avg")
-            .OrderByDescending(m => m.RecordedAt).Take(1100).ToListAsync();
-        var readinessResult = ReadinessCalculator.Calculate(readinessSamples, clock, settings.RestingHrBaseline);
-        double? FreshValue(string key) => readinessResult.Components.First(c => c.Key == key) is { Status: "fresh" } c ? c.Value : null;
+            .Where(m => m.MetricKey == "sleep_score" || m.MetricKey == "resting_hr" || m.MetricKey == "stress_avg" || m.MetricKey == "hrv")
+            .OrderByDescending(m => m.RecordedAt).Take(1400).ToListAsync();
+        var readinessResult = ReadinessCalculator.CalculateDynamic(readinessSamples, clock, settings.RestingHrBaseline, settings.BaselineHrvMs);
+        double? FreshValue(string key) => readinessResult.Components.FirstOrDefault(c => c.Key == key) is { Status: "fresh" } c ? c.Value : null;
         var restingHr = FreshValue("resting_hr");
+        var hrv = FreshValue("hrv") ?? dailyMetrics.LastOrDefault(m => m.MetricKey == "hrv" && DateOnly.FromDateTime(m.RecordedAt.UtcDateTime) >= todayOnly.AddDays(-1))?.Value;
         var lastSleepScore = FreshValue("sleep_score");
 
         var bodyBattery = dailyMetrics.LastOrDefault(m => m.MetricKey == "body_battery" &&
@@ -64,6 +65,7 @@ public static partial class ApiEndpoints
         List<double> Spark(string key) => dailyMetrics.Where(m => m.MetricKey == key).Select(m => m.Value).ToList();
         var sleepSpark = Spark("sleep_score");
         var rhrSpark = Spark("resting_hr");
+        var hrvSpark = Spark("hrv");
         var stepsSpark = Spark("steps");
         var sleepAvg14 = sleepSpark.Count > 0 ? Math.Round(sleepSpark.Average()) : (double?)null;
         var readiness = readinessResult.Score;
@@ -92,11 +94,13 @@ public static partial class ApiEndpoints
             stepsToday = stepsToday.HasValue ? Math.Round(stepsToday.Value) : (double?)null,
             caloriesInToday = caloriesInToday.HasValue ? Math.Round(caloriesInToday.Value) : (double?)null,
             restingHr,
+            hrv = hrv.HasValue ? Math.Round(hrv.Value, 1) : (double?)null,
             bodyBattery = bodyBattery.HasValue ? Math.Round(bodyBattery.Value) : (double?)null,
             lastSleepScore = lastSleepScore.HasValue ? Math.Round(lastSleepScore.Value) : (double?)null,
             sleepAvg14,
             sleepSpark,
             rhrSpark,
+            hrvSpark,
             stepsSpark,
             readiness,
             readinessLabel,
@@ -128,5 +132,18 @@ public static partial class ApiEndpoints
     {
         // --- At-a-glance "today" rollup for the homepage ---
         api.MapGet("/today", async (AppDbContext db, HttpRequest req) => Results.Ok(await TodaySummaryAsync(db, ClientClock.From(req))));
+
+        // --- "Where I Was -> Where I Am" baseline evolution across RHR, HRV, Sleep & VO2max ---
+        api.MapGet("/health/trajectory", async (AppDbContext db, HttpRequest req) =>
+        {
+            var clock = ClientClock.From(req);
+            var since = new DateTimeOffset(clock.Today.AddDays(-365).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+            var keys = new[] { "resting_hr", "hrv", "sleep_score", "sleep_total_min", "vo2_max" };
+            var samples = await db.MetricSamples.AsNoTracking().Include(m => m.DataSource)
+                .Where(m => keys.Contains(m.MetricKey) && m.RecordedAt >= since)
+                .ToListAsync();
+            var settings = await db.DashboardSettings.AsNoTracking().FirstOrDefaultAsync() ?? new DashboardSettings();
+            return Results.Ok(BaselineEvolution.Compute(samples, clock.Today, settings));
+        });
     }
 }

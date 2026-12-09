@@ -21,29 +21,39 @@ public record ReorderInput(List<long> Ids);
 // Tasks and the daily checklist.
 public static partial class ApiEndpoints
 {
-    internal static async Task<List<DailyTodo>> DailyTodosAsync(AppDbContext db, DateOnly date)
+    internal static async Task<List<DailyTodo>> DailyTodosAsync(AppDbContext db, DateOnly date, string? scope = null)
     {
-        return await db.DailyTodos.AsNoTracking()
-            .Where(t => t.Date == date)
-            .OrderBy(t => t.Done).ThenBy(t => t.SortOrder).ThenBy(t => t.CreatedAt)
-            .ToListAsync();
+        var q = db.DailyTodos.AsNoTracking().Where(t => t.Date == date);
+        if (scope is "personal" or "work") q = q.Where(t => t.Scope == scope);
+        return await q.OrderBy(t => t.Done).ThenBy(t => t.SortOrder).ThenBy(t => t.CreatedAt).ToListAsync();
     }
 
-    internal static Task<List<TodoItem>> TodosAsync(AppDbContext db) =>
-        db.TodoItems.AsNoTracking()
-            .OrderBy(t => t.CompletedAt != null).ThenBy(t => t.SortOrder)
+    internal static Task<List<TodoItem>> TodosAsync(AppDbContext db, string? scope = null)
+    {
+        var q = db.TodoItems.AsNoTracking();
+        if (scope is "personal" or "work") q = q.Where(t => t.Scope == scope);
+        return q.OrderBy(t => t.CompletedAt != null).ThenBy(t => t.SortOrder)
             .ThenBy(t => t.Priority).ThenBy(t => t.DueAt).ToListAsync();
+    }
+
+    private static string NormalizeTodoScope(string? raw) =>
+        string.Equals(raw?.Trim(), "work", StringComparison.OrdinalIgnoreCase) ? "work" : "personal";
 
     private static void MapTodos(RouteGroupBuilder api)
     {
         // --- Todos ---
-        api.MapGet("/todos", async (AppDbContext db) => await TodosAsync(db));
+        api.MapGet("/todos", async (AppDbContext db, HttpRequest req) =>
+        {
+            var scope = req.Query["scope"].FirstOrDefault()?.Trim().ToLowerInvariant();
+            return await TodosAsync(db, scope);
+        });
 
         api.MapPost("/todos", async (TodoItem input, AppDbContext db) =>
         {
             if (string.IsNullOrWhiteSpace(input.Title)) return Results.BadRequest(new { error = "A title is required." });
             input.Id = 0;
             input.Title = input.Title.Trim();
+            input.Scope = NormalizeTodoScope(input.Scope);
             input.CreatedAt = DateTimeOffset.UtcNow;
             input.CompletedAt = null;
             // Daily planning must go through the validated three-priority endpoint.
@@ -90,6 +100,7 @@ public static partial class ApiEndpoints
             todo.Notes = input.Notes;
             todo.Priority = input.Priority;
             todo.DueAt = input.DueAt;
+            todo.Scope = NormalizeTodoScope(input.Scope);
             await db.SaveChangesAsync();
             return Results.Ok(todo);
         });
@@ -106,8 +117,12 @@ public static partial class ApiEndpoints
         // --- Daily to-dos (date-scoped, retained until explicitly removed) ---
         // Pure read — no side effects (StrictMode/Promise.all/retries call this).
         api.MapGet("/daily-todos", async (AppDbContext db, HttpRequest req) =>
-            // Optional ?date=YYYY-MM-DD to read another day (e.g. tomorrow's plan).
-            await DailyTodosAsync(db, DateOnly.TryParse(req.Query["date"].FirstOrDefault(), out var d) ? d : ClientClock.From(req).Today));
+        {
+            // Optional ?date=YYYY-MM-DD and ?scope=personal|work.
+            var date = DateOnly.TryParse(req.Query["date"].FirstOrDefault(), out var d) ? d : ClientClock.From(req).Today;
+            var scope = req.Query["scope"].FirstOrDefault()?.Trim().ToLowerInvariant();
+            return await DailyTodosAsync(db, date, scope);
+        });
 
         api.MapPost("/daily-todos", async (DailyTodo input, AppDbContext db, HttpRequest req) =>
         {
@@ -119,6 +134,7 @@ public static partial class ApiEndpoints
             {
                 Date = date,
                 Title = input.Title.Trim(),
+                Scope = NormalizeTodoScope(input.Scope),
                 CreatedAt = DateTimeOffset.UtcNow,
                 // New items land at the bottom of that day's manual order.
                 SortOrder = (await db.DailyTodos.Where(t => t.Date == date).MaxAsync(t => (int?)t.SortOrder) ?? 0) + 1,

@@ -147,3 +147,23 @@
 .td-aims__row b { font-weight: 500; flex-shrink: 0; }
 .td-aims__row .sg-line { color: var(--rite-muted); }
 .td-aims__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--habit, var(--rite-accent)); flex-shrink: 0; }
+
+/* Chains strip: running daily challenges */
+.td-chains { display: flex; gap: var(--rite-2); overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+.td-chain { flex: 0 0 auto; min-width: 156px; max-width: 220px; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 12px 14px; border-radius: 14px; border: 1px solid var(--rite-border); background: var(--rite-surface); color: var(--rite-text); text-decoration: none; }
+.td-chain:focus-visible { outline: 2px solid var(--rite-accent-light); outline-offset: 2px; }
+.td-chain--clean { background: var(--rite-tint); border-color: var(--rite-border-accent); }
+.td-chain__top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.td-chain__name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.td-chain__mark { flex-shrink: 0; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--rite-border-strong); display: grid; place-items: center; font-size: 11px; }
+.td-chain--clean .td-chain__mark { background: var(--rite-accent); border-color: var(--rite-accent); color: #fff; }
+.td-chain--slip .td-chain__mark { color: var(--rite-accent-light); }
+.td-chain__days { font-size: 22px; font-weight: 600; line-height: 1; }
+.td-chain__days small { font-size: 13px; font-weight: 400; color: var(--rite-muted); }
+
+/* Check-in: one row per chain */
+.td-checkin__chain { display: flex; align-items: center; justify-content: space-between; gap: var(--rite-2); flex-wrap: wrap; padding: 4px 0; border-top: 1px solid var(--rite-hair); font-size: 14px; }
+.td-checkin__chain b { font-weight: 600; }
+.td-checkin__chain-btns { display: flex; align-items: center; gap: 6px; }
+.td-checkin__chain-done { font-size: 13px; font-weight: 600; color: var(--rite-accent-light); }
+.td-checkin__chain-slip { font-size: 13px; color: var(--rite-muted); }

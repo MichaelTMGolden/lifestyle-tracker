@@ -61,6 +61,8 @@ export interface Habit {
   colorHex: string | null
   /** The first day it was ever done (YYYY-MM-DD); null if never. */
   firstLoggedOn: string | null
+  /** Optional Placement-A pillar key: singing | guitar | writing | athleticism. */
+  pillarKey?: string | null
 }
 
 export interface Todo {
@@ -74,6 +76,7 @@ export interface Todo {
   plannedFor: string | null
   isPriority: boolean
   sortOrder: number
+  scope?: 'personal' | 'work'
 }
 
 export interface Workout {
@@ -102,11 +105,13 @@ export interface Today {
   stepsToday: number | null
   caloriesInToday: number | null
   restingHr: number | null
+  hrv?: number | null
   bodyBattery: number | null
   lastSleepScore: number | null
   sleepAvg14: number | null
   sleepSpark: number[]
   rhrSpark: number[]
+  hrvSpark?: number[]
   stepsSpark: number[]
   readiness: number | null
   readinessLabel: string
@@ -261,6 +266,7 @@ export interface DailyTodo {
   done: boolean
   createdAt: string
   sortOrder: number
+  scope?: 'personal' | 'work'
 }
 
 // --- Weekly review (LLM synthesis over the deterministic digest) ---
@@ -328,11 +334,14 @@ export interface ArtistKpiInput {
 }
 
 // --- Challenges (finite, target-bound trackers: Daily chain or Quantity count) ---
-export interface ChallengeEntry { id: number; date: string; amount: number; label: string | null }
+export interface ChallengeEntry { id: number; date: string; amount: number; label: string | null; isSlip?: boolean }
 export interface Challenge {
   id: number
   name: string
   mode: 'Daily' | 'Quantity'
+  /** Daily only: 'do' ticks done days; 'avoid' is clean unless a slip is logged. */
+  kind?: 'do' | 'avoid'
+  bestStreak?: number
   target: number
   unit: string | null
   strict: boolean
@@ -358,6 +367,7 @@ export interface ChallengeInput {
   startDate?: string | null
   targetDate?: string | null
   colorHex?: string | null
+  kind?: 'do' | 'avoid'
 }
 
 export interface MacroSet { kcal: number; protein: number; carbs: number; fat: number }
@@ -565,6 +575,7 @@ export interface TodoInput {
   notes?: string | null
   priority: number
   dueAt?: string | null
+  scope?: 'personal' | 'work'
 }
 
 export const api = {
@@ -597,7 +608,8 @@ export const api = {
   toggleHabit: (id: number) => post<HabitLogChange>(`/api/habits/${id}/toggle`),
   createHabit: (name: string, tracksTime: boolean) => post<Habit>('/api/habits', { name, tracksTime }),
   deleteHabit: (id: number) => send<void>('DELETE', `/api/habits/${id}`),
-  logHabitTime: (id: number, minutes: number) => post<HabitLogChange>(`/api/habits/${id}/log-time`, { minutes }),
+  logHabitTime: (id: number, minutes: number, extra?: { spokeKey?: string | null; skillGoalId?: number | null }) =>
+    post<HabitLogChange>(`/api/habits/${id}/log-time`, { minutes, ...(extra ?? {}) }),
   /** Replay-safe writes for taps that may be queued offline (see offline/habitSync.ts). */
   logHabitMinutesOn: (id: number, minutes: number, date: string, requestId: string) =>
     post<HabitLogChange & { duplicate?: boolean }>(`/api/habits/${id}/log-time`, { minutes, date, requestId }),
@@ -628,7 +640,13 @@ export const api = {
   // Server-side running timers (sync across devices). startedAt is epoch ms (server clock).
   activeTimers: () => get<{ habitId: number; habitName: string; startedAt: number }[]>('/api/timers'),
   startTimer: (habitId: number) => post<{ habitId: number; habitName: string; startedAt: number }>(`/api/timers/${habitId}`),
-  stopTimer: (habitId: number) => send<{ habitId: number; minutes: number; habit?: Habit | null }>('DELETE', `/api/timers/${habitId}`),
+  stopTimer: (habitId: number, extra?: { spokeKey?: string | null; skillGoalId?: number | null }) => {
+    const p = new URLSearchParams()
+    if (extra?.spokeKey) p.set('spokeKey', extra.spokeKey)
+    if (extra?.skillGoalId) p.set('skillGoalId', String(extra.skillGoalId))
+    const qs = p.toString()
+    return send<{ habitId: number; minutes: number; habit?: Habit | null }>('DELETE', `/api/timers/${habitId}${qs ? `?${qs}` : ''}`)
+  },
   setHabitToday: (id: number, minutes: number) => send('PUT', `/api/habits/${id}/today`, { minutes }),
   habitLogs: (id: number, days = 30) => get<HabitLogEntry[]>(`/api/habits/${id}/logs?days=${days}`),
   setHabitLog: (id: number, date: string, minutes: number) => send('PUT', `/api/habits/${id}/logs/${date}`, { minutes }),
@@ -723,8 +741,10 @@ export const api = {
   artistSummary: () => get<ArtistKpi[]>('/api/artist/summary'),
   saveArtistKpis: (body: ArtistKpiInput) => post<{ written: number; date: string }>('/api/artist/kpis', body),
 
-  dailyTodos: (date?: string) => get<DailyTodo[]>(`/api/daily-todos${date ? `?date=${date}` : ''}`),
-  createDailyTodo: (title: string, date?: string) => post<DailyTodo>('/api/daily-todos', { title, date }),
+  dailyTodos: (date?: string, scope?: 'personal' | 'work') =>
+    get<DailyTodo[]>(`/api/daily-todos${date || scope ? `?${new URLSearchParams({ ...(date ? { date } : {}), ...(scope ? { scope } : {}) })}` : ''}`),
+  createDailyTodo: (title: string, date?: string, scope: 'personal' | 'work' = 'personal') =>
+    post<DailyTodo>('/api/daily-todos', { title, date, scope }),
   toggleDailyTodo: (id: number) => post<DailyTodo>(`/api/daily-todos/${id}/toggle`),
   deleteDailyTodo: (id: number) => send<void>('DELETE', `/api/daily-todos/${id}`),
   reorderDailyTodos: (ids: number[]) => send<void>('PUT', '/api/daily-todos/reorder', { ids }),
@@ -736,6 +756,9 @@ export const api = {
   updateChallenge: (id: number, input: ChallengeInput) => send<Challenge>('PUT', `/api/challenges/${id}`, input),
   deleteChallenge: (id: number) => send<void>('DELETE', `/api/challenges/${id}`),
   toggleChallengeDay: (id: number, date: string) => post<Challenge>(`/api/challenges/${id}/day/toggle`, { date }),
+  /** Daily: set a day exactly ('do': done | none; 'avoid': clean | slip | none). Back-fill allowed. */
+  setChallengeDay: (id: number, date: string, state: 'done' | 'clean' | 'slip' | 'none', label?: string | null) =>
+    send<Challenge>('PUT', `/api/challenges/${id}/days/${date}`, { state, label: label ?? null }),
   incrementChallenge: (id: number, body: { amount?: number; label?: string; date?: string }) =>
     post<Challenge>(`/api/challenges/${id}/increment`, body),
   deleteChallengeEntry: (entryId: number) => send<Challenge>('DELETE', `/api/challenges/entries/${entryId}`),
