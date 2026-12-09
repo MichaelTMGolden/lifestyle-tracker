@@ -100,7 +100,9 @@ function Colour({ habit, onChanged }: { habit: Habit; onChanged: () => Promise<u
     if (hex === current) return
     setError('')
     try {
-      await api.setHabitColor(habit.id, hex)
+      const { habit: saved } = await api.setHabitColor(habit.id, hex)
+      await queryClient.cancelQueries({ queryKey: ['habits'] })
+      queryClient.setQueryData<Habit[]>(['habits'], habits => habits?.map(h => h.id === saved.id ? saved : h))
       await queryClient.invalidateQueries({ queryKey: ['habits'] })
       await onChanged()
     }
