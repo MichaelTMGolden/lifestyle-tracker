@@ -72,7 +72,7 @@ export default function FocusPage() {
 function Focus() {
   const param = useParams().id
   const id = param ? Number(param) : null
-  const { timers, isRunning, elapsedMs, start, stop, dataTick } = useTimer()
+  const { timers, isRunning, elapsedMs, start, stop } = useTimer()
   const qc = useQueryClient()
   const habits = useQuery({ queryKey: ['habits'], queryFn: api.habits })
   const goals = useQuery({ queryKey: ['goals'], queryFn: api.goals })
@@ -81,13 +81,6 @@ function Focus() {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
-
-  // A stop elsewhere logs minutes: refetch today's time and goal totals.
-  useEffect(() => {
-    if (!dataTick) return
-    for (const queryKey of [['habits'], ['goals'], ['today-bundle'], ['stats']])
-      void qc.invalidateQueries({ queryKey })
-  }, [dataTick, qc])
 
   const habit = id != null ? habits.data?.find(h => h.id === id) : undefined
   const running = id != null && isRunning(id)

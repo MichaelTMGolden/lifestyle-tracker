@@ -89,10 +89,10 @@ export function TimerProvider({ children }: { children: ReactNode }) {
   }, [refresh])
 
   useEffect(() => {
-    if (dataTick) {
-      void qc.invalidateQueries({ queryKey: ['skill-goals'] })
-      void qc.invalidateQueries({ queryKey: ['focus-practice'] })
-    }
+    if (!dataTick) return
+    // Practice updates the same totals from every screen and device.
+    for (const queryKey of [['habits'], ['goals'], ['skill-goals'], ['focus-practice'], ['today-bundle'], ['stats']])
+      void qc.invalidateQueries({ queryKey })
   }, [qc, dataTick])
 
   const start = useCallback((habitId: number, habitName: string, skillGoalId?: number | null) => gate.current.run(habitId, async () => {
