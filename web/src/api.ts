@@ -640,8 +640,8 @@ export const api = {
     const target = skillGoalId === null ? '?generalPractice=true' : skillGoalId === undefined ? '' : '?skillGoalId=' + skillGoalId
     return post<TimerRow>(`/api/timers/${habitId}${target}`)
   },
-  stopTimer: (habitId: number, timerId?: number) => send<{ habitId: number; minutes: number; habit?: Habit | null }>(
-    'DELETE', `/api/timers/${habitId}` + (timerId ? '?timerId=' + timerId : '')),
+  stopTimer: (habitId: number, timerId: number) => send<{ habitId: number; minutes: number; habit?: Habit | null }>(
+    'DELETE', `/api/timers/${habitId}?timerId=${timerId}`),
   focusSessions: (habitId: number) => get<FocusSession[]>(`/api/habits/${habitId}/focus-practice`),
   logFocusPractice: (habitId: number, minutes: number, skillGoalId: number | null, requestId: string) =>
     send<void>('POST', `/api/habits/${habitId}/focus-practice`, { minutes, skillGoalId, requestId }),

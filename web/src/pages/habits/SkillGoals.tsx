@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import type { Habit } from '../../api'
 import { Celebration } from '../../components/Celebration'
 import { skillGoalsApi, stepCount, type SkillGoal } from '../../skillGoals'
 import { Button, Progress } from '../../ui'
 import { haptic } from '../../ui/feedback'
-import { useSkillGoals, useStoreGoal } from './useSkillGoals'
+import { SKILL_GOALS_KEY, useSkillGoals, useStoreGoal } from './useSkillGoals'
 import './skillGoals.css'
 
 export type Reached = { title: string; habit: string; rewardXp: number }
@@ -15,6 +16,7 @@ export function GoalCard({ goal: g, habit, compact, onReached }: {
   goal: SkillGoal; habit: Habit; compact?: boolean; onReached: (r: Reached) => void
 }) {
   const store = useStoreGoal()
+  const queryClient = useQueryClient()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const { done, total } = stepCount(g)
@@ -27,7 +29,10 @@ export function GoalCard({ goal: g, habit, compact, onReached }: {
       const row = await write()
       store(row)
       if (reached && row.doneOn) onReached({ title: row.title, habit: habit.name, rewardXp: row.rewardXp })
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      await queryClient.invalidateQueries({ queryKey: SKILL_GOALS_KEY })
+    }
     finally { setBusy(false) }
   }
 

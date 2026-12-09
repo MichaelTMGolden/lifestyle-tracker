@@ -14,7 +14,10 @@ const PRACTICE_CHANGED = 'pd:practice-changed'
 const readCache = (): ActiveTimer[] => {
   try {
     const arr = JSON.parse(localStorage.getItem(CACHE_KEY) || '[]')
-    return Array.isArray(arr) ? arr.filter((t) => typeof t?.habitId === 'number' && typeof t?.startedAt === 'number') : []
+    // Older builds and optimistic starts have no server ID. Wait for the
+    // authoritative read before offering to stop one of those sessions.
+    return Array.isArray(arr) ? arr.filter(t => Number.isInteger(t?.id) && t.id > 0
+      && typeof t.habitId === 'number' && typeof t.startedAt === 'number') : []
   } catch { return [] }
 }
 const writeCache = (list: ActiveTimer[]) => {
@@ -113,6 +116,7 @@ export function TimerProvider({ children }: { children: ReactNode }) {
     setSaveError(null)
     const previous = timersRef.current.find(t => t.habitId === habitId)
     if (!previous) return
+    if (!previous.id) throw new Error('Waiting for the server to confirm this timer. Try again in a moment.')
     apply(timersRef.current.filter((t) => t.habitId !== habitId)) // optimistic
     try {
       await api.stopTimer(habitId, previous.id)
