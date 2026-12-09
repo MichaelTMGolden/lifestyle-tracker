@@ -7,7 +7,7 @@ export const SKILL_GOALS_KEY = ['skill-goals'] as const
 
 /** Every skill goal. `loaded` is also true after a failed load (offline), so levels don't wait forever. */
 export function useSkillGoals() {
-  const q = useQuery({ queryKey: SKILL_GOALS_KEY, queryFn: skillGoalsApi.list, staleTime: 60_000 })
+  const q = useQuery({ queryKey: SKILL_GOALS_KEY, queryFn: skillGoalsApi.list, staleTime: 60_000, refetchOnWindowFocus: 'always' })
   return { all: q.data ?? NONE, loaded: q.isSuccess || q.isError, error: q.error, refetch: q.refetch }
 }
 

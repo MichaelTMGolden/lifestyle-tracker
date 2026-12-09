@@ -3,6 +3,8 @@
 .ch-grid { display: grid; gap: var(--rite-3); }
 @media (min-width: 760px) { .ch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } }
 .ch-muted { margin: 0; font-size: 13px; color: var(--rite-muted); }
+.ch-linked-goals { list-style: none; margin: var(--rite-2) 0; padding: 0; display: grid; gap: var(--rite-1); }
+.ch-linked-goals a { color: var(--rite-accent-light); font-size: 14px; overflow-wrap: anywhere; }
 .ch-error { margin: 0; font-size: 14px; color: var(--rite-bad); }
 .ui-btn.ch-danger { color: var(--rite-muted); }
 .ui-btn.ch-danger:hover { color: var(--rite-bad); }

@@ -1,5 +1,6 @@
 // One habit on the Habits page: streak, cadence, a one-tap action and its heatmap.
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import type { Goal, Habit } from '../../api'
 import { habitStyle } from '../../habitColor'
 import { haptic } from '../../ui/feedback'
@@ -13,7 +14,7 @@ import { GoalLine } from './SkillGoals'
 
 export type Range = '4w' | '6m' | 'y'
 
-export function HabitCard({ habit, cells, range, doneThisWeek, goal, running, elapsedMs, milestone, level, aims, onOpen, onToggle, onStart, onStop }: {
+export function HabitCard({ habit, cells, range, doneThisWeek, goal, running, elapsedMs, milestone, level, activeGoal, onOpen, onToggle, onStart, onStop }: {
   habit: Habit
   cells: HeatCell[]
   range: Range
@@ -25,8 +26,7 @@ export function HabitCard({ habit, cells, range, doneThisWeek, goal, running, el
   milestone?: boolean
   /** The habit's level, shown as a chip. */
   level?: number
-  /** Open skill goals, lead first. */
-  aims?: SkillGoal[]
+  activeGoal?: SkillGoal
   onOpen: () => void
   onToggle: () => void
   onStart: () => void
@@ -65,9 +65,9 @@ export function HabitCard({ habit, cells, range, doneThisWeek, goal, running, el
         today={cells.at(-1)?.date} cellSize={range === 'y' ? 9 : 11} />
     </button>
 
-    {aims && aims.length > 0 && <button type="button" className="hb-card__aim" onClick={onOpen} aria-label={`${h.name}: working toward ${aims[0].title}`}>
-      <GoalLine goal={aims[0]} more={aims.length - 1} />
-    </button>}
+    {activeGoal && <Link className="hb-card__aim" to={`/goals/${activeGoal.id}`} aria-label={`${h.name}: working toward ${activeGoal.title}`}>
+      <GoalLine goal={activeGoal} />
+    </Link>}
 
     {h.tracksTime && h.minutesToday > 0 && !goal && <p className="hb-card__note">{h.minutesToday} min today · {fmtHours(h.totalMinutes)} total</p>}
 

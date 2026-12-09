@@ -143,7 +143,7 @@ public static partial class ApiEndpoints
     internal static async Task<object> ActiveTimersAsync(AppDbContext db) =>
         await db.HabitTimers.AsNoTracking()
             .OrderBy(t => t.StartedAt)
-            .Select(t => new { habitId = t.HabitId, habitName = t.Habit!.Name, startedAt = t.StartedAt.ToUnixTimeMilliseconds() })
+            .Select(t => new FocusPractice.TimerRow(t.Id, t.HabitId, t.Habit!.Name, t.StartedAt.ToUnixTimeMilliseconds(), t.SkillGoalId, t.GoalTitle))
             .ToListAsync();
 
     private static void MapHabits(RouteGroupBuilder api)
@@ -268,40 +268,25 @@ public static partial class ApiEndpoints
         // Active timers, oldest first; each carries its server start time as epoch ms.
         api.MapGet("/timers", async (AppDbContext db) => await ActiveTimersAsync(db));
 
-        // Start a timer for a habit (idempotent — keeps the existing start time if already running).
-        api.MapPost("/timers/{habitId:int}", async (int habitId, AppDbContext db, HttpRequest req) =>
-        {
-            var habit = await db.Habits.FindAsync(habitId);
-            if (habit is null) return Results.NotFound();
-            var timer = await db.HabitTimers.FirstOrDefaultAsync(t => t.HabitId == habitId);
-            if (timer is null)
-            {
-                timer = new HabitTimer { HabitId = habitId, StartedAt = new DateTimeOffset(ClientClock.From(req).UtcNow, TimeSpan.Zero) };
-                db.HabitTimers.Add(timer);
-                await db.SaveChangesAsync();
-            }
-            return Results.Ok(new { habitId, habitName = habit.Name, startedAt = timer.StartedAt.ToUnixTimeMilliseconds() });
-        });
+        api.MapPost("/timers/{habitId:int}", async (int habitId, bool? generalPractice, int? skillGoalId, AppDbContext db, HttpRequest req) =>
+            await FocusPractice.StartAsync(db, habitId, generalPractice == true, skillGoalId, new DateTimeOffset(ClientClock.From(req).UtcNow, TimeSpan.Zero)));
 
-        // Stop a habit's timer from any device: rounds elapsed → minutes and logs to today.
-        api.MapDelete("/timers/{habitId:int}", async (int habitId, AppDbContext db, HttpRequest req) =>
+        api.MapDelete("/timers/{habitId:int}", async (int habitId, int? timerId, AppDbContext db, HttpRequest req) =>
         {
-            var timer = await db.HabitTimers.FirstOrDefaultAsync(t => t.HabitId == habitId);
-            if (timer is null) return Results.Ok(new { habitId, minutes = 0 });
-
             var clock = ClientClock.From(req);
-            var mins = Math.Max(0, (int)Math.Round((clock.UtcNow - timer.StartedAt.UtcDateTime).TotalMinutes));
-            db.HabitTimers.Remove(timer);
-            if (mins > 0)
-            {
-                var today = clock.Today;
-                var log = await db.HabitLogs.FirstOrDefaultAsync(l => l.HabitId == habitId && l.Date == today);
-                if (log is null) db.HabitLogs.Add(new HabitLog { HabitId = habitId, Date = today, Completed = true, Minutes = mins });
-                else { log.Minutes += mins; log.Completed = true; }
-            }
-            await db.SaveChangesAsync();
-            return Results.Ok(new { habitId, minutes = mins, habit = await HabitRowAsync(db, clock.Today, habitId) });
+            return await FocusPractice.StopAsync(db, habitId, timerId, new DateTimeOffset(clock.UtcNow, TimeSpan.Zero), clock.Today);
         });
+
+        api.MapPost("/habits/{habitId:int}/focus-practice", async (int habitId, ManualFocusInput body, AppDbContext db, HttpRequest req) =>
+        {
+            var clock = ClientClock.From(req);
+            return await FocusPractice.LogAsync(db, habitId, body, new DateTimeOffset(clock.UtcNow, TimeSpan.Zero), clock.Today);
+        });
+
+        api.MapGet("/habits/{habitId:int}/focus-practice", async (int habitId, AppDbContext db) =>
+            await db.FocusSessions.AsNoTracking().Where(s => s.HabitId == habitId)
+                .OrderByDescending(s => s.EndedAt).ThenByDescending(s => s.Id).Take(20)
+                .Select(s => new { s.Id, s.SkillGoalId, s.GoalTitle, s.StartedAt, s.EndedAt, s.Minutes }).ToListAsync());
 
         // Set or clear a habit's display colour (#rrggbb, or null for the default).
         api.MapPut("/habits/{id:int}/color", async (int id, ColorInput body, AppDbContext db, HttpRequest req) =>

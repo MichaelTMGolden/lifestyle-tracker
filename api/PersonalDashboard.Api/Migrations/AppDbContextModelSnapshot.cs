@@ -416,6 +416,42 @@ namespace PersonalDashboard.Api.Migrations
                     b.ToTable("DayNotes");
                 });
 
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.FocusSession", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTimeOffset>("EndedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("GoalTitle")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<int>("HabitId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Minutes")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("SkillGoalId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SkillGoalId");
+
+                    b.HasIndex("HabitId", "EndedAt");
+
+                    b.ToTable("FocusSessions");
+                });
+
             modelBuilder.Entity("PersonalDashboard.Api.Domain.FoodEntry", b =>
                 {
                     b.Property<long>("Id")
@@ -640,7 +676,14 @@ namespace PersonalDashboard.Api.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("GoalTitle")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
                     b.Property<int>("HabitId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("SkillGoalId")
                         .HasColumnType("integer");
 
                     b.Property<DateTimeOffset>("StartedAt")
@@ -650,6 +693,8 @@ namespace PersonalDashboard.Api.Migrations
 
                     b.HasIndex("HabitId")
                         .IsUnique();
+
+                    b.HasIndex("SkillGoalId");
 
                     b.ToTable("HabitTimers");
                 });
@@ -1110,6 +1155,19 @@ namespace PersonalDashboard.Api.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("ChallengeId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("CountTarget")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CountUnit")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int>("CountValue")
+                        .HasColumnType("integer");
+
                     b.Property<DateOnly>("CreatedOn")
                         .HasColumnType("date");
 
@@ -1119,9 +1177,42 @@ namespace PersonalDashboard.Api.Migrations
                     b.Property<int>("HabitId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("Horizon")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)")
+                        .HasDefaultValue("short");
+
+                    b.Property<int>("InvestedMinutes")
+                        .HasColumnType("integer")
+                        .HasColumnName("GoalPracticeMinutes");
+
                     b.Property<string>("Note")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
+
+                    b.Property<int?>("ParentGoalId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Placement")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)")
+                        .HasDefaultValue("backlog");
+
+                    b.Property<string>("PlanningTier")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)")
+                        .HasDefaultValue("trial");
+
+                    b.Property<int>("RewardXp")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(250);
 
                     b.Property<string>("Title")
                         .IsRequired()
@@ -1130,7 +1221,15 @@ namespace PersonalDashboard.Api.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ChallengeId");
+
                     b.HasIndex("HabitId");
+
+                    b.HasIndex("ParentGoalId");
+
+                    b.HasIndex(new[] { "HabitId" }, "IX_SkillGoals_ActiveHabit")
+                        .IsUnique()
+                        .HasFilter("\"DoneOn\" IS NULL AND \"Placement\" = 'focus'");
 
                     b.ToTable("SkillGoals");
                 });
@@ -1388,6 +1487,20 @@ namespace PersonalDashboard.Api.Migrations
                     b.Navigation("Challenge");
                 });
 
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.FocusSession", b =>
+                {
+                    b.HasOne("PersonalDashboard.Api.Domain.Habit", null)
+                        .WithMany()
+                        .HasForeignKey("HabitId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("PersonalDashboard.Api.Domain.SkillGoal", null)
+                        .WithMany()
+                        .HasForeignKey("SkillGoalId")
+                        .OnDelete(DeleteBehavior.SetNull);
+                });
+
             modelBuilder.Entity("PersonalDashboard.Api.Domain.FoodEntry", b =>
                 {
                     b.HasOne("PersonalDashboard.Api.Domain.DataSource", "DataSource")
@@ -1436,6 +1549,11 @@ namespace PersonalDashboard.Api.Migrations
                         .HasForeignKey("HabitId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("PersonalDashboard.Api.Domain.SkillGoal", null)
+                        .WithMany()
+                        .HasForeignKey("SkillGoalId")
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Habit");
                 });
@@ -1508,11 +1626,21 @@ namespace PersonalDashboard.Api.Migrations
 
             modelBuilder.Entity("PersonalDashboard.Api.Domain.SkillGoal", b =>
                 {
+                    b.HasOne("PersonalDashboard.Api.Domain.Challenge", null)
+                        .WithMany()
+                        .HasForeignKey("ChallengeId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("PersonalDashboard.Api.Domain.Habit", "Habit")
                         .WithMany()
                         .HasForeignKey("HabitId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("PersonalDashboard.Api.Domain.SkillGoal", null)
+                        .WithMany()
+                        .HasForeignKey("ParentGoalId")
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Habit");
                 });

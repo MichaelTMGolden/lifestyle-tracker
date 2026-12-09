@@ -15,7 +15,8 @@ import { Button, Progress } from '../ui'
 import { haptic } from '../ui/feedback'
 import { ToastHostContext } from '../ui/toastContext'
 import { goalForHabit } from './habits/stats'
-import { FocusGoals } from './habits/SkillGoals'
+import { FocusPractice } from './focus/FocusPractice'
+import { useSkillGoals, SKILL_GOALS_KEY } from './habits/useSkillGoals'
 import { useSeasons } from './habits/useSeasons'
 import { splitByFocus } from '../seasons'
 import { skillProgressApi } from '../skillProgressApi'
@@ -71,7 +72,7 @@ export default function FocusPage() {
 function Focus() {
   const param = useParams().id
   const id = param ? Number(param) : null
-  const { timers, isRunning, elapsedMs, start, stop, dataTick } = useTimer()
+  const { timers, isRunning, elapsedMs, start, stop } = useTimer()
   const qc = useQueryClient()
   const habits = useQuery({ queryKey: ['habits'], queryFn: api.habits })
   const goals = useQuery({ queryKey: ['goals'], queryFn: api.goals })
@@ -80,9 +81,6 @@ function Focus() {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
-
-  // A stop elsewhere logs minutes: refetch today's time and goal totals.
-  useEffect(() => { if (dataTick) { void qc.invalidateQueries({ queryKey: ['habits'] }); void qc.invalidateQueries({ queryKey: ['goals'] }) } }, [dataTick, qc])
 
   const habit = id != null ? habits.data?.find(h => h.id === id) : undefined
   const running = id != null && isRunning(id)
@@ -95,7 +93,7 @@ function Focus() {
     if (working.current) return
     working.current = true; setBusy(true); setError(''); setNote('')
     try { await fn(); if (done) setNote(done); await Promise.all([habits.refetch(), goals.refetch()]) }
-    catch (e) { setError(message(e)) }
+    catch (e) { setError(message(e)); void qc.invalidateQueries({ queryKey: SKILL_GOALS_KEY }) }
     finally { working.current = false; setBusy(false) }
   }
 
@@ -139,8 +137,8 @@ function Focus() {
   const goal = goals.data ? goalForHabit(goals.data, habit.id) : undefined
   const goalLiveMs = goal ? timers.filter(t => goal.sources.some(s => s.habitId === t.habitId)).reduce((sum, t) => sum + elapsedMs(t.habitId), 0) : 0
   return <FocusView key={habit.id} habit={habit} running={running} ms={running ? elapsedMs(habit.id) : 0} goal={goal} goalLiveMs={goalLiveMs} busy={busy} note={note} error={error} onClose={close}
-    onStart={() => { haptic(); void act(() => start(habit.id, habit.name)) }}
-    onStop={() => { haptic(); const mins = Math.round(elapsedMs(habit.id) / 60000); void act(() => stop(habit.id), mins > 0 ? `${mins} min logged` : 'Stopped. Under a minute isn’t logged.') }} />
+    onStart={target => { haptic(); void act(() => start(habit.id, habit.name, target)) }}
+    onStop={() => { haptic(); void act(() => stop(habit.id), 'Practice session saved.') }} />
 }
 
 const MAX_MINUTES = 600
@@ -239,8 +237,17 @@ function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error
 
 function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error, onClose, onStart, onStop }: {
   habit: Habit; running: boolean; ms: number; goal: Goal | undefined; goalLiveMs: number
-  busy: boolean; note: string; error: string; onClose: () => void; onStart: () => void; onStop: () => void
+  busy: boolean; note: string; error: string; onClose: () => void; onStart: (target?: number | null) => void; onStop: () => void
 }) {
+  const { timers } = useTimer()
+  const planner = useSkillGoals()
+  const active = planner.all.find(g => g.habitId === h.id && g.placement === 'focus' && !g.doneOn)
+  const [generalFor, setGeneralFor] = useState<number | null>(null)
+  const general = !!active && active.id === generalFor
+  const timer = timers.find(t => t.habitId === h.id)
+  const goalId = running ? timer?.skillGoalId ?? null : general ? null : active?.id ?? null
+  const startTarget = active || (planner.loaded && !planner.error) ? goalId : undefined
+  const workingGoal = running ? planner.all.find(g => g.id === goalId) : general ? undefined : active
   const live = ms / 60000
   const goalNow = goal ? goal.accumulatedMinutes + goalLiveMs / 60000 : 0
   const today = h.minutesToday + live
@@ -304,7 +311,9 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
         <Progress value={Math.min(100, Math.round((goalNow / Math.max(1, goal.targetMinutes)) * 100))} max={100} label={`${goal.name} progress`} />
       </div>}
 
-      <FocusGoals habit={h} />
+      <FocusPractice habit={h} goal={workingGoal} active={active} goalId={goalId} running={running}
+        snapshotTitle={timer?.goalTitle} general={general} onGeneral={yes => setGeneralFor(yes ? active?.id ?? null : null)}
+        loaded={planner.loaded} loadError={planner.error} retry={() => void planner.refetch()} />
     </div>
 
     <div className="fx__bottom">
@@ -312,7 +321,7 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
       {error && <p className="fx__error" role="alert">{error}</p>}
       {running
         ? <Button variant="primary" block icon="stop" disabled={busy} onClick={onStop}>Stop &amp; log</Button>
-        : <Button variant="primary" block icon="play" disabled={busy} onClick={onStart}>{target ? `Start ${target.minutes} min` : 'Start'}</Button>}
+        : <Button variant="primary" block icon="play" disabled={busy} onClick={() => onStart(startTarget)}>{target ? `Start ${target.minutes} min` : 'Start'}</Button>}
     </div>
   </div>
 }

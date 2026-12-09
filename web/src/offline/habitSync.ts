@@ -63,7 +63,7 @@ export const pendingWrites = () => snapshot
 export function subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn) } }
 
 /** A v4 UUID (the server binds request ids as Guid). randomUUID needs a secure context; getRandomValues doesn't. */
-function newId(): string {
+export function newRequestId(): string {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
   const b = crypto.getRandomValues(new Uint8Array(16))
   b[6] = (b[6] & 0x0f) | 0x40 // version 4
@@ -116,11 +116,11 @@ async function submit(w: QueuedWrite): Promise<WriteResult> {
 
 /** Mark a habit done or not done for a day (local YYYY-MM-DD). */
 export const setDone = (habit: Pick<Habit, 'id' | 'name'>, date: string, done: boolean) =>
-  submit({ id: newId(), kind: 'done', habitId: habit.id, habitName: habit.name, date, done, createdAt: Date.now() })
+  submit({ id: newRequestId(), kind: 'done', habitId: habit.id, habitName: habit.name, date, done, createdAt: Date.now() })
 
 /** Add minutes to a habit's day. The request id makes a repeat a no-op on the server. */
 export const addMinutes = (habit: Pick<Habit, 'id' | 'name'>, date: string, minutes: number) =>
-  submit({ id: newId(), kind: 'minutes', habitId: habit.id, habitName: habit.name, date, minutes, createdAt: Date.now() })
+  submit({ id: newRequestId(), kind: 'minutes', habitId: habit.id, habitName: habit.name, date, minutes, createdAt: Date.now() })
 
 /**
  * Deliver the queue oldest first, one write at a time, holding the send lock so

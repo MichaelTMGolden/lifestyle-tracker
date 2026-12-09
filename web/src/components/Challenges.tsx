@@ -1,5 +1,8 @@
 // Challenges: a daily chain (tap the days you did it) or a count toward a target.
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Link, useLocation } from 'react-router-dom'
+import type { SkillGoal } from '../skillGoals'
+import { useSkillGoals } from '../pages/habits/useSkillGoals'
 import { api, type Challenge, type ChallengeInput } from '../api'
 import { dayRange, fmtCount, fmtDate } from '../lib'
 import { Button, Card, Pill, Progress, SectionHead, Sheet, Tabs } from '../ui'
@@ -15,6 +18,19 @@ const pct = (p: number) => Math.round(Math.min(1, p) * 100)
 
 export function ChallengesSection() {
   const toast = useToast()
+  const { hash } = useLocation()
+  const arrived = useRef('')
+  const goals = useSkillGoals().all
+  const linkedById = useMemo(() => {
+    const links = new Map<number, SkillGoal[]>()
+    for (const goal of goals) {
+      if (goal.challengeId == null) continue
+      const group = links.get(goal.challengeId)
+      if (group) group.push(goal)
+      else links.set(goal.challengeId, [goal])
+    }
+    return links
+  }, [goals])
   const [challenges, setChallenges] = useState<Challenge[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
@@ -22,6 +38,11 @@ export function ChallengesSection() {
 
   const load = useCallback(() => api.challenges().then(d => { setChallenges(d); setError(null) }, e => setError(e instanceof Error ? e.message : String(e))), [])
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (!hash.startsWith('#challenge-')) { arrived.current = ''; return }
+    const card = document.getElementById(hash.slice(1))
+    if (card && arrived.current !== hash) { card.scrollIntoView({ block: 'center' }); arrived.current = hash }
+  }, [hash, challenges])
 
   const replace = (c: Challenge) => setChallenges(cs => (cs ?? []).map(x => x.id === c.id ? c : x))
   const attempt = async (work: () => Promise<void>) => {
@@ -41,17 +62,22 @@ export function ChallengesSection() {
     setCelebrated(ids)
   }, [celebrating])
 
-  const active = (challenges ?? []).filter(c => !c.archived)
+  const active = (challenges ?? []).filter(c => !c.archived || hash === `#challenge-${c.id}`)
   return <section className="ch-section" aria-labelledby="ch-title">
     <SectionHead id="ch-title" title="Challenges" aside={<Button size="sm" variant="quiet" icon="plus" onClick={() => setAdding(true)}>New challenge</Button>} />
     {error && <p className="ch-error" role="alert">Couldn't load challenges ({error}). <Button size="sm" variant="quiet" onClick={() => void load()}>Retry</Button></p>}
     <div className="ch-grid">
-      {active.map(c => c.mode === 'Daily'
-        ? <DailyCard key={c.id} c={c} onToggle={d => void attempt(async () => replace(await api.toggleChallengeDay(c.id, d)))} onDelete={() => remove(c)} />
-        : <QuantityCard key={c.id} c={c}
+      {active.map(c => <div key={c.id} id={`challenge-${c.id}`}>
+        {c.mode === 'Daily'
+          ? <DailyCard c={c} onToggle={d => void attempt(async () => replace(await api.toggleChallengeDay(c.id, d)))} onDelete={() => remove(c)} />
+          : <QuantityCard c={c}
             onAdd={body => void attempt(async () => replace(await api.incrementChallenge(c.id, body)))}
             onRemoveEntry={id => void attempt(async () => replace(await api.deleteChallengeEntry(id)))}
-            onDelete={() => remove(c)} />)}
+            onDelete={() => remove(c)} />}
+        {linkedById.has(c.id) && <ul className="ch-linked-goals" aria-label="Linked goals">
+          {linkedById.get(c.id)!.map(g => <li key={g.id}><Link to={`/goals/${g.id}`}>{g.title}</Link></li>)}
+        </ul>}
+      </div>)}
       {challenges && active.length === 0 && <p className="ch-muted">No challenges yet. Start a daily chain or a count toward a number.</p>}
     </div>
     <Sheet open={adding} onClose={() => setAdding(false)} title="New challenge" labelledBy="ch-new-title">

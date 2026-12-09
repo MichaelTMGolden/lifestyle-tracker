@@ -4,8 +4,14 @@ using PersonalDashboard.Api.Domain;
 
 namespace PersonalDashboard.Api.Endpoints;
 
-public record SkillGoalInput(int HabitId, string? Title, string? Note, List<string>? Steps);
-public record SkillGoalEdit(string? Title, string? Note);
+public record SkillGoalInput(int HabitId, string? Title, string? Note, List<string>? Steps,
+    string? Horizon = null, string? Tier = null, string? Placement = null, int? ParentGoalId = null,
+    int? ChallengeId = null, int? CountTarget = null, string? CountUnit = null);
+public record SkillGoalEdit(string? Title, string? Note, int? HabitId = null, string? Horizon = null,
+    string? Tier = null, string? Placement = null, int? ParentGoalId = null, int? ChallengeId = null,
+    int? CountTarget = null, string? CountUnit = null);
+public record SkillGoalPlacement(string Placement);
+public record SkillGoalCount(int Value, int ExpectedValue, Guid? RequestId = null);
 public record SkillGoalDone(bool Done);
 public record SkillGoalStepInput(string? Title);
 public record SkillGoalStepEdit(string? Title, bool? Done);
@@ -14,19 +20,21 @@ public record SkillGoalStepEdit(string? Title, bool? Done);
 /// Goals to work toward on a skill, with no deadline ("learn the solo"), each
 /// with optional steps. Every write returns the goal as it now stands.
 /// </summary>
-public static class SkillGoals
+public static partial class SkillGoals
 {
     public const int MaxTitle = 120;
     public const int MaxNote = 500;
     public const int MaxSteps = 30;
-    /// <summary>Open goals per skill: enough for anything real, and a bound on the list.</summary>
-    public const int MaxOpen = 20;
 
     public record StepRow(int Id, string Title, DateOnly? DoneOn);
-    public record GoalRow(int Id, int HabitId, string Title, string? Note, DateOnly CreatedOn, DateOnly? DoneOn, List<StepRow> Steps);
+    public record GoalRow(int Id, int HabitId, string Title, string? Note, DateOnly CreatedOn, DateOnly? DoneOn, List<StepRow> Steps,
+        string Horizon, string Tier, string Placement, int? ParentGoalId, int? ChallengeId,
+        int? CountTarget, string? CountUnit, int CountValue, int RewardXp, int InvestedMinutes);
 
     public static GoalRow Row(SkillGoal g) => new(g.Id, g.HabitId, g.Title, g.Note, g.CreatedOn, g.DoneOn,
-        g.Steps.OrderBy(s => s.Position).ThenBy(s => s.Id).Select(s => new StepRow(s.Id, s.Title, s.DoneOn)).ToList());
+        g.Steps.OrderBy(s => s.Position).ThenBy(s => s.Id).Select(s => new StepRow(s.Id, s.Title, s.DoneOn)).ToList(),
+        g.Horizon, g.PlanningTier, g.DoneOn.HasValue ? "done" : g.Placement, g.ParentGoalId, g.ChallengeId,
+        g.CountTarget, g.CountUnit, g.CountValue, g.RewardXp, g.InvestedMinutes);
 
     /// <summary>A trimmed title, or an error message.</summary>
     static (string? Value, string? Error) Title(string? raw, string what)
@@ -52,17 +60,18 @@ public static class SkillGoals
         var steps = (input.Steps ?? new()).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).ToList();
         if (steps.Count > MaxSteps) return (null, $"a goal can have up to {MaxSteps} steps");
         if (steps.FirstOrDefault(s => s.Length > MaxTitle) is not null) return (null, $"each step must be {MaxTitle} characters or fewer");
-        if (!await db.Habits.AnyAsync(h => h.Id == input.HabitId && !h.Archived)) return (null, "that habit no longer exists");
-        if (await db.SkillGoals.CountAsync(g => g.HabitId == input.HabitId && g.DoneOn == null) >= MaxOpen)
-            return (null, $"a habit can have up to {MaxOpen} open goals; mark one reached or delete one first");
-
+        await using var tx = await LockPlanningAsync(db);
         var goal = new SkillGoal
         {
             HabitId = input.HabitId, Title = title!, Note = note, CreatedOn = today,
             Steps = steps.Select((s, i) => new SkillGoalStep { Title = s, Position = i }).ToList(),
         };
+        var plan = new GoalPlan(input.HabitId, input.Horizon ?? "short", input.Tier ?? "trial", input.Placement ?? "backlog",
+            input.ParentGoalId, input.ChallengeId, input.CountTarget, input.CountUnit?.Trim());
+        if (await ApplyPlanAsync(db, goal, plan) is { } invalid) return (null, invalid);
         db.SkillGoals.Add(goal);
         await db.SaveChangesAsync();
+        await tx.CommitAsync();
         return (Row(goal), null);
     }
 
@@ -75,19 +84,37 @@ public static class SkillGoals
         if (error is not null) return (null, error);
         var (note, noteError) = Note(input.Note);
         if (noteError is not null) return (null, noteError);
+        await using var tx = await LockPlanningAsync(db);
         if (await LoadAsync(db, id) is not { } goal) return (null, null);
+        // Existing clients send title/note only and must leave the plan intact.
+        if (input.Horizon is not null)
+        {
+            var plan = new GoalPlan(input.HabitId ?? goal.HabitId, input.Horizon, input.Tier ?? goal.PlanningTier,
+                input.Placement ?? goal.Placement, input.ParentGoalId, input.ChallengeId, input.CountTarget, input.CountUnit?.Trim());
+            if (await ApplyPlanAsync(db, goal, plan) is { } invalid) return (null, invalid);
+        }
         goal.Title = title!; goal.Note = note;
         await db.SaveChangesAsync();
+        await tx.CommitAsync();
         return (Row(goal), null);
     }
 
     /// <summary>Marks the goal reached today, or open again. Repeating either is a no-op.</summary>
-    public static async Task<GoalRow?> SetDoneAsync(AppDbContext db, int id, bool done, DateOnly today)
+    public static async Task<(GoalRow? Goal, string? Error)> SetDoneAsync(AppDbContext db, int id, bool done, DateOnly today)
     {
-        if (await LoadAsync(db, id) is not { } goal) return null;
-        if (done) goal.DoneOn ??= today; else goal.DoneOn = null;
+        await using var tx = await LockPlanningAsync(db);
+        if (await LoadAsync(db, id) is not { } goal) return (null, null);
+        if (done && goal.CountTarget is int target && goal.CountValue < target)
+            return (null, "reach the count target before completing this goal");
+        if (done != goal.DoneOn.HasValue)
+        {
+            goal.DoneOn = done ? today : null;
+            goal.Placement = "backlog";
+            if (!done) goal.RewardXp = TierXp(goal.PlanningTier);
+        }
         await db.SaveChangesAsync();
-        return Row(goal);
+        await tx.CommitAsync();
+        return (Row(goal), null);
     }
 
     public static async Task<(GoalRow? Goal, string? Error)> AddStepAsync(AppDbContext db, int id, SkillGoalStepInput input)
@@ -134,7 +161,6 @@ public static class SkillGoals
 
     internal static void Map(RouteGroupBuilder api)
     {
-        // Every goal, open and reached (a handful per habit; the app sorts and filters).
         api.MapGet("/skill-goals", async (AppDbContext db) =>
             (await db.SkillGoals.AsNoTracking().Include(g => g.Steps).OrderBy(g => g.Id).ToListAsync()).Select(Row));
 
@@ -147,13 +173,23 @@ public static class SkillGoals
         api.MapPut("/skill-goals/{id:int}", async (int id, SkillGoalEdit body, AppDbContext db) => Reply(await EditAsync(db, id, body)));
 
         api.MapPut("/skill-goals/{id:int}/done", async (int id, SkillGoalDone body, AppDbContext db, HttpRequest req) =>
-            await SetDoneAsync(db, id, body.Done, ClientClock.From(req).Today) is { } g ? Results.Ok(g) : Results.NotFound());
+            Reply(await SetDoneAsync(db, id, body.Done, ClientClock.From(req).Today)));
+
+        api.MapPut("/skill-goals/{id:int}/placement", async (int id, SkillGoalPlacement body, AppDbContext db) =>
+            Reply(await SetPlacementAsync(db, id, body.Placement)));
+        api.MapPut("/skill-goals/{id:int}/count", async (int id, SkillGoalCount body, AppDbContext db) =>
+        {
+            var result = await SetCountAsync(db, id, body);
+            return result.Error == CountChanged ? Results.Conflict(new { message = result.Error }) : Reply(result);
+        });
 
         api.MapDelete("/skill-goals/{id:int}", async (int id, AppDbContext db) =>
         {
+            await using var tx = await LockPlanningAsync(db);
             if (await db.SkillGoals.FindAsync(id) is not { } goal) return Results.NotFound();
             db.SkillGoals.Remove(goal);
             await db.SaveChangesAsync();
+            await tx.CommitAsync();
             return Results.NoContent();
         });
 
