@@ -20,6 +20,7 @@ public class AppDbContext : DbContext
     public DbSet<SkillGoal> SkillGoals => Set<SkillGoal>();
     public DbSet<SkillGoalStep> SkillGoalSteps => Set<SkillGoalStep>();
     public DbSet<HabitTimer> HabitTimers => Set<HabitTimer>();
+    public DbSet<FocusSession> FocusSessions => Set<FocusSession>();
     public DbSet<AppliedRequest> AppliedRequests => Set<AppliedRequest>();
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
     public DbSet<AppSecret> AppSecrets => Set<AppSecret>();
@@ -82,6 +83,16 @@ public class AppDbContext : DbContext
         // A habit's goals go with it, as its logs do.
         b.Entity<SkillGoal>().Property(x => x.Title).HasMaxLength(120);
         b.Entity<SkillGoal>().Property(x => x.Note).HasMaxLength(500);
+        b.Entity<SkillGoal>().Property(x => x.Placement).HasMaxLength(8).HasDefaultValue("backlog");
+        b.Entity<SkillGoal>().Property(x => x.Horizon).HasMaxLength(8).HasDefaultValue("short");
+        b.Entity<SkillGoal>().Property(x => x.PlanningTier).HasMaxLength(12).HasDefaultValue("trial");
+        b.Entity<SkillGoal>().Property(x => x.RewardXp).HasDefaultValue(250);
+        b.Entity<SkillGoal>().Property(x => x.CountUnit).HasMaxLength(40);
+        b.Entity<SkillGoal>().Property(x => x.InvestedMinutes).HasColumnName("GoalPracticeMinutes");
+        b.Entity<SkillGoal>().HasIndex(x => x.HabitId, "IX_SkillGoals_ActiveHabit").IsUnique()
+            .HasFilter("\"DoneOn\" IS NULL AND \"Placement\" = 'focus'");
+        b.Entity<SkillGoal>().HasOne<SkillGoal>().WithMany().HasForeignKey(x => x.ParentGoalId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<SkillGoal>().HasOne<Challenge>().WithMany().HasForeignKey(x => x.ChallengeId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<SkillGoal>().HasIndex(x => x.HabitId);
         b.Entity<SkillGoal>().HasOne(x => x.Habit).WithMany().HasForeignKey(x => x.HabitId).OnDelete(DeleteBehavior.Cascade);
         b.Entity<SkillGoalStep>().Property(x => x.Title).HasMaxLength(120);
@@ -89,6 +100,12 @@ public class AppDbContext : DbContext
 
         // At most one running timer per habit; deleting the habit clears it.
         b.Entity<HabitTimer>().HasIndex(x => x.HabitId).IsUnique();
+        b.Entity<HabitTimer>().Property(x => x.GoalTitle).HasMaxLength(120);
+        b.Entity<HabitTimer>().HasOne<SkillGoal>().WithMany().HasForeignKey(x => x.SkillGoalId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<FocusSession>().Property(x => x.GoalTitle).HasMaxLength(120);
+        b.Entity<FocusSession>().HasIndex(x => new { x.HabitId, x.EndedAt });
+        b.Entity<FocusSession>().HasOne<Habit>().WithMany().HasForeignKey(x => x.HabitId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<FocusSession>().HasOne<SkillGoal>().WithMany().HasForeignKey(x => x.SkillGoalId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<HabitTimer>()
             .HasOne(x => x.Habit).WithMany()
             .HasForeignKey(x => x.HabitId).OnDelete(DeleteBehavior.Cascade);

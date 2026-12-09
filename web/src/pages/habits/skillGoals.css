@@ -4,6 +4,8 @@
 .sg-card .ui-progress span { background: var(--habit, var(--rite-accent)); }
 .sg-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--rite-2); }
 .sg-card__title { margin: 0; font: 500 16px/1.3 var(--font-body); color: var(--rite-text); overflow-wrap: anywhere; }
+.sg-card__title a { color: inherit; text-decoration: none; }
+.sg-card__title a:hover, .sg-card__title a:focus-visible { text-decoration: underline; }
 .sg-card__note { margin: 0; font-size: 13px; color: var(--rite-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .sg-edit { display: flex; flex-direction: column; gap: var(--rite-2); }
 .sg-textarea { padding: 10px var(--rite-3); min-height: 0; resize: vertical; line-height: 1.4; }

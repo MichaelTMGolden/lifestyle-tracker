@@ -45,6 +45,22 @@ public static class HabitWrites
         if (requestId is Guid id && await db.AppliedRequests.AnyAsync(r => r.Id == id)) return Outcome.Duplicate;
         if (!await db.Habits.AnyAsync(h => h.Id == habitId)) return Outcome.NotFound;
 
+        // A timer stop and an offline quick-add can hit the same day simultaneously.
+        // Increment the row in Postgres and keep its receipt in the same transaction.
+        if (db.Database.IsNpgsql())
+        {
+            await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync() : null;
+            if (requestId is Guid receipt && await db.Database.ExecuteSqlInterpolatedAsync(
+                $"""INSERT INTO "AppliedRequests" ("Id", "AppliedAt") VALUES ({receipt}, {DateTimeOffset.UtcNow}) ON CONFLICT ("Id") DO NOTHING""") == 0)
+                return Outcome.Duplicate;
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "HabitLogs" ("HabitId", "Date", "Completed", "Minutes") VALUES ({habitId}, {date}, TRUE, {minutes})
+                ON CONFLICT ("HabitId", "Date") DO UPDATE SET "Completed" = TRUE, "Minutes" = "HabitLogs"."Minutes" + EXCLUDED."Minutes"
+                """);
+            if (tx is not null) await tx.CommitAsync();
+            return Outcome.Applied;
+        }
+
         var log = await db.HabitLogs.FirstOrDefaultAsync(l => l.HabitId == habitId && l.Date == date);
         if (log is null) db.HabitLogs.Add(new HabitLog { HabitId = habitId, Date = date, Completed = true, Minutes = minutes });
         else { log.Minutes += minutes; log.Completed = true; }

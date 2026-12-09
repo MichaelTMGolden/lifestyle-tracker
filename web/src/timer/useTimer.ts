@@ -1,6 +1,9 @@
 import { createContext, useContext } from 'react'
 
-export interface ActiveTimer { habitId: number; habitName: string; startedAt: number }
+export interface ActiveTimer {
+  habitId: number; habitName: string; startedAt: number
+  id?: number; skillGoalId?: number | null; goalTitle?: string | null
+}
 
 export interface TimerContextValue {
   timers: ActiveTimer[]
@@ -8,7 +11,7 @@ export interface TimerContextValue {
   isRunning: (habitId: number) => boolean
   elapsedMs: (habitId: number) => number
   /** Resolves only after confirmation; rejects on failure after restoring local state. */
-  start: (habitId: number, habitName: string) => Promise<void>
+  start: (habitId: number, habitName: string, skillGoalId?: number | null) => Promise<void>
   /** Ordered behind any pending start for the same habit; rejects on save failure. */
   stop: (habitId: number) => Promise<void>
   stopAll: () => Promise<void>

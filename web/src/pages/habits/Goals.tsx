@@ -1,5 +1,6 @@
 // Hour goals: progress fed by habits' logged minutes. Completed goals retire to a list.
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { api, type Goal, type GoalInput, type Habit } from '../../api'
 import { Collapsible } from '../../components/Collapsible'
 import { daysBetween, fmtDate, fmtDaySpan, fmtHours, fmtMonthYear } from '../../lib'
@@ -7,7 +8,14 @@ import { Button, Card, Pill, Progress, SectionHead, Sheet } from '../../ui'
 import { GoalForm } from './GoalForm'
 import { goalPace } from './stats'
 
-export function GoalsSection({ goals, habits, onChanged }: { goals: Goal[]; habits: Habit[]; onChanged: () => Promise<unknown> }) {
+export function TimeTargets({ habits }: { habits: Habit[] }) {
+  return <Collapsible title="Hour targets" storageKey="pd:hour-targets">
+    <HourTargets habits={habits} />
+  </Collapsible>
+}
+
+function HourTargets({ habits }: { habits: Habit[] }) {
+  const { data: goals = [], refetch: onChanged, isPending, error } = useQuery({ queryKey: ['goals'], queryFn: api.goals })
   const [editing, setEditing] = useState<number | 'new' | null>(null)
   const active = goals.filter(g => !g.archived)
   const retired = goals.filter(g => g.archived)
@@ -17,15 +25,17 @@ export function GoalsSection({ goals, habits, onChanged }: { goals: Goal[]; habi
   const save = (id: number, input: GoalInput) => run(api.updateGoal(id, input))
   const remove = (id: number) => { if (confirm('Delete this goal? The habits and their logs are untouched.')) void run(api.deleteGoal(id)) }
 
+  if (isPending) return <p className="hb-hint" role="status">Loading hour targets…</p>
+  if (error) return <p role="alert" className="hb-error">Couldn't load hour targets. <Button onClick={() => void onChanged()}>Retry</Button></p>
   return <section className="hb-goals" aria-labelledby="hb-goals-title">
-    <SectionHead id="hb-goals-title" title="Goals"
-      aside={<Button size="sm" variant="quiet" icon="plus" onClick={() => setEditing('new')}>New goal</Button>} />
+    <SectionHead id="hb-goals-title" title="Practice hours"
+      aside={<Button size="sm" variant="quiet" icon="plus" onClick={() => setEditing('new')}>New hour target</Button>} />
     <div className="hb-goals__grid">
       {active.map(g => <GoalCard key={g.id} goal={g} onEdit={() => setEditing(g.id)} onDelete={() => remove(g.id)}
         onRetire={() => void run(api.archiveGoal(g.id))} />)}
-      {active.length === 0 && <p className="hb-hint">No goals yet. A goal rolls practice minutes from one or more habits into an hour target.</p>}
+      {active.length === 0 && <p className="hb-hint">Set an hour target to count practice minutes from one or more habits.</p>}
     </div>
-    <Sheet open={editing != null} onClose={() => setEditing(null)} title={editing === 'new' ? 'New goal' : 'Edit goal'} labelledBy="hb-goal-sheet">
+    <Sheet open={editing != null} onClose={() => setEditing(null)} title={editing === 'new' ? 'New hour target' : 'Edit hour target'} labelledBy="hb-goal-sheet">
       {editing != null && <GoalForm key={String(editing)} habits={habits} goal={editing === 'new' ? undefined : goals.find(g => g.id === editing)}
         onSubmit={input => void (editing === 'new' ? create(input) : save(editing, input))} />}
     </Sheet>

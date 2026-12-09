@@ -40,6 +40,15 @@ export interface MetricPoint {
   isDerived?: boolean
 }
 
+export interface TimerRow {
+  id: number; habitId: number; habitName: string; startedAt: number
+  skillGoalId: number | null; goalTitle: string | null
+}
+export interface FocusSession {
+  id: number; skillGoalId: number | null; goalTitle: string | null
+  startedAt: string | null; endedAt: string; minutes: number
+}
+
 export interface Habit {
   id: number
   name: string
@@ -626,9 +635,16 @@ export const api = {
   setHabitDone: (id: number, date: string, done: boolean) => send<{ habit?: Habit | null }>('PUT', `/api/habits/${id}/done/${date}`, { done }),
 
   // Server-side running timers (sync across devices). startedAt is epoch ms (server clock).
-  activeTimers: () => get<{ habitId: number; habitName: string; startedAt: number }[]>('/api/timers'),
-  startTimer: (habitId: number) => post<{ habitId: number; habitName: string; startedAt: number }>(`/api/timers/${habitId}`),
-  stopTimer: (habitId: number) => send<{ habitId: number; minutes: number; habit?: Habit | null }>('DELETE', `/api/timers/${habitId}`),
+  activeTimers: () => get<TimerRow[]>('/api/timers'),
+  startTimer: (habitId: number, skillGoalId?: number | null) => {
+    const target = skillGoalId === null ? '?generalPractice=true' : skillGoalId === undefined ? '' : '?skillGoalId=' + skillGoalId
+    return post<TimerRow>(`/api/timers/${habitId}${target}`)
+  },
+  stopTimer: (habitId: number, timerId?: number) => send<{ habitId: number; minutes: number; habit?: Habit | null }>(
+    'DELETE', `/api/timers/${habitId}` + (timerId ? '?timerId=' + timerId : '')),
+  focusSessions: (habitId: number) => get<FocusSession[]>(`/api/habits/${habitId}/focus-practice`),
+  logFocusPractice: (habitId: number, minutes: number, skillGoalId: number | null, requestId: string) =>
+    send<void>('POST', `/api/habits/${habitId}/focus-practice`, { minutes, skillGoalId, requestId }),
   setHabitToday: (id: number, minutes: number) => send('PUT', `/api/habits/${id}/today`, { minutes }),
   habitLogs: (id: number, days = 30) => get<HabitLogEntry[]>(`/api/habits/${id}/logs?days=${days}`),
   setHabitLog: (id: number, date: string, minutes: number) => send('PUT', `/api/habits/${id}/logs/${date}`, { minutes }),

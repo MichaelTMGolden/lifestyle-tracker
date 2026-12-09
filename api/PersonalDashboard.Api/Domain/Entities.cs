@@ -206,6 +206,16 @@ public class SkillGoal
     public DateOnly CreatedOn { get; set; }
     /// <summary>The day it was reached; null while still working toward it.</summary>
     public DateOnly? DoneOn { get; set; }
+    public string Placement { get; set; } = "backlog";
+    public string Horizon { get; set; } = "short";
+    public string PlanningTier { get; set; } = "trial";
+    public int RewardXp { get; set; } = 250;
+    public int? ParentGoalId { get; set; }
+    public int? ChallengeId { get; set; }
+    public int? CountTarget { get; set; }
+    public string? CountUnit { get; set; }
+    public int CountValue { get; set; }
+    public int InvestedMinutes { get; set; }
     public List<SkillGoalStep> Steps { get; set; } = new();
 }
 
@@ -265,8 +275,21 @@ public class HabitTimer
     public int Id { get; set; }
     public int HabitId { get; set; }
     public Habit? Habit { get; set; }
+    public int? SkillGoalId { get; set; }
+    public string? GoalTitle { get; set; }
     /// <summary>UTC instant the timer started; elapsed is computed against server time.</summary>
     public DateTimeOffset StartedAt { get; set; }
+}
+
+public class FocusSession
+{
+    public int Id { get; set; }
+    public int HabitId { get; set; }
+    public int? SkillGoalId { get; set; }
+    public string? GoalTitle { get; set; }
+    public DateTimeOffset? StartedAt { get; set; } // null for manually logged minutes
+    public DateTimeOffset EndedAt { get; set; }
+    public int Minutes { get; set; }
 }
 
 /// <summary>

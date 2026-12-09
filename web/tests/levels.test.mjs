@@ -1,8 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { badges, levelOf, nextTitleAt, titleFor, xpFor, xpForLevel } from '../src/pages/habits/levels.ts'
+import { badges, goalXp, levelOf, nextTitleAt, titleFor, xpFor, xpForLevel } from '../src/pages/habits/levels.ts'
 
 const timed = { name: 'Guitar', tracksTime: true, cadence: 'daily', totalMinutes: 600, totalCompletions: 20, bestStreak: 7 }
+
+test('completed goals contribute their awarded XP and reopening removes that award', () => {
+  const completed = { doneOn: '2026-12-09', steps: [] }
+  const ordeal = { ...completed, rewardXp: 600, steps: [{ doneOn: '2026-12-08' }] }
+  const boss = { ...completed, rewardXp: 1500 }
+  assert.equal(goalXp([completed, ordeal, boss]), 150 + 600 + 15 + 1500)
+  assert.equal(goalXp([{ ...ordeal, doneOn: null }]), 15)
+})
 
 test('xp: minutes and days for timed, days for ticked, plus the best run', () => {
   assert.equal(xpFor(timed), 600 + 200 + 35)

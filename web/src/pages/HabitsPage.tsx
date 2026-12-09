@@ -10,7 +10,6 @@ import { useToast } from '../ui/hooks'
 import { QUEUED, setDone } from '../offline/habitSync'
 import { Celebration } from '../components/Celebration'
 import { daysBetween, fmtDaySpan, fmtHours } from '../lib'
-import { GoalsSection } from './habits/Goals'
 import { HabitCard, type Range } from './habits/HabitCard'
 import { useStreakMilestones } from './habits/milestones'
 import { lastHabits, rememberHabits } from './habits/lastLoaded'
@@ -18,7 +17,6 @@ import { SeasonBanner, SeasonSheet } from './habits/SeasonSheet'
 import { LevelCard } from './habits/LevelCard'
 import { useLevels } from './habits/useLevels'
 import { useSkillGoals } from './habits/useSkillGoals'
-import { sortGoals } from '../skillGoals'
 import { titleFor } from './habits/levels'
 import { useSeasons } from './habits/useSeasons'
 import { splitByFocus } from '../seasons'
@@ -125,7 +123,7 @@ export default function HabitsPage() {
     const byDate = heatById.get(h.id) ?? new Map<string, number>()
     return <HabitCard key={h.id} habit={h} range={r} cells={cellsFor(h, byDate, RANGE_DAYS[r])} doneThisWeek={done}
       goal={goalForHabit(goals, h.id)} running={isRunning(h.id)} elapsedMs={elapsedMs(h.id)} milestone={milestone === h.id} level={levels.byHabit.get(h.id)?.level}
-      aims={sortGoals(skillGoals.filter(g => g.habitId === h.id)).open}
+      activeGoal={skillGoals.find(g => g.habitId === h.id && g.placement === 'focus' && !g.doneOn)}
       onOpen={() => navigate(`/habits/${h.id}`)} onToggle={() => void toggle(h)} onStart={() => startTimer(h)} onStop={() => stopTimer(h)} />
   }
 
@@ -138,6 +136,7 @@ export default function HabitsPage() {
         </p>}
       </div>
       <div className="hb-head__actions">
+        <Link className="ui-btn ui-btn--quiet ui-btn--sm" to="/goals">Goals</Link>
         <Link className="ui-btn ui-btn--quiet ui-btn--sm" to="/stats">Stats</Link>
         <Button size="sm" variant="quiet" icon="plus" onClick={() => setAdding(true)}>New habit</Button>
       </div>
@@ -166,7 +165,6 @@ export default function HabitsPage() {
 
     <SeasonSheet open={seasonOpen} habits={habits} current={season} onClose={() => setSeasonOpen(false)} />
 
-    <GoalsSection goals={goals} habits={habits} onChanged={load} />
     <ChallengesSection />
 
     <NewHabitSheet open={adding} onClose={() => setAdding(false)} onCreated={async () => { setAdding(false); await load() }} />

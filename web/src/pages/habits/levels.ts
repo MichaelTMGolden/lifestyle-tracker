@@ -25,9 +25,9 @@ export function xpFor(p: Practice): number {
 /** Bonus XP for skill goals: reaching one, and each step ticked on the way. */
 export const GOAL_XP = 150
 export const STEP_XP = 15
-type GoalLike = { doneOn: string | null; steps: { doneOn: string | null }[] }
+type GoalLike = { doneOn: string | null; rewardXp?: number; steps: { doneOn: string | null }[] }
 export const goalXp = (goals: GoalLike[]) =>
-  goals.reduce((s, g) => s + (g.doneOn ? GOAL_XP : 0) + STEP_XP * g.steps.filter(x => x.doneOn).length, 0)
+  goals.reduce((s, g) => s + (g.doneOn ? g.rewardXp ?? GOAL_XP : 0) + STEP_XP * g.steps.filter(x => x.doneOn).length, 0)
 
 /** XP needed to reach `level` (level 1 is free): 50 × (level − 1)². */
 export const xpForLevel = (level: number) => 50 * (level - 1) ** 2

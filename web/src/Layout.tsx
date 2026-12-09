@@ -5,6 +5,8 @@ import './App.css'
 import './ux.css'
 import './shell.css'
 import { TimerProvider } from './timer/TimerContext'
+import { SKILL_GOALS_KEY } from './pages/habits/useSkillGoals'
+import { SKILL_GOALS_CHANGED } from './skillGoals'
 import { SessionWatcher } from './pages/focus/SessionWatcher'
 import { MobileActionBar } from './components/MobileActionBar'
 import { QuickLogSheet } from './components/QuickLog'
@@ -23,6 +25,7 @@ const primary: Destination[] = [
   { path: '/tasks', label: 'Plan', detail: 'Tasks and what is coming up', keywords: 'todo to-do tasks priorities backlog', icon: 'plan' },
 ]
 const secondary: Destination[] = [
+  { path: '/goals', label: 'Goals', detail: 'Active goals, milestones and backlog', keywords: 'focus goals future short medium long term difficulty XP', icon: 'check' },
   { path: '/focus', label: 'Focus', detail: 'A full-screen timer for one habit', keywords: 'timer practice session stopwatch concentrate', icon: 'play' },
   { path: '/stats', label: 'Stats', detail: 'Your year across every habit', keywords: 'statistics progress year months streaks hours insights', icon: 'review' },
   { path: '/health', label: 'Health', detail: 'Readiness, trends and your weekly summary', keywords: 'sleep heart steps garmin stress body battery review weekly summary', icon: 'health' },
@@ -37,6 +40,14 @@ const sideClass = ({ isActive }: { isActive: boolean }) => isActive ? 'side-link
 const tabClass = ({ isActive }: { isActive: boolean }) => isActive ? 'tab-link active' : 'tab-link'
 
 export default function Layout() {
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    const goalChanged = (event: StorageEvent) => {
+      if (event.key === SKILL_GOALS_CHANGED) void queryClient.invalidateQueries({ queryKey: SKILL_GOALS_KEY })
+    }
+    window.addEventListener('storage', goalChanged)
+    return () => window.removeEventListener('storage', goalChanged)
+  }, [queryClient])
   const main = useRef<HTMLElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const location = useLocation()

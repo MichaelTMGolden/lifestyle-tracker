@@ -1,0 +1,31 @@
+.goal-board .sg-card__head { flex-wrap: wrap; }
+.goal-board .sg-card__head > div { min-width: 0; flex: 1 1 13rem; }
+.goal-board .sg-card__title a { color: inherit; text-decoration: none; }
+.goal-board .sg-card__title a:is(:hover, :focus-visible) { text-decoration: underline; }
+.goal-board .goal-actions { margin-top: auto; }
+.goal-actions .ui-btn, .goal-detail .ui-btn { min-height: var(--rite-tap); }
+.goal-actions a, .goal-detail .ui-btn { text-decoration: none; }
+.goal-library { display: grid; gap: var(--rite-3); min-width: 0; }
+.goal-library > .ui-section-head { margin: 0; }
+.goal-library .ui-list-row__text, .goal-detail .ui-list-row__text { overflow-wrap: anywhere; }
+.goal-library-filters { display: grid; grid-template-columns: minmax(0,1.5fr) repeat(2,minmax(0,1fr)); gap: var(--rite-3); }
+.goal-library-filters .hb-input, .goal-editor .hb-input { width: 100%; }
+.goal-library-pages { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--rite-2); }
+.goal-detail .sg-card__head, .goal-detail .hb-goal__feeders { align-items: center; }
+.goal-detail .sg-card > .hb-sheet__section { padding-block: var(--rite-2); gap: var(--rite-2); }
+.goal-practice-row { align-items: center; flex-wrap: wrap; border-top: 1px solid var(--rite-border); padding-top: var(--rite-2); }
+.goal-practice-row b { color: var(--rite-text); font-weight: 500; }
+.goal-detail .hb-sheet__row .ui-btn { max-width: 100%; white-space: normal; }
+.goal-editor, .goal-editor-links[open] { display: grid; gap: var(--rite-3); }
+.goal-editor-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--rite-3); }
+.goal-editor .hb-field { min-width: 0; }
+.goal-editor small { color: var(--rite-muted); }
+.goal-editor-links summary, .goal-count-option { min-height: var(--rite-tap); align-content: center; cursor: pointer; }
+.goal-count-option { display: flex; gap: var(--rite-2); align-items: center; }
+.goal-count-option input { width: 20px; height: 20px; accent-color: var(--rite-accent); }
+@media (max-width: 600px) {
+  .goal-library-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .goal-library-filters > :first-child { grid-column: 1/-1; }
+  .goal-board .ui-tabs button { white-space: normal; }
+}
+@media (max-width: 375px) { .goal-editor-pair { grid-template-columns: 1fr; } }
