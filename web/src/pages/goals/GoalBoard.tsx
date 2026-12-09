@@ -1,9 +1,11 @@
 import { useSearchParams, Link } from 'react-router-dom'
 import type { Habit } from '../../api'
+import { habitStyle } from '../../habitColor'
 import { skillGoalsApi, type GoalHorizon, type GoalPlacement, type SkillGoal } from '../../skillGoals'
 import { Button, Card, Icon, ListRow, Pill, Progress, SectionHead, Tabs } from '../../ui'
 import { useGoalAction } from './useGoalAction'
 import { TimeTargets } from '../habits/Goals'
+import GoalHabitLabel from './GoalHabitLabel'
 import { countLabel, goalUrl, horizonNames, logUnit, placementNames, tierNames } from './goals'
 
 type Shelf = Exclude<GoalPlacement, 'focus'>
@@ -13,10 +15,10 @@ const pageSize = 20
 function FocusCard({ goal, habit }: { goal: SkillGoal; habit?: Habit }) {
   const action = useGoalAction()
   const canLog = goal.countTarget != null && goal.countValue < goal.countTarget
-  return <article className="sg-card" aria-label={goal.title}>
+  return <article className="sg-card goal-progress-card" style={habit && habitStyle(habit)} aria-label={goal.title}>
     <div className="sg-card__head"><div>
       <h3 className="sg-card__title"><Link to={goalUrl(goal.id)}>{goal.title}</Link></h3>
-      <small className="hb-hint">{habit?.name ?? 'Archived habit'} · {horizonNames[goal.horizon]}</small>
+      <small className="hb-hint"><GoalHabitLabel habit={habit}/> · {horizonNames[goal.horizon]}</small>
     </div><Pill>{tierNames[goal.tier]} · {goal.rewardXp.toLocaleString()} XP</Pill></div>
     {goal.note && <p className="sg-card__note">{goal.note}</p>}
     {goal.countTarget != null && <>
@@ -77,7 +79,9 @@ export default function GoalBoard({ goals, habits, onNew }: { goals: SkillGoal[]
           <option value="">All timeframes</option>{(Object.keys(horizonNames) as GoalHorizon[]).map(h => <option value={h} key={h}>{horizonNames[h]}</option>)}</select></label>
       </div>}
       {matches.length ? <Card flush aria-label={placementNames[shelf] + ' goals'}>{matches.slice(offset,offset+pageSize).map(g =>
-        <ListRow key={g.id} to={goalUrl(g.id)} title={g.title} meta={[byHabit.get(g.habitId)?.name ?? 'Archived habit', horizonNames[g.horizon], g.parentGoalId ? 'Milestone' : '', g.rewardXp.toLocaleString() + ' XP'].filter(Boolean).join(' · ')}/>)}</Card> :
+        <ListRow key={g.id} to={goalUrl(g.id)} title={g.title} meta={<>
+          <GoalHabitLabel habit={byHabit.get(g.habitId)}/> · {horizonNames[g.horizon]}{g.parentGoalId ? ' · Milestone' : ''} · {g.rewardXp.toLocaleString()} XP
+        </>}/>)}</Card> :
         <Card><p className="hb-hint" role="status">{empty}</p></Card>}
       {(last > 1 || (filterable && matches.length > 0)) && <div className="goal-library-pages">
         <span className="hb-hint" role="status">{last > 1 ? (offset+1).toLocaleString() + '–' + Math.min(offset+pageSize,matches.length).toLocaleString() + ' of ' : ''}{matches.length.toLocaleString()} {matches.length === 1 ? 'goal' : 'goals'}</span>

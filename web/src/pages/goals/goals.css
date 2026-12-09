@@ -1,3 +1,11 @@
+.goal-progress-card { border-inline-start: 3px solid var(--habit, var(--rite-border)); }
+.goal-progress-card .ui-progress span { background: var(--habit, var(--rite-muted)); }
+.goal-habit-label { color: var(--rite-text); overflow-wrap: anywhere; }
+.goal-habit-dot {
+  display: inline-block; width: 9px; height: 9px; margin-inline-end: 6px; border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 30%);
+}
+.goal-library .ui-list-row__meta { white-space: normal; }
 .goal-board .sg-card__head { flex-wrap: wrap; }
 .goal-board .sg-card__head > div { min-width: 0; flex: 1 1 13rem; }
 .goal-board .sg-card__title a { color: inherit; text-decoration: none; }
