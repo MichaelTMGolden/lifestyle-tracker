@@ -1,6 +1,7 @@
 // Everything for one habit: stats, the year view, insights, logging, rhythm, entries and settings.
 import { useCallback, useEffect, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { api, type Habit, type HabitLogEntry } from '../../api'
 import { fmtDate, fmtElapsed, fmtHours } from '../../lib'
 import { skillProgressApi } from '../../skillProgressApi'
@@ -92,12 +93,19 @@ export function HabitDetail({ habit: h, yearCells, insights, running, elapsedMs,
 
 /** Pick the habit's colour from the palette; saves on tap. */
 function Colour({ habit, onChanged }: { habit: Habit; onChanged: () => Promise<unknown> }) {
+  const queryClient = useQueryClient()
   const [error, setError] = useState('')
   const current = habitColor(habit)
   async function pick(hex: string) {
     if (hex === current) return
     setError('')
-    try { await api.setHabitColor(habit.id, hex); await onChanged() }
+    try {
+      const { habit: saved } = await api.setHabitColor(habit.id, hex)
+      await queryClient.cancelQueries({ queryKey: ['habits'] })
+      queryClient.setQueryData<Habit[]>(['habits'], habits => habits?.map(h => h.id === saved.id ? saved : h))
+      await queryClient.invalidateQueries({ queryKey: ['habits'] })
+      await onChanged()
+    }
     catch (e) { setError(e instanceof Error ? e.message : String(e)) }
   }
   return <section className="hb-sheet__section" aria-labelledby="hb-colour">

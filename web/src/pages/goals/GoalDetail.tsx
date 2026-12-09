@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type Habit } from '../../api'
+import { habitStyle } from '../../habitColor'
 import { skillGoalsApi, type OpenPlacement, type SkillGoal } from '../../skillGoals'
 import { Button, Card, Icon, ListRow, Pill, Progress, SectionHead, Sheet } from '../../ui'
 import { useToast } from '../../ui/hooks'
@@ -10,6 +11,7 @@ import { levelsFor } from '../habits/useLevels'
 import { SKILL_GOALS_KEY } from '../habits/useSkillGoals'
 import { useGoalAction } from './useGoalAction'
 import GoalSteps from './GoalSteps'
+import GoalHabitLabel from './GoalHabitLabel'
 import type { EditorState } from './GoalEditor'
 
 export default function GoalDetail({goal, goals, habit, onEdit}: {
@@ -36,8 +38,8 @@ export default function GoalDetail({goal, goals, habit, onEdit}: {
 
   return <div className="hb-page hb-detail goal-detail">
     <header className="hb-detail__head"><Link className="hb-back" to="/goals"><Icon name="chevron" size={16}/>Goals</Link>
-      <h1>{goal.title}</h1><p className="hb-head__summary">{habit?.name ?? 'Archived habit'} · {horizonNames[goal.horizon]}</p></header>
-    <article className="sg-card" aria-label="Goal progress">
+      <h1>{goal.title}</h1><p className="hb-head__summary"><GoalHabitLabel habit={habit}/> · {horizonNames[goal.horizon]}</p></header>
+    <article className="sg-card goal-progress-card" style={habit && habitStyle(habit)} aria-label="Goal progress">
       <div className="sg-card__head"><div className="hb-goal__feeders">
         <Pill tone={active ? 'accent' : done ? 'good' : undefined}>{placementNames[goal.placement]}</Pill>
         <span className="hb-hint">{tierNames[goal.tier]} · {goal.rewardXp.toLocaleString()} XP</span></div>
