@@ -6,12 +6,13 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import { api, type Goal, type Habit } from '../api'
 import { habitStyle } from '../habitColor'
 import { fmtElapsed, fmtHours } from '../lib'
 import { useTimer } from '../timer/useTimer'
 import { Button, Progress } from '../ui'
+import { AssistantLauncher } from '../components/DashboardChat'
 import { haptic } from '../ui/feedback'
 import { ToastHostContext } from '../ui/toastContext'
 import { goalForHabit } from './habits/stats'
@@ -67,6 +68,14 @@ function Screen({ children }: { children: ReactNode }) {
 
 export default function FocusPage() {
   return <Screen><Focus /></Screen>
+}
+
+function FocusControls({ onClose }: { onClose: () => void }) {
+  const { openChat } = useOutletContext<{ openChat: () => void }>()
+  return <div className="fx__tools">
+    <AssistantLauncher onOpen={openChat} />
+    <Button variant="quiet" icon="close" aria-label="Close focus" onClick={onClose} />
+  </div>
 }
 
 function Focus() {
@@ -125,7 +134,7 @@ function Focus() {
   }
 
   if (!habit) return <div className="fx" role="dialog" aria-modal="true" aria-label="Focus">
-    <div className="fx__top"><span /><Button variant="quiet" icon="close" aria-label="Close focus" onClick={close} /></div>
+    <div className="fx__top"><span /><FocusControls onClose={close} /></div>
     <div className="fx__center">
       {habits.isPending ? <p className="fx__muted" role="status">Loading…</p>
         : habits.error ? <p className="fx__error" role="alert">Couldn't load this habit. {message(habits.error)} <Button size="sm" variant="quiet" onClick={() => void habits.refetch()}>Retry</Button></p>
@@ -200,7 +209,7 @@ function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error
   }
 
   return <div className="fx" role="dialog" aria-modal="true" aria-labelledby="fx-pick">
-    <div className="fx__top"><span /><Button variant="quiet" icon="close" aria-label="Close focus" onClick={onClose} /></div>
+    <div className="fx__top"><span /><FocusControls onClose={onClose} /></div>
     <div className="fx__pick">
       <h1 id="fx-pick">Focus on…</h1>
       {error != null && <p className="fx__error" role="alert">Couldn't load habits. {message(error)}</p>}
@@ -269,7 +278,7 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
   return <div className={`fx${running ? ' fx--running' : ''}${done ? ' fx--done' : ''}`} role="dialog" aria-modal="true" aria-labelledby="fx-name" style={habitStyle(h)}>
     <div className="fx__top">
       <Link to={`/habits/${h.id}`} className="fx__link">{h.name} page</Link>
-      <Button variant="quiet" icon="close" aria-label="Close focus" onClick={onClose} />
+      <FocusControls onClose={onClose} />
     </div>
 
     <div className="fx__center">

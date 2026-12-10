@@ -11,6 +11,7 @@ Use the web service’s Environment settings for the values below. Keep the API 
 | `APP_PASSWORD` | Dashboard sign-in password. Required for production work routes. |
 | `ANTHROPIC_API_KEY` | Key from the Anthropic workspace that should be billed for generation. The existing `Anthropic__ApiKey` setting also works. |
 | `WORK_BRIEF_MODEL` | Optional Claude model ID if using a different model from the default. |
+| `ASSISTANT_CHAT_MODEL` | Optional model ID for the floating dashboard chat. Chat otherwise uses `WORK_BRIEF_MODEL` or the built-in default. |
 | `WORK_GOOGLE_CLIENT_ID`, `WORK_GOOGLE_CLIENT_SECRET` | Google web client credentials. |
 | `WORK_GMAIL_ACCOUNT` | Exact email address of the work Google account. |
 | `WORK_SLACK_CLIENT_ID`, `WORK_SLACK_CLIENT_SECRET` | Internal Slack app credentials. |
@@ -32,6 +33,8 @@ Use the web service’s Environment settings for the values below. Keep the API 
 3. Set the Slack credentials and expected workspace and member IDs on Render. After deployment, choose **Connect** for Slack and authorize as the intended member.
 
 ## Feedback and storage
+
+The chat button opens a conversation from any dashboard page. Chat uses the same server-side Anthropic key. Each send includes the current conversation and preferences explicitly saved for **All assistant suggestions**. Closing the panel keeps the conversation in the current tab. **New chat** or a page reload clears the conversation. Work brief generation and chat are separate actions.
 
 Open **Give feedback** in the sidebar, **More** on mobile, or **Feedback** on a brief item. Choose **This brief only** for a correction that should apply to regenerations on the same Dublin calendar day. Choose **Remember for future suggestions** for a standing preference. Open **Saved feedback** to edit or forget a note. Changes take effect the next time you generate.
 
