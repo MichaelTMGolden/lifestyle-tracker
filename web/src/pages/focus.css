@@ -24,15 +24,22 @@
 .fx__pick { flex: 1; display: flex; flex-direction: column; gap: var(--rite-4); width: min(480px, 100%); margin: 0 auto; padding-top: var(--rite-5); }
 .fx__pick h1 { margin: 0; font-family: var(--font-display); font-weight: 400; font-size: 34px; letter-spacing: 0; }
 .fx__pick ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--rite-2); }
-.fx__choice { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 var(--rite-4); border-radius: var(--rite-radius-lg); background: var(--rite-surface); border: 1px solid var(--rite-border); color: var(--rite-text); text-decoration: none; font-size: 17px; }
-.fx__choice:hover { border-color: var(--habit-border, var(--rite-border-strong)); }
-.fx__choice small { margin-left: auto; font-size: 12px; color: var(--rite-muted); }
+.fx__activity { display: flex; align-items: center; gap: 6px; padding-right: var(--rite-3); border-radius: var(--rite-radius-lg); background: var(--rite-surface); border: 1px solid var(--rite-border); }
+.fx__activity:focus-within, .fx__activity:hover { border-color: var(--habit-border, var(--rite-border-strong)); }
+.fx__activity .ui-btn { min-height: 44px; }
+.fx__choice { display: flex; flex: 1; min-width: 0; align-items: center; gap: 12px; min-height: 60px; padding: 6px var(--rite-4); border-radius: var(--rite-radius-lg); background: transparent; border: 0; color: var(--rite-text); text-decoration: none; font-size: 17px; overflow-wrap: anywhere; }
+.fx__choice small { display: block; margin-top: 2px; font-size: 12px; color: var(--rite-muted); }
 .fx__dot { width: 12px; height: 12px; border-radius: 50%; background: var(--habit, var(--rite-accent)); flex-shrink: 0; }
 .fx-host { outline: none; }
 .fx { overflow-y: auto; overscroll-behavior: contain; }
 .fx__pick { flex: 1 0 auto; }
 
 /* Session lengths */
+.fx__timer { display: flex; flex-direction: column; align-items: center; gap: var(--rite-4); width: min(520px, 100%); }
+.fx--idle .fx__center { padding-block: var(--rite-4); }
+.fx--idle .fx__timer { width: min(420px, 100%); border-top: 1px solid var(--rite-border); padding-top: var(--rite-3); gap: var(--rite-2); }
+.fx--idle .fx__clock { font-size: 32px; }
+.fx__timer h2, .fx__manual h2 { margin: 0; font-family: var(--font-display); font-weight: 400; font-size: 22px; letter-spacing: 0; }
 .fx__lengths { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .fx__lengths button { min-width: 48px; min-height: 40px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--rite-border-strong); background: transparent; color: var(--rite-muted); font: 500 14px var(--font-body); font-variant-numeric: tabular-nums; cursor: pointer; }
 .fx__lengths button[aria-checked="true"] { border-color: var(--habit, var(--rite-accent)); color: var(--rite-text); background: var(--habit-tint, transparent); }
@@ -68,11 +75,19 @@ button.fx__choice { width: 100%; font: inherit; font-size: 17px; text-align: lef
 
 /* Keep the clock and Start in their usual positions as the practice log opens. */
 .fx__center:has(.fx__aims) { min-height: max-content; }
-.fx__practice-head { position: relative; min-height: 24px; }
-.fx__practice-head summary { position: absolute; inset-inline-end: 0; top: 0; cursor: pointer; }
+.fx__practice-head { position: relative; }
+.fx__practice-head .fx__aims-label { position: absolute; inset-inline-start: 0; top: 13px; }
+.fx__practice-head summary { width: fit-content; margin-inline-start: auto; padding: 12px 0; cursor: pointer; }
 .fx__practice-body { display: grid; gap: var(--rite-3); padding-block: 10px; max-height: 40dvh; overflow-y: auto; }
-.fx__practice-body .hb-field { display: grid; gap: 5px; font-size: 13px; }
-.fx__practice-body select { width: 100%; min-width: 0; min-height: 40px; padding: 0 8px; border: 1px solid var(--rite-border-strong); border-radius: var(--rite-radius-sm); color: var(--rite-text); background: var(--rite-surface); font: inherit; }
+.fx__manual { display: grid; gap: var(--rite-3); width: min(420px, 100%); padding: var(--rite-4); text-align: left; background: var(--rite-surface); border: 1px solid var(--rite-border); border-radius: var(--rite-radius-lg); }
+.fx__target { display: grid; gap: 5px; font-size: 13px; color: var(--rite-muted); }
+.fx__target select { width: 100%; min-width: 0; min-height: 44px; padding: 0 8px; border: 1px solid var(--rite-border-strong); border-radius: var(--rite-radius-sm); color: var(--rite-text); background: var(--rite-bg); font: inherit; }
+.fx__presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.fx__presets .ui-btn { min-height: 44px; padding-inline: 3px; }
+.fx__entry { justify-content: start; }
+.fx__entry input { min-width: 55px; width: 0; flex: 1; min-height: 44px; }
+.fx__entry .ui-btn { min-height: 44px; }
+.fx__receipt { margin: 0; color: var(--rite-good); font-size: 14px; }
 .fx__practice-history { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .fx__practice-history li { display: flex; justify-content: space-between; gap: 10px; align-items: center; font-size: 13px; }
 .fx__practice-history li > div { min-width: 0; overflow-wrap: anywhere; }

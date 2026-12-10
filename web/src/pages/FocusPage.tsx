@@ -15,7 +15,7 @@ import { Button, Progress } from '../ui'
 import { haptic } from '../ui/feedback'
 import { ToastHostContext } from '../ui/toastContext'
 import { goalForHabit } from './habits/stats'
-import { FocusPractice } from './focus/FocusPractice'
+import { FocusPractice, ManualPractice } from './focus/FocusPractice'
 import { useSkillGoals, SKILL_GOALS_KEY } from './habits/useSkillGoals'
 import { useSeasons } from './habits/useSeasons'
 import { splitByFocus } from '../seasons'
@@ -182,7 +182,7 @@ function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error
   }
   // Work is a timed habit like any other, made on first use (5 days a week, so
   // weekends don't count as missed).
-  async function openWork() {
+  async function openWork(logTime = false) {
     if (workState === 'saving') return
     try {
       setWorkState('saving')
@@ -195,7 +195,7 @@ function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error
       }
       // Refresh either way: a stale copy could toggle tracking back off next time.
       await qc.invalidateQueries({ queryKey: ['habits'] })
-      navigate(`/focus/${w.id}`, { replace: true })
+      navigate(`/focus/${w.id}${logTime ? '#log-time' : ''}`, { replace: true })
     } catch (e) { setWorkState(message(e)) }
   }
 
@@ -204,6 +204,25 @@ function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error
     <div className="fx__pick">
       <h1 id="fx-pick">Focus on…</h1>
       {error != null && <p className="fx__error" role="alert">Couldn't load habits. {message(error)}</p>}
+
+      <ul aria-label="Timed habits">
+        <li>
+          <div className="fx__activity">
+            <button type="button" className="fx__choice fx__choice--work" onClick={() => void openWork()} disabled={!habits || workState === 'saving'}>
+              <span className="fx__dot" aria-hidden="true" /><span>Work<small>{work?.minutesToday ? `${work.minutesToday} min today` : 'Deep work sessions'}</small></span>
+            </button>
+            <Button size="sm" disabled={!habits || workState === 'saving'} onClick={() => void openWork(true)} aria-label="Log time for Work">Log time</Button>
+          </div>
+          {!['idle', 'saving'].includes(workState) && <p className="fx__error" role="alert">{workState}</p>}
+        </li>
+        {practice.map(h => <li className="fx__activity" key={h.id} style={habitStyle(h)}>
+          <Link replace to={`/focus/${h.id}`} className="fx__choice"><span className="fx__dot" aria-hidden="true" />
+            <span>{h.name}{h.minutesToday > 0 && <small>{h.minutesToday} min today</small>}</span>
+          </Link>
+          <Link replace to={`/focus/${h.id}#log-time`} className="ui-btn ui-btn--ghost ui-btn--sm" aria-label={`Log time for ${h.name}`}>Log time</Link>
+        </li>)}
+      </ul>
+      {habits && practice.length === 0 && <p className="fx__muted">No other habits track time yet. Turn on “Track time” in a habit's settings.</p>}
 
       <section className="fx__dice" aria-labelledby="fx-dice-title">
         <div className="fx__dice-head">
@@ -218,19 +237,6 @@ function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error
           {roll && !spinning && <Button variant="primary" icon="play" onClick={() => go(roll)}>Start {roll.minutes} min</Button>}
         </div>
       </section>
-
-      <ul>
-        <li>
-          <button type="button" className="fx__choice fx__choice--work" onClick={() => void openWork()} disabled={!habits || workState === 'saving'}>
-            <span className="fx__dot" aria-hidden="true" />Work<small>{work?.minutesToday ? `${work.minutesToday} min today` : 'Deep work sessions'}</small>
-          </button>
-          {!['idle', 'saving'].includes(workState) && <p className="fx__error" role="alert">{workState}</p>}
-        </li>
-        {practice.map(h => <li key={h.id} style={habitStyle(h)}>
-          <Link replace to={`/focus/${h.id}`} className="fx__choice"><span className="fx__dot" aria-hidden="true" />{h.name}<small>{h.minutesToday ? `${h.minutesToday} min today` : ''}</small></Link>
-        </li>)}
-      </ul>
-      {habits && practice.length === 0 && <p className="fx__muted">No other habits track time yet. Turn on “Track time” in a habit's settings.</p>}
     </div>
   </div>
 }
@@ -240,6 +246,8 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
   busy: boolean; note: string; error: string; onClose: () => void; onStart: (target?: number | null) => void; onStop: () => void
 }) {
   const { timers } = useTimer()
+  const { hash } = useLocation()
+  const [manualSaving, setManualSaving] = useState(false)
   const planner = useSkillGoals()
   const active = planner.all.find(g => g.habitId === h.id && g.placement === 'focus' && !g.doneOn)
   const [generalFor, setGeneralFor] = useState<number | null>(null)
@@ -266,23 +274,16 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
   // still fire with Focus closed.
   const done = running && !!cd?.over
 
-  return <div className={`fx${running ? ' fx--running' : ''}${done ? ' fx--done' : ''}`} role="dialog" aria-modal="true" aria-labelledby="fx-name" style={habitStyle(h)}>
-    <div className="fx__top">
-      <Link to={`/habits/${h.id}`} className="fx__link">{h.name} page</Link>
-      <Button variant="quiet" icon="close" aria-label="Close focus" onClick={onClose} />
-    </div>
-
-    <div className="fx__center">
-      <h1 id="fx-name" className="fx__name">{h.name}</h1>
+  const timerControls = <section className="fx__timer" aria-label="Session timer">
+      {!running && <h2>Session timer</h2>}
       <div className="fx__clock" role="timer" aria-label={running ? (cd ? `${h.name}: ${cd.over ? 'over target by' : 'left'} ${cd.text}` : `${h.name} elapsed`) : `${h.name} timer not running`}>
         {cd ? (running ? cd.text : `${target!.minutes}:00`) : fmtElapsed(ms)}
       </div>
       {cd && running && <div className="fx__track"><Progress value={Math.round(cd.fraction * 100)} max={100} label={`${Math.round(cd.fraction * 100)}% of ${target!.minutes} min`} /></div>}
-      <p className="fx__muted">
+      {running && <p className="fx__muted">
         {done ? <b className="fx__done">{target!.minutes} min done · stop &amp; log, or keep going</b>
-          : running ? (cd ? `${fmtElapsed(ms)} of ${target!.minutes} min · the screen stays on` : 'Running · the screen stays on')
-          : 'Ready when you are'}
-      </p>
+          : cd ? `${fmtElapsed(ms)} of ${target!.minutes} min · the screen stays on` : 'Running · the screen stays on'}
+      </p>}
 
       <div className="fx__lengths" role="radiogroup" aria-label="Session length">
         <button type="button" role="radio" aria-checked={!target} onClick={() => { setEditing(false); setTarget(null) }}>Open</button>
@@ -299,9 +300,22 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
         <Button type="submit" size="sm" variant="primary" disabled={!validDraft}>Set</Button>
         <Button size="sm" variant="quiet" onClick={() => setEditing(false)}>Cancel</Button>
       </form>}
+    </section>
+
+  return <div className={`fx ${running ? 'fx--running' : 'fx--idle'}${done ? ' fx--done' : ''}`} role="dialog" aria-modal="true" aria-labelledby="fx-name" style={habitStyle(h)}>
+    <div className="fx__top">
+      <Link to={`/habits/${h.id}`} className="fx__link">{h.name} page</Link>
+      <Button variant="quiet" icon="close" aria-label="Close focus" onClick={onClose} />
+    </div>
+
+    <div className="fx__center">
+      <h1 id="fx-name" className="fx__name">{h.name}</h1>
+      {running ? timerControls : <ManualPractice habit={h} active={active} goalId={goalId}
+        onGeneral={yes => setGeneralFor(yes ? active?.id ?? null : null)}
+        ready={planner.loaded && !planner.error && !busy} saving={manualSaving} setSaving={setManualSaving} focusEntry={hash === '#log-time'} />}
 
       <dl className="fx__facts">
-        <div><dt>Today</dt><dd>{fmtHours(Math.floor(today))}</dd></div>
+        <div><dt>Today</dt><dd>{Math.floor(today)} min</dd></div>
         <div><dt>All time</dt><dd>{fmtHours(Math.floor(h.totalMinutes + live))}</dd></div>
         <div><dt>Streak</dt><dd>{h.currentStreak}</dd></div>
       </dl>
@@ -311,9 +325,9 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
         <Progress value={Math.min(100, Math.round((goalNow / Math.max(1, goal.targetMinutes)) * 100))} max={100} label={`${goal.name} progress`} />
       </div>}
 
-      <FocusPractice habit={h} goal={workingGoal} active={active} goalId={goalId} running={running}
-        snapshotTitle={timer?.goalTitle} general={general} onGeneral={yes => setGeneralFor(yes ? active?.id ?? null : null)}
+      <FocusPractice habit={h} goal={workingGoal} running={running} snapshotTitle={timer?.goalTitle}
         loaded={planner.loaded} loadError={planner.error} retry={() => void planner.refetch()} />
+      {!running && timerControls}
     </div>
 
     <div className="fx__bottom">
@@ -321,7 +335,7 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
       {error && <p className="fx__error" role="alert">{error}</p>}
       {running
         ? <Button variant="primary" block icon="stop" disabled={busy} onClick={onStop}>Stop &amp; log</Button>
-        : <Button variant="primary" block icon="play" disabled={busy} onClick={() => onStart(startTarget)}>{target ? `Start ${target.minutes} min` : 'Start'}</Button>}
+        : <Button variant="primary" block icon="play" disabled={busy || manualSaving} onClick={() => onStart(startTarget)}>{target ? `Start ${target.minutes} min` : 'Start timer'}</Button>}
     </div>
   </div>
 }

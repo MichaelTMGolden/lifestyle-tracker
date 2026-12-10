@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { api, type Habit } from '../../api'
@@ -10,38 +10,40 @@ import { GoalCard, GoalReached, type Reached } from '../habits/SkillGoals'
 import { SKILL_GOALS_KEY } from '../habits/useSkillGoals'
 
 type Props = {
-  habit: Habit; active?: SkillGoal; goal?: SkillGoal; goalId: number | null
-  snapshotTitle?: string | null; running: boolean; general: boolean
-  onGeneral: (yes: boolean) => void; loaded: boolean; loadError: unknown; retry: () => void
+  habit: Habit; goal?: SkillGoal
+  snapshotTitle?: string | null; running: boolean; loaded: boolean; loadError: unknown; retry: () => void
 }
 
-export function FocusPractice({ habit, active, goal, goalId, snapshotTitle, running, general, onGeneral, loaded, loadError, retry }: Props) {
-  const [open, setOpen] = useState(false)
+export function ManualPractice({ habit, active, goalId, onGeneral, ready, saving, setSaving, focusEntry }: {
+  habit: Habit; active?: SkillGoal; goalId: number | null; onGeneral: (yes: boolean) => void
+  ready: boolean; saving: boolean; setSaving: (saving: boolean) => void; focusEntry: boolean
+}) {
   const [minutes, setMinutes] = useState('')
-  const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [reached, setReached] = useState<Reached | null>(null)
   const pending = useRef(false)
   const receipt = useRef<{ key: string; id: string } | null>(null)
+  const input = useRef<HTMLInputElement>(null)
   const qc = useQueryClient()
   const { notifyChange } = useTimer()
-  const history = useQuery({ queryKey: ['focus-practice', habit.id], queryFn: () => api.focusSessions(habit.id), enabled: open })
-  const title = running ? snapshotTitle || goal?.title : goal?.title
-  const working = goal && title && title !== goal.title ? { ...goal, title } : goal
+  const value = Number(minutes)
+  const valid = Number.isInteger(value) && value >= 1 && value <= 1440
+  useEffect(() => {
+    if (!focusEntry) return
+    const frame = requestAnimationFrame(() => input.current?.focus({ preventScroll: true }))
+    return () => cancelAnimationFrame(frame)
+  }, [focusEntry])
 
-  async function log(e: FormEvent) {
-    e.preventDefault()
-    const value = Number(minutes)
-    if (pending.current || running || !Number.isInteger(value) || value < 1 || value > 1440) return
-    const key = [habit.id, goalId, value].join('/')
+  async function log(amount: number) {
+    if (pending.current || !ready || !Number.isInteger(amount) || amount < 1 || amount > 1440) return
+    const key = [habit.id, goalId, amount].join('/')
     if (receipt.current?.key !== key) receipt.current = { key, id: newRequestId() }
     pending.current = true
     setSaving(true); setError(''); setNotice('')
     try {
-      await api.logFocusPractice(habit.id, value, goalId, receipt.current.id)
+      await api.logFocusPractice(habit.id, amount, goalId, receipt.current.id)
       receipt.current = null
-      setMinutes(''); setNotice(value + ' min logged for ' + (title || habit.name) + '.')
+      setMinutes(''); setNotice(amount + ' min logged for ' + (goalId && active ? active.title : habit.name) + '.')
       notifyChange()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
@@ -49,25 +51,42 @@ export function FocusPractice({ habit, active, goal, goalId, snapshotTitle, runn
     } finally { pending.current = false; setSaving(false) }
   }
 
+  return <section id="log-time" className="fx__manual" aria-labelledby="fx-log-heading">
+    <h2 id="fx-log-heading">Log time</h2>
+    {active && <label className="fx__target">
+      <span>Practice toward</span>
+      <select value={goalId ?? ''} disabled={saving} onChange={e => onGeneral(!e.target.value)}>
+        <option value={active.id}>{active.title}</option><option value="">General practice</option>
+      </select>
+    </label>}
+    <div className="fx__presets" role="group" aria-label="Log a completed session">
+      {[15, 30, 45, 60].map(amount =>
+        <Button key={amount} size="sm" disabled={saving || !ready} aria-label={`Log ${amount} minutes of ${habit.name}`} onClick={() => void log(amount)}>+{amount} min</Button>)}
+    </div>
+    <form className="fx__custom fx__entry" onSubmit={e => { e.preventDefault(); void log(value) }}>
+      <label htmlFor="fx-log-minutes">Minutes</label>
+      <input ref={input} id="fx-log-minutes" type="number" inputMode="numeric" min={1} max={1440} required placeholder="e.g. 20" value={minutes} disabled={saving} onChange={e => setMinutes(e.target.value)} />
+      <Button type="submit" size="sm" variant="primary" disabled={saving || !ready || !valid}>Log minutes</Button>
+    </form>
+    {error && <p className="fx__error" role="alert">{error}</p>}
+    {notice && <p className="fx__receipt" role="status">{notice}</p>}
+  </section>
+}
+
+export function FocusPractice({ habit, goal, snapshotTitle, running, loaded, loadError, retry }: Props) {
+  const [open, setOpen] = useState(false)
+  const [reached, setReached] = useState<Reached | null>(null)
+  const history = useQuery({ queryKey: ['focus-practice', habit.id], queryFn: () => api.focusSessions(habit.id), enabled: open })
+  const title = running ? snapshotTitle || goal?.title : goal?.title
+  const working = goal && title && title !== goal.title ? { ...goal, title } : goal
+
   return <section className="fx__aims" aria-label="Goal and practice">
     <div className="fx__practice-head">
       <span className="fx__aims-label">{title ? 'Working toward' : 'General practice'}</span>
       <details onToggle={e => setOpen(e.currentTarget.open)}>
-        <summary className="fx__link">Practice log</summary>
+        <summary className="fx__link">Recent sessions</summary>
         <div className="fx__practice-body">
-          {running ? <p className="fx__muted">This session · {title || 'General practice'}</p> : active && <label className="hb-field">
-            <span>Practice toward</span>
-            <select className="hb-input" value={general ? '' : active.id} disabled={saving} onChange={e => { onGeneral(!e.target.value); setNotice('') }}>
-              <option value={active.id}>{active.title}</option><option value="">General practice</option>
-            </select>
-          </label>}
-          {!running && <form className="fx__custom" onSubmit={log}>
-            <label htmlFor="fx-log-minutes">Minutes</label>
-            <input id="fx-log-minutes" type="number" inputMode="numeric" min={1} max={1440} required value={minutes} onChange={e => setMinutes(e.target.value)} />
-            <Button type="submit" size="sm" disabled={saving || !loaded || !!loadError || !minutes}>Log minutes</Button>
-          </form>}
-          {error && <p className="fx__error" role="alert">{error}</p>}
-          {notice && <p className="fx__muted" role="status">{notice}</p>}
+          {running && <p className="fx__muted">This session · {title || 'General practice'}</p>}
           {history.isLoading && <p className="fx__muted">Loading sessions…</p>}
           {history.isError && <p className="fx__error" role="alert">Couldn’t load practice history. <Button size="sm" onClick={() => void history.refetch()}>Retry</Button></p>}
           {history.data?.length === 0 && <p className="fx__muted">No practice sessions yet.</p>}
