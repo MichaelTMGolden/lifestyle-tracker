@@ -36,7 +36,7 @@ The brief reads the current Dublin day directly from the work account. The iCal 
 
 ## Feedback and storage
 
-The chat button opens a conversation from any dashboard page. Chat uses the same server-side Anthropic key. Each send includes the current conversation and preferences explicitly saved for **All assistant suggestions**. Closing the panel keeps the conversation in the current tab. **New chat** or a page reload clears the conversation. Work brief generation and chat are separate actions.
+The chat button opens a conversation from any dashboard page. Chat uses the same server-side Anthropic key. Each send includes the current conversation and preferences explicitly saved for **All assistant suggestions**. When you ask about today's work meetings or ask Claude to plan your workday, it can read the primary work calendar for the current Dublin day. Closing the panel keeps the conversation in the current tab. **New chat** or a page reload clears the conversation.
 
 Open **Give feedback** in the sidebar, **More** on mobile, or **Feedback** on a brief item. Choose **This brief only** for a correction that should apply to regenerations on the same Dublin calendar day. Choose **Remember for future suggestions** for a standing preference. Open **Saved feedback** to edit or forget a note. Changes take effect the next time you generate.
 

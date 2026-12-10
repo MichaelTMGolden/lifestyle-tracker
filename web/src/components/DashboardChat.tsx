@@ -81,7 +81,7 @@ export function DashboardChat({ open, onClose }: { open: boolean; onClose: () =>
     labelledBy="assistant-chat-title" className="assistant-panel">
     <div ref={log} className="assistant-log" role="log" aria-label="Conversation">
       {ready && !history.length && !pending && <p className="assistant-intro">
-        Talk through a task or draft a message. Dashboard and connected-app actions are unavailable in chat.
+        Ask about today’s work meetings, plan your day, or draft a message.
       </p>}
       {history.map((message, index) => <ChatMessage key={index} message={message} />)}
       {pending && <><ChatMessage message={pending} /><p className="assistant-wait">Waiting for a reply…</p></>}
@@ -90,7 +90,7 @@ export function DashboardChat({ open, onClose }: { open: boolean; onClose: () =>
       <p role="status">{status.isPending ? 'Checking chat availability…'
         : status.isError ? status.error.message
         : status.data.configured ? 'Chat is currently unavailable.'
-        : <>Set <code>ANTHROPIC_API_KEY</code> on the dashboard server to enable chat. Dashboard and connected-app actions are unavailable in chat.</>}</p>
+        : <>Set <code>ANTHROPIC_API_KEY</code> on the dashboard server to enable chat.</>}</p>
       {!status.isPending && <Button size="sm" onClick={() => void status.refetch()} disabled={status.isFetching}>
         {status.isFetching ? 'Checking…' : 'Check again'}
       </Button>}

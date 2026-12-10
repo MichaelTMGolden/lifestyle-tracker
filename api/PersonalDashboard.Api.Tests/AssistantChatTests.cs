@@ -6,6 +6,7 @@ using Microsoft.Extensions.Configuration;
 using PersonalDashboard.Api.AssistantChat;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Domain;
+using PersonalDashboard.Api.WorkBrief;
 using Xunit;
 
 namespace PersonalDashboard.Api.Tests;
@@ -15,12 +16,13 @@ public sealed class AssistantChatTests : IDisposable
     private readonly AppDbContext db = new(new DbContextOptionsBuilder<AppDbContext>()
         .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
     private readonly ClaudeProvider provider = new();
+    private readonly CalendarTokens tokens = new();
     private static ChatRequest Question => new([new("user", "What can I do in 20 minutes?")]);
 
     private AssistantChatService Chat(string? key = "test-key", string? model = null) =>
         new(provider, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
             ["ANTHROPIC_API_KEY"] = key, ["ASSISTANT_CHAT_MODEL"] = model
-        }).Build(), db);
+        }).Build(), db, tokens);
 
     [Fact]
     public async Task Sends_conversation_in_order_and_returns_the_actual_model_reply()
@@ -40,7 +42,8 @@ public sealed class AssistantChatTests : IDisposable
         Assert.Equal(messages.Select(m => (m.Role, m.Content)),
             payload.GetProperty("messages").EnumerateArray().Select(m => (
                 m.GetProperty("role").GetString()!, m.GetProperty("content").GetString()!)));
-        Assert.False(payload.TryGetProperty("tools", out _));
+        Assert.Equal("get_todays_work_meetings", Assert.Single(payload.GetProperty("tools").EnumerateArray()).GetProperty("name").GetString());
+        Assert.Equal(0, tokens.Calls);
         Assert.DoesNotContain("test-key", payload.GetRawText());
         Assert.Empty(db.ChangeTracker.Entries());
     }
@@ -109,7 +112,6 @@ public sealed class AssistantChatTests : IDisposable
         var error = await Assert.ThrowsAsync<ChatException>(() => chat.ReplyAsync(Question, default));
         Assert.Equal(503, error.StatusCode);
         Assert.Contains("Anthropic API key", error.Message);
-        Assert.Contains("haven’t been implemented", error.Message);
         Assert.Equal(0, provider.Calls);
     }
 
@@ -220,9 +222,83 @@ public sealed class AssistantChatTests : IDisposable
         Content = JsonContent.Create(new { stop_reason = stopReason, content = new[] { new { type = "text", text } } })
     };
 
+    private static object MeetingToolCall(string name = "get_todays_work_meetings", object? input = null) =>
+        new { type = "tool_use", id = "toolu_123", name, input = input ?? new Dictionary<string, object>() };
+    private static HttpResponseMessage ToolResponse(params object[] calls) => new(HttpStatusCode.OK) {
+        Content = JsonContent.Create(new { stop_reason = "tool_use", content = calls })
+    };
+
+    [Fact]
+    public async Task Looks_up_today_once_and_sends_only_calendar_planning_fields_as_tool_data()
+    {
+        provider.Respond = () => provider.Calls == 1 ? ToolResponse(MeetingToolCall()) : Reply(false, "Start with stand-up.");
+        var result = await Chat().ReplyAsync(new([new("user", "Plan my workday.")]), default);
+        Assert.Equal("Start with stand-up.", result);
+        Assert.Equal(1, tokens.Calls);
+        Assert.Equal(2, provider.Calls);
+        Assert.Equal("none", provider.Payload.GetProperty("tool_choice").GetProperty("type").GetString());
+        var turns = provider.Payload.GetProperty("messages");
+        Assert.Equal("assistant", turns[1].GetProperty("role").GetString());
+        var block = turns[2].GetProperty("content")[0];
+        Assert.Equal("toolu_123", block.GetProperty("tool_use_id").GetString());
+        Assert.False(block.GetProperty("is_error").GetBoolean());
+        var toolData = JsonSerializer.Deserialize<JsonElement>(block.GetProperty("content").GetString()!);
+        var meeting = Assert.Single(toolData.GetProperty("meetings").EnumerateArray());
+        Assert.Equal("Stand-up", meeting.GetProperty("title").GetString());
+        Assert.False(meeting.TryGetProperty("id", out _));
+        Assert.False(meeting.TryGetProperty("url", out _));
+        Assert.DoesNotContain("sensitive-extra-field", provider.Payload.GetRawText());
+        Assert.DoesNotContain("calendar-token", provider.Payload.GetRawText());
+    }
+
+    [Fact]
+    public async Task Disconnected_calendar_is_visible_and_chat_can_still_plan()
+    {
+        tokens.Connected = false;
+        provider.Respond = () => provider.Calls == 1 ? ToolResponse(MeetingToolCall()) : Reply(false, "Leave room around your meetings.");
+        var result = await Chat().ReplyAsync(Question, default);
+        Assert.Contains("couldn’t read today’s work meetings", result);
+        Assert.Contains("Leave room", result);
+        Assert.True(provider.Payload.GetProperty("messages")[2].GetProperty("content")[0].GetProperty("is_error").GetBoolean());
+        Assert.Equal(0, provider.CalendarReads);
+    }
+
+    [Theory]
+    [InlineData("unknown")]
+    [InlineData("arguments")]
+    [InlineData("duplicate")]
+    [InlineData("repeated")]
+    public async Task Unexpected_calls_never_execute_or_loop(string scenario)
+    {
+        provider.Respond = () => scenario switch {
+            "unknown" => ToolResponse(MeetingToolCall("write_calendar")),
+            "arguments" => ToolResponse(MeetingToolCall(input: new { date = "tomorrow" })),
+            "duplicate" => ToolResponse(MeetingToolCall(), MeetingToolCall()),
+            _ => ToolResponse(MeetingToolCall())
+        };
+        var error = await Assert.ThrowsAsync<ChatException>(() => Chat().ReplyAsync(Question, default));
+        Assert.Equal(502, error.StatusCode);
+        Assert.Equal(scenario == "repeated" ? 1 : 0, tokens.Calls);
+        Assert.Equal(scenario == "repeated" ? 2 : 1, provider.Calls);
+    }
+
+    private sealed class CalendarTokens : IWorkTokenSource
+    {
+        public int Calls { get; private set; }
+        public bool Connected { get; set; } = true;
+        public Task<string> GetAccessTokenAsync(string source, CancellationToken ct)
+        {
+            Assert.Equal("calendar", source);
+            Calls++;
+            if (!Connected) throw new WorkConnectionException(409, "source disconnected");
+            return Task.FromResult("calendar-token");
+        }
+    }
+
     private sealed class ClaudeProvider : HttpMessageHandler, IHttpClientFactory
     {
         public int Calls { get; private set; }
+        public int CalendarReads { get; private set; }
         public JsonElement Payload { get; private set; }
         public Func<HttpResponseMessage> Respond { get; set; } = () => Reply(false, "Take a walk.");
         public HttpClient CreateClient(string name)
@@ -233,6 +309,18 @@ public sealed class AssistantChatTests : IDisposable
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
+            if (req.RequestUri?.Host == "www.googleapis.com")
+            {
+                Assert.Equal(HttpMethod.Get, req.Method);
+                Assert.Equal("calendar-token", req.Headers.Authorization?.Parameter);
+                Assert.False(req.Headers.Contains("x-api-key"));
+                CalendarReads++;
+                var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, WorkCalendar.Dublin).DateTime);
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { items = new[] { new {
+                    id = "event", summary = "Stand-up", description = "sensitive-extra-field",
+                    start = new { date = day }, end = new { date = day.AddDays(1) }
+                } } }) };
+            }
             Calls++;
             Assert.Equal(HttpMethod.Post, req.Method);
             Assert.Equal("https://api.anthropic.com/v1/messages", req.RequestUri!.AbsoluteUri);
