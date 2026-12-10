@@ -32,6 +32,7 @@ export default function TasksPage() {
   const [sheet, setSheet] = useState<{ task: Todo | null } | null>(null)
   const [busy, setBusy] = useState(false)
   const [quickText, setQuickText] = useState('')
+  const [inboxText, setInboxText] = useState('')
   const inFlight = useRef(false)
 
   // Today changes the same tasks and to-dos through its own cache, so always refetch on arrival.
@@ -126,6 +127,16 @@ export default function TasksPage() {
   }
   const reorderQuick = (ids: number[]) => onAction(() => api.reorderDailyTodos(ids), 'Order saved.')
 
+  async function addLongTerm(e: FormEvent) {
+    e.preventDefault()
+    const title = inboxText.trim()
+    if (!title) return
+    await onAction(async () => {
+      await api.createTodo({ title, priority: 2 })
+      setInboxText(current => current.trim() === title ? '' : current)
+    }, 'Long-term to-do added to your inbox.')
+  }
+
   const inboxProps = {
     busy,
     onToggle: (t: Todo) => void toggle(t),
@@ -194,6 +205,13 @@ export default function TasksPage() {
 
     <section aria-labelledby="pl-inbox">
       <SectionHead id="pl-inbox" title="Inbox" aside={<span className="pl-hint pl-hint--wide">Swipe right for today, left for tomorrow, or drag onto a day</span>} />
+      <form className="pl-add" onSubmit={addLongTerm}>
+        <Icon name="plus" size={18} />
+        <label className="ui-sr-only" htmlFor="pl-long-term">Add a long-term to-do</label>
+        <input id="pl-long-term" value={inboxText} onChange={e => setInboxText(e.target.value)}
+          placeholder="Add a long-term to-do…" maxLength={300} autoComplete="off" />
+        <Button type="submit" size="sm" variant="quiet" disabled={busy || !inboxText.trim()}>Add</Button>
+      </form>
       <div className="pl-search">
         <Icon name="search" size={16} />
         <label className="ui-sr-only" htmlFor="pl-search">Search tasks</label>

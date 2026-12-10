@@ -134,7 +134,7 @@ function TaskForm({ task, selectedDay, busy, onCreate, onSave, onDelete, onActio
       <div className="pl-chips">
         {(['inbox', 'today', 'tomorrow', ...(selectedDay > dateKey() && dayLabel(selectedDay).short !== 'Tomorrow' ? ['day'] as const : [])] as Destination[]).map(d =>
           <button key={d} type="button" className={`pl-chip${destination === d ? ' pl-chip--on' : ''}`} aria-pressed={destination === d} onClick={() => setDestination(d)}>
-            {d === 'inbox' ? 'Inbox' : d === 'today' ? 'Today' : d === 'tomorrow' ? 'Tomorrow' : dayName}
+            {d === 'inbox' ? 'Inbox (long-term)' : d === 'today' ? 'Today' : d === 'tomorrow' ? 'Tomorrow' : dayName}
           </button>)}
       </div>
     </fieldset>}
