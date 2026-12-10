@@ -70,10 +70,14 @@ export default function FocusPage() {
   return <Screen><Focus /></Screen>
 }
 
-function FocusControls({ onClose }: { onClose: () => void }) {
+function FocusChatButton() {
   const { openChat } = useOutletContext<{ openChat: () => void }>()
+  return <AssistantLauncher onOpen={openChat} />
+}
+
+function FocusControls({ onClose }: { onClose: () => void }) {
   return <div className="fx__tools">
-    <AssistantLauncher onOpen={openChat} />
+    <FocusChatButton />
     <Button variant="quiet" icon="close" aria-label="Close focus" onClick={onClose} />
   </div>
 }
@@ -278,7 +282,7 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
   return <div className={`fx${running ? ' fx--running' : ''}${done ? ' fx--done' : ''}`} role="dialog" aria-modal="true" aria-labelledby="fx-name" style={habitStyle(h)}>
     <div className="fx__top">
       <Link to={`/habits/${h.id}`} className="fx__link">{h.name} page</Link>
-      <FocusControls onClose={onClose} />
+      <Button variant="quiet" icon="close" aria-label="Close focus" onClick={onClose} />
     </div>
 
     <div className="fx__center">
@@ -325,7 +329,8 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
         loaded={planner.loaded} loadError={planner.error} retry={() => void planner.refetch()} />
     </div>
 
-    <div className="fx__bottom">
+    <div className="fx__bottom fx__bottom--chat">
+      <FocusChatButton />
       {note && <p className="fx__muted" role="status">{note}</p>}
       {error && <p className="fx__error" role="alert">{error}</p>}
       {running

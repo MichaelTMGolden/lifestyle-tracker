@@ -17,7 +17,11 @@
 .assistant-launcher:hover { border-color: var(--rite-accent-light); color: var(--rite-accent-hover); }
 .assistant-launcher:focus-visible { outline: 2px solid var(--rite-accent-light); outline-offset: 3px; }
 .fx__tools { display: flex; align-items: center; gap: var(--rite-2); }
-.fx__tools .assistant-launcher { position: static; width: var(--rite-tap); height: var(--rite-tap); }
+.fx__tools .assistant-launcher, .fx__bottom--chat .assistant-launcher { position: static; width: var(--rite-tap); height: var(--rite-tap); }
+.fx__bottom.fx__bottom--chat { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.fx__bottom--chat p { grid-column: 1 / -1; }
+.fx__bottom--chat .ui-btn { order: 1; }
+.fx__bottom--chat .assistant-launcher { order: 2; }
 
 .ui-sheet.assistant-panel { max-height: 92dvh; }
 .assistant-panel > .ui-sheet__body { min-height: 0; gap: 0; padding: 0; }
