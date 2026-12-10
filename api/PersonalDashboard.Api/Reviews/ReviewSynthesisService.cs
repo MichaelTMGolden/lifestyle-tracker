@@ -14,11 +14,10 @@ public record ReviewOutput(string? Narrative, List<ReviewFact>? Wins, List<Revie
 /// Turns the deterministic weekly digest into a synthesised review via the
 /// Anthropic Messages API. The model only judges/prioritises/explains — it is
 /// told to use only the numbers provided and never to recompute. Degrades
-/// gracefully when no API key is set (mirrors the absent-USDA-key pattern), and
+/// gracefully when weekly reviews are disabled or no API key is set, and
 /// stores Status=Failed (never crashes) on transport or parse failure.
 ///
-/// GenerateForWeekAsync is the single entry point so a future scheduled job
-/// (ConnectionsAutoSync) can call it on a weekly cadence with no changes.
+/// Scheduled and on-demand reviews share the same opt-in.
 /// </summary>
 public class ReviewSynthesisService
 {
@@ -31,12 +30,15 @@ public class ReviewSynthesisService
         => (_http, _cfg, _log) = (http, cfg, log);
 
     private string? ApiKey => _cfg["Anthropic:ApiKey"] ?? Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY");
-    public bool IsEnabled => !string.IsNullOrWhiteSpace(ApiKey);
+    public static bool IsOptedIn(IConfiguration config) =>
+        bool.TryParse(config["WeeklyReviews:Enabled"], out var enabled) && enabled;
+    public bool IsEnabled => IsOptedIn(_cfg) && !string.IsNullOrWhiteSpace(ApiKey);
     // Model is configurable; default to the current mid-tier Sonnet (good for this judgment task).
     public string Model => _cfg["Anthropic:Model"] ?? Environment.GetEnvironmentVariable("ANTHROPIC_MODEL") ?? "claude-opus-5-5";
 
     public async Task<WeeklyReview> GenerateForWeekAsync(AppDbContext db, DateOnly weekStart, DateOnly today, CancellationToken ct = default)
     {
+        if (!IsEnabled) throw new InvalidOperationException("Weekly review generation is disabled.");
         // PRIVACY: only the curated, computed digest (goals + facts) is sent to
         // Anthropic — never raw DB rows.
         var digest = await WeeklyDigestService.BuildAsync(db, weekStart, today);
