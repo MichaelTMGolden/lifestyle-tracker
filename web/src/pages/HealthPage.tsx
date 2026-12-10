@@ -43,7 +43,7 @@ export default function HealthPage() {
   return <div className="hl-page">
     <header className="hl-head">
       <h1>Health</h1>
-      <p className="hl-head__sub">From Garmin · <Link to="/connect">sync and sources</Link></p>
+      <p className="hl-head__sub">From Garmin · <Link to="/settings/connect">sync and sources</Link></p>
     </header>
 
     <Card title="Today" aside={t?.readinessLabel && <Pill tone={t.readiness == null ? 'warn' : t.readiness >= 70 ? 'good' : undefined}>{t.readinessLabel}</Pill>}>

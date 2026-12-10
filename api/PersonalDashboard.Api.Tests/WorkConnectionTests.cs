@@ -14,6 +14,8 @@ namespace PersonalDashboard.Api.Tests;
 public sealed class WorkConnectionTests : IDisposable
 {
     private const string GmailScope = "https://www.googleapis.com/auth/gmail.readonly";
+    private const string CalendarScope = "https://www.googleapis.com/auth/calendar.events.owned.readonly";
+    private const string CalendarGrantScopes = CalendarScope + " openid https://www.googleapis.com/auth/userinfo.email";
     private const string SlackScopes = "search:read.public,search:read.private,search:read.im,search:read.mpim";
     private sealed class ProviderStub : HttpMessageHandler, IHttpClientFactory
     {
@@ -91,6 +93,53 @@ public sealed class WorkConnectionTests : IDisposable
         Assert.Equal("retry", await work.CompleteAsync("gmail", State(start), start.BrowserNonce, "code", false, default));
         Assert.False((await work.StatusAsync(default))["gmail"].Connected);
         Assert.Equal(3, http.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Calendar_uses_existing_google_callback_but_separate_consent_identity_refresh_and_storage()
+    {
+        var mail = await work.BeginAsync("gmail", default);
+        var calendar = await work.BeginAsync("calendar", default);
+        var query = QueryHelpers.ParseQuery(new Uri(calendar.Url).Query);
+        Assert.Equal(CalendarGrantScopes, query["scope"].Single());
+        Assert.Equal("https://work.example.test/api/work-brief/connections/gmail/callback", query["redirect_uri"].Single());
+        Assert.Equal("S256", query["code_challenge_method"].Single());
+        Assert.Equal("calendar", WorkConnections.CallbackSource("gmail", State(calendar)));
+        Assert.Equal("gmail", WorkConnections.CallbackSource("gmail", State(mail)));
+        Assert.Equal("retry", await work.CompleteAsync("calendar", State(calendar), mail.BrowserNonce, "code", false, default));
+        Assert.Empty(http.Requests);
+        http.Responses.Enqueue(new { scope = CalendarGrantScopes, access_token = "cal-access", refresh_token = "cal-refresh", expires_in = 1 });
+        http.Responses.Enqueue(new { email = "owner@example.test", email_verified = true });
+        Assert.Equal("connected", await work.CompleteAsync("calendar", State(calendar), calendar.BrowserNonce, "code", false, default));
+        Assert.Equal("https://openidconnect.googleapis.com/v1/userinfo", http.Requests.Last().Url.AbsoluteUri);
+        Assert.Equal("cal-access", http.Requests.Last().Bearer);
+        var status = await work.StatusAsync(default);
+        Assert.True(status["calendar"].Connected);
+        Assert.False(status["gmail"].Connected);
+        http.Responses.Enqueue(new { access_token = "refreshed", expires_in = 3600 });
+        Assert.Equal("refreshed", await work.GetAccessTokenAsync("calendar", default));
+        Assert.Contains("refresh_token=cal-refresh", http.Requests.Last().Body);
+        GmailGrant();
+        Assert.Equal("connected", await work.CompleteAsync("gmail", State(mail), mail.BrowserNonce, "mail-code", false, default));
+        await work.RemoveAsync("calendar", default);
+        status = await work.StatusAsync(default);
+        Assert.False(status["calendar"].Connected);
+        Assert.True(status["gmail"].Connected);
+    }
+
+    [Theory]
+    [InlineData(CalendarGrantScopes, "someone@example.test", true, "wrong-account")]
+    [InlineData(CalendarGrantScopes, "owner@example.test", false, "retry")]
+    [InlineData("openid email", "owner@example.test", true, "retry")]
+    [InlineData(CalendarGrantScopes + " https://www.googleapis.com/auth/calendar.events", "owner@example.test", true, "retry")]
+    public async Task Calendar_requires_the_verified_work_account_and_the_exact_read_only_grant(
+        string scope, string email, bool verified, string expected)
+    {
+        var start = await work.BeginAsync("calendar", default);
+        http.Responses.Enqueue(new { scope, access_token = "cal-access", refresh_token = "cal-refresh", expires_in = 3600 });
+        http.Responses.Enqueue(new { email, email_verified = verified });
+        Assert.Equal(expected, await work.CompleteAsync("calendar", State(start), start.BrowserNonce, "code", false, default));
+        Assert.False((await work.StatusAsync(default))["calendar"].Connected);
     }
 
     [Fact]

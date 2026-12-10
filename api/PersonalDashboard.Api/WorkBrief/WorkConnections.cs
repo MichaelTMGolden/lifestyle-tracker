@@ -20,9 +20,13 @@ public sealed record WorkAuthorizationStart(string Url, string BrowserNonce);
 public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration config, IHttpClientFactory clients) : IWorkTokenSource
 {
     internal const string GmailScope = "https://www.googleapis.com/auth/gmail.readonly";
+    internal const string CalendarScope = "https://www.googleapis.com/auth/calendar.events.owned.readonly";
+    private const string GoogleEmailScope = "https://www.googleapis.com/auth/userinfo.email";
+    private const string CalendarScopes = CalendarScope + " openid " + GoogleEmailScope;
+    private const string CalendarStatePrefix = "calendar.";
     internal const string SlackScopes = "search:read.public,search:read.private,search:read.im,search:read.mpim";
     private static readonly TimeSpan FlowLifetime = TimeSpan.FromMinutes(10);
-    internal static readonly string[] Sources = ["gmail", "slack"];
+    internal static readonly string[] Sources = ["gmail", "slack", "calendar"];
     private sealed record Provider(string Id, string Secret, string Account, string? User, string Callback);
     private sealed record Flow(string Binding, string Verifier, DateTimeOffset ExpiresAt);
     private sealed record Grant(string Access, string? Refresh, DateTimeOffset? ExpiresAt, string Account, string? User, string ClientId);
@@ -53,21 +57,29 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
 
     private Provider? Settings(string source)
     {
-        var gmail = source == "gmail";
-        if (!gmail && source != "slack") return null;
-        var id = config[gmail ? "WORK_GOOGLE_CLIENT_ID" : "WORK_SLACK_CLIENT_ID"];
-        var secret = config[gmail ? "WORK_GOOGLE_CLIENT_SECRET" : "WORK_SLACK_CLIENT_SECRET"];
-        var account = config[gmail ? "WORK_GMAIL_ACCOUNT" : "WORK_SLACK_TEAM_ID"]?.Trim();
+        var google = IsGoogle(source);
+        if (!google && source != "slack") return null;
+        var id = config[google ? "WORK_GOOGLE_CLIENT_ID" : "WORK_SLACK_CLIENT_ID"];
+        var secret = config[google ? "WORK_GOOGLE_CLIENT_SECRET" : "WORK_SLACK_CLIENT_SECRET"];
+        var account = config[google ? "WORK_GMAIL_ACCOUNT" : "WORK_SLACK_TEAM_ID"]?.Trim();
         if (PublicOrigin is not string origin || EncryptionKey() is null || string.IsNullOrWhiteSpace(id) ||
             string.IsNullOrWhiteSpace(secret) || string.IsNullOrWhiteSpace(account)) return null;
-        return new(id, secret, account, gmail ? null : config["WORK_SLACK_USER_ID"]?.Trim(),
-            $"{origin}/api/work-brief/connections/{source}/callback");
+        return new(id, secret, account, google ? null : config["WORK_SLACK_USER_ID"]?.Trim(),
+            $"{origin}/api/work-brief/connections/{(google ? "gmail" : "slack")}/callback");
     }
 
     private Provider RequiredSettings(string source) => Settings(source) ??
         throw new WorkConnectionException(503, $"Set up {Label(source)} in the server environment first.");
 
-    private static string Label(string source) => source == "gmail" ? "Gmail" : "Slack";
+    private static bool IsGoogle(string source) => source is "gmail" or "calendar";
+    private static string Label(string source) => source switch { "gmail" => "Gmail", "calendar" => "Work calendar", _ => "Slack" };
+    // Both Google grants use the same registered redirect URI. The prefix only routes the
+    // callback; completion still verifies the full state and the source-specific browser cookie.
+    internal static string? CallbackSource(string route, string state) => route switch {
+        "gmail" when state.StartsWith(CalendarStatePrefix, StringComparison.Ordinal) => "calendar",
+        "gmail" or "slack" => route,
+        _ => null
+    };
     private static WorkConnectionException Reconnect(string source) =>
         new(409, $"Reconnect {Label(source)} in Connect to continue.");
     private static WorkConnectionException Unavailable(string source) =>
@@ -89,7 +101,7 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
     public async Task<WorkAuthorizationStart> BeginAsync(string source, CancellationToken ct)
     {
         var provider = RequiredSettings(source);
-        var state = Nonce();
+        var state = (source == "calendar" ? CalendarStatePrefix : "") + Nonce();
         var browser = Nonce();
         var verifier = Nonce();
         var flow = new Flow(Binding(state, browser), verifier, DateTimeOffset.UtcNow + FlowLifetime);
@@ -102,11 +114,11 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
             ["client_id"] = provider.Id, ["redirect_uri"] = provider.Callback, ["state"] = state
         };
         string authorize;
-        if (source == "gmail")
+        if (IsGoogle(source))
         {
             authorize = "https://accounts.google.com/o/oauth2/v2/auth";
             args["response_type"] = "code";
-            args["scope"] = GmailScope;
+            args["scope"] = source == "calendar" ? CalendarScopes : GmailScope;
             args["access_type"] = "offline";
             args["prompt"] = "consent";
             args["login_hint"] = provider.Account;
@@ -124,7 +136,8 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
 
     public Task<string> CompleteAsync(string source, string? state, string? browser, string? code, bool denied, CancellationToken ct)
     {
-        if (state?.Length != 43 || browser?.Length != 43) return Task.FromResult("retry");
+        var stateLength = source == "calendar" ? CalendarStatePrefix.Length + 43 : 43;
+        if (state?.Length != stateLength || browser?.Length != 43) return Task.FromResult("retry");
         var provider = RequiredSettings(source);
         return Locked(source, async db => {
             var row = await db.WorkBriefConnections.FindAsync([Pending(source)], ct);
@@ -138,7 +151,7 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
             try
             {
                 var args = new Dictionary<string,string> { ["code"] = code, ["redirect_uri"] = provider.Callback };
-                if (source == "gmail") { args["grant_type"] = "authorization_code"; args["code_verifier"] = flow.Verifier; }
+                if (IsGoogle(source)) { args["grant_type"] = "authorization_code"; args["code_verifier"] = flow.Verifier; }
                 var response = await Exchange(source, provider, args);
                 var grant = await ReadNewGrant(source, response, provider);
                 if (!Matches(provider, grant)) return "wrong-account";
@@ -170,7 +183,9 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
                 var response = await Exchange(source, provider, new() { ["grant_type"] = "refresh_token", ["refresh_token"] = grant.Refresh });
                 var access = Text(response, "access_token") ?? throw Unavailable(source);
                 if (source == "slack" && Text(response, "token_type") != "user") throw Unavailable(source);
-                var refresh = Text(response, "refresh_token") ?? (source == "gmail" ? grant.Refresh : null);
+                if (source == "calendar" && Text(response, "scope") is string scopes && !ScopesMatch(source, scopes))
+                    throw Unavailable(source);
+                var refresh = Text(response, "refresh_token") ?? (IsGoogle(source) ? grant.Refresh : null);
                 if (refresh == null) throw Unavailable(source);
                 var updated = grant with { Access = access, Refresh = refresh, ExpiresAt = Expiry(response, source, required:true) };
                 await Store(db, source, updated, CancellationToken.None);
@@ -203,27 +218,37 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
         }
         else account = "";
         var access = Text(token, "access_token") ?? throw Unavailable(source);
-        var required = (source == "gmail" ? GmailScope : SlackScopes).Split(',');
-        var granted = (Text(token, "scope") ?? "").Split([' ', ','], StringSplitOptions.RemoveEmptyEntries);
-        if (!required.ToHashSet(StringComparer.Ordinal).SetEquals(granted)) throw Unavailable(source);
+        if (!ScopesMatch(source, Text(token, "scope") ?? "")) throw Unavailable(source);
         var refresh = Text(token, "refresh_token");
-        var expires = Expiry(token, source, required:source == "gmail");
+        var expires = Expiry(token, source, required:IsGoogle(source));
         if (expires.HasValue && refresh == null) throw Unavailable(source);
-        if (source == "gmail")
+        if (IsGoogle(source))
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, "https://gmail.googleapis.com/gmail/v1/users/me/profile");
+            var profileUrl = source == "calendar" ? "https://openidconnect.googleapis.com/v1/userinfo"
+                : "https://gmail.googleapis.com/gmail/v1/users/me/profile";
+            using var request = new HttpRequestMessage(HttpMethod.Get, profileUrl);
             request.Headers.Authorization = new("Bearer", access);
             var me = await RequestJson(source, request);
-            account = Text(me, "emailAddress") ?? throw Unavailable(source);
+            if (source == "calendar" && (!me.TryGetProperty("email_verified", out var verified)
+                || verified.ValueKind != JsonValueKind.True)) throw Unavailable(source);
+            account = Text(me, source == "calendar" ? "email" : "emailAddress") ?? throw Unavailable(source);
         }
         return new(access, refresh, expires, account, user, provider.Id);
+    }
+
+    private static bool ScopesMatch(string source, string scopes)
+    {
+        var required = source switch { "gmail" => GmailScope, "calendar" => CalendarScopes, _ => SlackScopes };
+        var granted = scopes.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries)
+            .Select(scope => source == "calendar" && scope == "email" ? GoogleEmailScope : scope);
+        return required.Split([' ', ',']).ToHashSet(StringComparer.Ordinal).SetEquals(granted);
     }
 
     private async Task<JsonElement> Exchange(string source, Provider provider, Dictionary<string,string> args)
     {
         args["client_id"] = provider.Id;
         args["client_secret"] = provider.Secret;
-        var url = source == "gmail" ? "https://oauth2.googleapis.com/token" : "https://slack.com/api/oauth.v2.access";
+        var url = IsGoogle(source) ? "https://oauth2.googleapis.com/token" : "https://slack.com/api/oauth.v2.access";
         using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new FormUrlEncodedContent(args) };
         return await RequestJson(source, request);
     }
@@ -276,7 +301,7 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
         await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
         if (db.Database.IsNpgsql())
         {
-            var lockId = source == "gmail" ? 71520910L : 71520911L;
+            var lockId = source switch { "gmail" => 71520910L, "calendar" => 71520912L, _ => 71520911L };
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({lockId})", ct);
         }
         var result = await action(db);
