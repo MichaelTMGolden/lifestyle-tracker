@@ -28,7 +28,7 @@ const secondary: Destination[] = [
   { path: '/goals', label: 'Goals', detail: 'Active goals, milestones and backlog', keywords: 'focus goals future short medium long term difficulty XP', icon: 'check' },
   { path: '/focus', label: 'Focus', detail: 'A full-screen timer for one habit', keywords: 'timer practice session stopwatch concentrate', icon: 'play' },
   { path: '/stats', label: 'Stats', detail: 'Your year across every habit', keywords: 'statistics progress year months streaks hours insights', icon: 'review' },
-  { path: '/health', label: 'Health', detail: 'Readiness, trends and your weekly summary', keywords: 'sleep heart steps garmin stress body battery review weekly summary', icon: 'health' },
+  { path: '/health', label: 'Health', detail: 'Readiness and health trends', keywords: 'sleep heart steps garmin stress body battery', icon: 'health' },
   { path: '/schedule', label: 'Routine', detail: 'Your weekly routine template', keywords: 'schedule calendar timetable agenda routine week template', icon: 'schedule' },
   { path: '/connect', label: 'Connect', detail: 'Connected data sources', keywords: 'integrations sync import garmin google', icon: 'connect' },
   { path: '/settings', label: 'Settings', detail: 'Targets and baselines', keywords: 'preferences configuration', icon: 'settings' },

@@ -1,3 +1,6 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using PersonalDashboard.Api.Reviews;
 using Xunit;
 
@@ -6,6 +9,22 @@ namespace PersonalDashboard.Api.Tests;
 public class WeeklyReviewScheduleTests
 {
     private static readonly DateOnly LastMonday = new(2026, 11, 2);
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("false", false)]
+    [InlineData("invalid", false)]
+    [InlineData("true", true)]
+    public void Using_a_provider_key_requires_a_separate_weekly_review_opt_in(string? setting, bool expected)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        config["Anthropic:ApiKey"] = "test-only";
+        config["WeeklyReviews:Enabled"] = setting;
+        using var services = new ServiceCollection().AddHttpClient().BuildServiceProvider();
+        var reviews = new ReviewSynthesisService(services.GetRequiredService<IHttpClientFactory>(), config,
+            NullLogger<ReviewSynthesisService>.Instance);
+        Assert.Equal(expected, reviews.IsEnabled);
+    }
 
     [Fact]
     public void Not_before_monday_morning()

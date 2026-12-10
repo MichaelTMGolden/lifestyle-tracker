@@ -1,5 +1,4 @@
-// Health: today's readiness and its inputs, trends from Garmin, and the weekly
-// summary (written by the server every Monday when an Anthropic key is set).
+// Health: today's readiness and its inputs, trends from Garmin, and saved weekly reviews.
 import { useState } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
@@ -100,7 +99,7 @@ export default function HealthPage() {
   </div>
 }
 
-/** The latest weekly summary, or how to get one. */
+/** Show saved reviews and offer generation when it has been enabled on the server. */
 function WeeklySummary() {
   const qc = useQueryClient()
   const toast = useToast()
@@ -119,14 +118,10 @@ function WeeklySummary() {
   }
 
   const review = latest.data?.review ?? null
+  if (!latest.data?.enabled && review?.status !== 'Generated') return null
   return <section aria-labelledby="hl-summary" className="hl-section">
-    <SectionHead id="hl-summary" title="Weekly summary" aside={latest.data?.enabled && review?.status === 'Generated' && <span className="hl-muted">Week of {new Date(`${review.weekStart}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</span>} />
-    {latest.isPending ? <Skeleton lines={3} />
-      : !latest.data?.enabled ? <Card>
-        <p className="hl-p">Each Monday morning the dashboard can write a short review of last week across your Garmin data, habits and calendar, and notify your phone. It needs an Anthropic API key on the server.</p>
-        <p className="hl-p hl-muted">In Render, open <b>personal-dashboard → Environment</b>, add <code>ANTHROPIC_API_KEY</code>, and save. The service restarts with it and the first summary follows the next Monday at 8:00.</p>
-      </Card>
-      : !review || review.status !== 'Generated' ? <Card>
+    <SectionHead id="hl-summary" title={latest.data?.enabled ? 'Weekly summary' : 'Saved weekly summary'} aside={review?.status === 'Generated' && <span className="hl-muted">Week of {new Date(`${review.weekStart}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</span>} />
+    {!review || review.status !== 'Generated' ? <Card>
         <p className="hl-p">{review?.status === 'Failed' ? "Last week's summary couldn't be written. It will try again automatically." : 'Your first summary arrives Monday at 8:00.'}</p>
         <Button size="sm" disabled={busy} onClick={() => void writeNow()}>{busy ? 'Writing…' : "Write last week's now"}</Button>
       </Card>

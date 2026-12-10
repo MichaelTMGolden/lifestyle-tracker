@@ -57,7 +57,7 @@ public static partial class ApiEndpoints
         api.MapPost("/review/generate", async (ReviewGenerateInput? body, AppDbContext db, ReviewSynthesisService reviews, AlertService alerts, HttpRequest req) =>
         {
             if (!reviews.IsEnabled)
-                return Results.Json(new { error = "Add an Anthropic API key (Anthropic:ApiKey) to enable weekly reviews." }, statusCode: StatusCodes.Status400BadRequest);
+                return Results.Json(new { error = "Weekly review generation is disabled." }, statusCode: StatusCodes.Status400BadRequest);
             var clock = ClientClock.From(req);
             var weekStart = body?.WeekStart ?? WeekStartOf(clock.Today);
             await alerts.GenerateIfStaleAsync(db, clock);

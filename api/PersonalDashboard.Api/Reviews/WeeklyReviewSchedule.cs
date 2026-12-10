@@ -7,7 +7,7 @@ namespace PersonalDashboard.Api.Reviews;
 
 /// <summary>
 /// Writes last week's review on Monday morning (local time) and sends a
-/// notification when it's ready. Only runs once an Anthropic API key is set.
+/// notification when it's ready. Registered only when weekly reviews are enabled.
 /// </summary>
 public class WeeklyReviewSchedule(IServiceScopeFactory scopes, ILogger<WeeklyReviewSchedule> log) : BackgroundService
 {
