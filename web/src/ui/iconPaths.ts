@@ -4,6 +4,7 @@ export const iconPaths = {
   habits: 'M12 2c2 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-5 3-7 1 2 2 3 3 3 0-3-1-5 0-7Z',
   plan: 'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM7 3v4M17 3v4M3 10h18',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
+  feedback: 'M4 4h16v12H9l-5 4V4ZM8 8h8M8 12h5',
   schedule: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 7v5l3 2',
   health: 'M2 12h5l3-8 4 16 3-8h5',
   nutrition: 'M12 21c-6 0-9-4-9-10 6 0 9 3 9 10ZM12 21c0-9 2-15 9-18 1 8-2 16-9 18Z',

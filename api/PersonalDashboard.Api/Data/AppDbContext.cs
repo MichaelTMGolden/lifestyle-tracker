@@ -24,6 +24,8 @@ public class AppDbContext : DbContext
     public DbSet<AppliedRequest> AppliedRequests => Set<AppliedRequest>();
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
     public DbSet<AppSecret> AppSecrets => Set<AppSecret>();
+    public DbSet<WorkBriefConnection> WorkBriefConnections => Set<WorkBriefConnection>();
+    public DbSet<WorkBriefNote> WorkBriefNotes => Set<WorkBriefNote>();
     public DbSet<WeeklyReview> WeeklyReviews => Set<WeeklyReview>();
     public DbSet<Goal> Goals => Set<Goal>();
     public DbSet<GoalSource> GoalSources => Set<GoalSource>();
@@ -65,6 +67,14 @@ public class AppDbContext : DbContext
         b.Entity<HabitLog>().HasIndex(x => new { x.HabitId, x.Date }).IsUnique();
 
         b.Entity<AppSecret>().HasKey(x => x.Key);
+        b.Entity<WorkBriefConnection>().HasKey(x => x.Source);
+        b.Entity<WorkBriefConnection>().Property(x => x.Source).HasMaxLength(16);
+        b.Entity<WorkBriefConnection>().Property(x => x.Version).IsConcurrencyToken();
+        b.Entity<WorkBriefNote>().Property(x => x.Scope).HasMaxLength(8);
+        b.Entity<WorkBriefNote>().Property(x => x.Target).HasMaxLength(12);
+        b.Entity<WorkBriefNote>().Property(x => x.ItemKey).HasMaxLength(96);
+        b.Entity<WorkBriefNote>().Property(x => x.Text).HasMaxLength(500);
+        b.Entity<WorkBriefNote>().HasIndex(x => new { x.Scope, x.Day });
         b.Entity<WeeklyReview>().HasIndex(x => x.WeekStart).IsUnique();
         // New column backfills to true for existing habits (so they stay in quick actions).
         b.Entity<Habit>().Property(h => h.ShowInQuickActions).HasDefaultValue(true);

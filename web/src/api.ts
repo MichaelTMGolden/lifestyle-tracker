@@ -523,17 +523,20 @@ async function errorMessage(res: Response): Promise<Error> {
   return new Error('The request could not be completed. Please check your entries and try again.')
 }
 
-export async function get<T>(url: string): Promise<T> {
-  const res = await fetch(url, { headers: tzHeaders(), credentials: 'include' })
+type ApiRequestOptions = { headers?: Record<string, string>; cache?: RequestCache; signal?: AbortSignal }
+
+export async function get<T>(url: string, options: ApiRequestOptions = {}): Promise<T> {
+  const res = await fetch(url, { ...options, headers: { ...tzHeaders(), ...options.headers }, credentials: 'include' })
   if (!res.ok) throw await errorFrom(res)
   return res.json() as Promise<T>
 }
 
-export async function send<T>(method: string, url: string, body?: unknown): Promise<T> {
+export async function send<T>(method: string, url: string, body?: unknown, options: ApiRequestOptions = {}): Promise<T> {
   const res = await fetch(url, {
+    ...options,
     method,
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...tzHeaders() },
+    headers: { 'Content-Type': 'application/json', ...tzHeaders(), ...options.headers },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
   if (!res.ok) throw await errorFrom(res)
