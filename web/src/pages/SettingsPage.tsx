@@ -2,7 +2,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Collapsible } from '../components/Collapsible'
 import { settingsApi, type DashboardSettings } from '../settings'
-import { Button, Card } from '../ui'
+import { Button, Card, ListRow } from '../ui'
 import { useToast } from '../ui/hooks'
 import './SettingsPage.css'
 
@@ -67,6 +67,7 @@ export default function SettingsPage() {
       <h1>Settings</h1>
       <p className="st-head__sub">Your targets and baselines. Starting values are estimates; set your own.</p>
     </header>
+    <Card as="div" flush><ListRow to="/settings/connect" icon="connect" title="Connect" meta="Manage connected accounts and data sources" /></Card>
     {error && <p className="st-error" role="alert">{error} {!value && <Button size="sm" variant="quiet" onClick={() => void load()}>Try again</Button>}</p>}
     {!value && !error && <p className="st-muted" role="status">Loading settings…</p>}
     {value && <form className="st-form" onSubmit={save}>

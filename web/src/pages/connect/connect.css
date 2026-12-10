@@ -1,5 +1,8 @@
 /* Connect page (Rite). */
 .cn-page { display: flex; flex-direction: column; gap: var(--rite-4); max-width: 760px; }
+.cn-back { display: inline-flex; align-items: center; gap: 2px; min-height: var(--rite-tap); font-size: 13px; color: var(--rite-muted); text-decoration: none; }
+.cn-back svg { transform: rotate(180deg); }
+.cn-back:hover { color: var(--rite-text); }
 .cn-head h1 { margin: 0; font-family: var(--font-display); font-weight: 400; font-size: 38px; line-height: 1; letter-spacing: 0; }
 .cn-head__sub { margin: var(--rite-2) 0 0; font-size: 13px; color: var(--rite-muted); }
 .cn-muted { margin: 0; font-size: 13px; color: var(--rite-muted); }

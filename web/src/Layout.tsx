@@ -32,10 +32,10 @@ const secondary: Destination[] = [
   { path: '/stats', label: 'Stats', detail: 'Your year across every habit', keywords: 'statistics progress year months streaks hours insights', icon: 'review' },
   { path: '/health', label: 'Health', detail: 'Readiness and health trends', keywords: 'sleep heart steps garmin stress body battery', icon: 'health' },
   { path: '/schedule', label: 'Routine', detail: 'Your weekly routine template', keywords: 'schedule calendar timetable agenda routine week template', icon: 'schedule' },
-  { path: '/connect', label: 'Connect', detail: 'Connected data sources', keywords: 'integrations sync import garmin google', icon: 'connect' },
-  { path: '/settings', label: 'Settings', detail: 'Targets and baselines', keywords: 'preferences configuration', icon: 'settings' },
+  { path: '/settings', label: 'Settings', detail: 'Targets, baselines and connections', keywords: 'preferences configuration', icon: 'settings' },
 ]
-const all = [...primary, ...secondary]
+const connect: Destination = { path: '/settings/connect', label: 'Connect', detail: 'Connected accounts and data sources', keywords: 'integrations sync import garmin google slack email calendar hevy apple health', icon: 'connect' }
+const all = [...primary, connect, ...secondary]
 
 const matches = (d: Destination, pathname: string) => d.path === '/' ? pathname === '/' : pathname === d.path || pathname.startsWith(`${d.path}/`)
 const sideClass = ({ isActive }: { isActive: boolean }) => isActive ? 'side-link active' : 'side-link'
@@ -149,7 +149,8 @@ export default function Layout() {
           <p className="ui-sr-only" role="status">{q ? `${results.length} pages found.` : ''}</p>
           <nav aria-label="More pages" className="ui-list">
             {!q && <ListRow title="Give feedback" icon="feedback" onClick={() => { closeMore(); openFeedback() }} />}
-            {results.map(d => <ListRow key={d.path} to={d.path} icon={d.icon} title={d.label} meta={d.detail} current={matches(d, location.pathname)} onClick={closeMore} />)}
+            {results.map(d => <ListRow key={d.path} to={d.path} icon={d.icon} title={d.label} meta={d.detail}
+              current={q ? d === current : matches(d, location.pathname)} onClick={closeMore} />)}
             {results.length === 0 && <p className="more-empty">No page matches “{query}”.</p>}
           </nav>
         </Sheet>
