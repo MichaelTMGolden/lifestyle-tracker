@@ -14,20 +14,21 @@ namespace PersonalDashboard.Api.Endpoints;
 /// exported automatically. Each row is Postgres's own <c>row_to_json</c> of the
 /// table row, so every column is included, shadow properties too, with no DTO
 /// to forget a field. Table names come from the EF model, never from the request.
-/// <see cref="AppSecret"/> is the only table left out: it holds encrypted
-/// credentials and calendar feed addresses, which a data export should not carry.
+/// Credential tables are excluded from the user data export.
 /// </summary>
 public static class ExportEndpoints
 {
     public const int FormatVersion = 1;
 
-    static readonly HashSet<Type> Excluded = [typeof(AppSecret)];
+    static readonly HashSet<Type> Excluded = [typeof(AppSecret), typeof(WorkBriefConnection)];
 
     public static void MapExportEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet("/api/export", async (AppDbContext db, HttpContext ctx) =>
         {
-            var tables = ExportTables(db);
+            // This app also supports a password-free mode. Work feedback belongs to the signed-in dashboard.
+            var tables = ExportTables(db, includeWorkNotes: !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("APP_PASSWORD")));
+            ctx.Response.Headers.CacheControl = "private, no-store";
             var stamp = DateTime.UtcNow.ToString("yyyy-MM-dd");
             ctx.Response.ContentType = "application/json; charset=utf-8";
             ctx.Response.Headers.ContentDisposition = $"attachment; filename=\"dashboard-export-{stamp}.json\"";
@@ -38,9 +39,9 @@ public static class ExportEndpoints
     }
 
     /// <summary>Every mapped table except the excluded ones, in a stable order.</summary>
-    public static IReadOnlyList<string> ExportTables(AppDbContext db) =>
+    public static IReadOnlyList<string> ExportTables(AppDbContext db, bool includeWorkNotes = true) =>
         db.Model.GetEntityTypes()
-            .Where(t => !t.IsOwned() && !Excluded.Contains(t.ClrType))
+            .Where(t => !t.IsOwned() && !Excluded.Contains(t.ClrType) && (includeWorkNotes || t.ClrType != typeof(WorkBriefNote)))
             .Select(t => t.GetTableName())
             .OfType<string>()
             .Distinct()

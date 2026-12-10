@@ -1,0 +1,222 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.WebUtilities;
+
+namespace PersonalDashboard.Api.WorkBrief;
+
+// Only the key and excerpt go to the model. The server owns every destination shown in the UI.
+internal sealed record BriefEvidence(string Key, string Provider, string Excerpt, [property: JsonIgnore] BriefSource Link)
+{
+    public static BriefEvidence Create(string provider, string sourceId, string excerpt, BriefSource link)
+    {
+        var digest = SHA256.HashData(Encoding.UTF8.GetBytes($"{provider}:{sourceId}"));
+        return new($"wb_{Convert.ToHexStringLower(digest.AsSpan(0, 12))}", provider, excerpt, link);
+    }
+}
+
+internal sealed class WorkBriefSources(HttpClient client, IConfiguration config)
+{
+    private const int GmailThreads = 20;
+    private const int SlackMatches = 20;
+    private const string Gmail = "https://gmail.googleapis.com/gmail/v1/users/me/threads";
+
+    public async Task<List<BriefEvidence>> GmailAsync(string token, DateTimeOffset since, List<string> warnings, CancellationToken ct)
+    {
+        var account = config["WORK_GMAIL_ACCOUNT"]!;
+        var query = $"after:{since.ToUnixTimeSeconds()} {{in:inbox in:sent}} -in:trash -in:spam -in:drafts -category:promotions -category:social";
+        using var request = Authorized(HttpMethod.Get,
+            $"{Gmail}?q={Uri.EscapeDataString(query)}&maxResults={GmailThreads}&fields=threads(id)", token);
+        using var result = await FetchAsync(request, ct);
+        var ids = result.RootElement.Array("threads").Select(t => t.Str("id"))
+            .Where(id => id.Length is > 0 and <= 64 && id.All(char.IsAsciiHexDigit)).Distinct().Take(GmailThreads).ToList();
+        var evidence = new List<BriefEvidence>();
+        var unavailable = 0;
+        async Task<(BriefEvidence? Evidence, bool Failed)> Read(string id)
+        {
+            try { return (await ReadThreadAsync(token, account, id, ct), false); }
+            catch (Exception ex) when (IsReadFailure(ex, ct)) { return (null, true); }
+        }
+        foreach (var group in ids.Chunk(4))
+        {
+            var threads = await Task.WhenAll(group.Select(Read));
+            evidence.AddRange(threads.Select(t => t.Evidence).OfType<BriefEvidence>());
+            unavailable += threads.Count(t => t.Failed);
+        }
+        if (unavailable > 0 && unavailable == ids.Count) throw new HttpRequestException("Gmail threads unavailable.");
+        if (unavailable > 0) warnings.Add("Some Gmail threads could not be checked.");
+        return evidence;
+    }
+
+    private async Task<BriefEvidence?> ReadThreadAsync(string token, string account, string id, CancellationToken ct)
+    {
+        // Fetch the thread's inline text alternatives, including sent replies, in one request.
+        // Attachment IDs are never dereferenced; the renderer excludes attachment and forwarded-file parts.
+        const string part = "mimeType,filename,body(data)";
+        var fields = $"messages(internalDate,labelIds,snippet,payload(headers,{part},parts({part},parts({part}))))";
+        using var request = Authorized(HttpMethod.Get,
+            $"{Gmail}/{id}?format=full&fields={Uri.EscapeDataString(fields)}", token);
+        using var response = await client.SendAsync(request, ct);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null; // deleted since the list request
+        response.EnsureSuccessStatusCode();
+        using var thread = await ReadDocumentAsync(response, ct);
+        var messages = thread.RootElement.Array("messages")
+            .Where(m => !m.Array("labelIds").Any(l => l.GetString() is "DRAFT" or "TRASH" or "SPAM"))
+            .OrderBy(m => ParseLong(m.Str("internalDate"))).TakeLast(6);
+        string subject = "";
+        var lines = new List<string>();
+        foreach (var message in messages)
+        {
+            var headers = message.GetProperty("payload").Array("headers");
+            string Header(string name) => headers.FirstOrDefault(h => name.Equals(h.Str("name"), StringComparison.OrdinalIgnoreCase)).Str("value");
+            subject = Clip(Header("Subject"), 160);
+            var mine = message.Array("labelIds").Any(l => l.GetString() == "SENT");
+            var from = mine ? "You" : Clip(Header("From"), 130);
+            var date = FormatTime(ParseLong(message.Str("internalDate")) / 1000);
+            lines.Add($"{date} · {from}: {GmailExcerpt(message)}");
+        }
+        if (lines.Count == 0) return null;
+        var url = $"https://mail.google.com/mail/u/?authuser={Uri.EscapeDataString(account)}#all/{id}";
+        return BriefEvidence.Create("Gmail", id, subject + "\n" + string.Join('\n', lines),
+            new BriefSource(subject.Length > 0 ? $"Gmail · {subject}" : "Gmail thread", url));
+    }
+
+    private static string GmailExcerpt(JsonElement message)
+    {
+        static IEnumerable<JsonElement> TextParts(JsonElement part)
+        {
+            if (part.Str("filename").Length != 0) yield break;
+            var mime = part.Str("mimeType");
+            if (mime is "text/plain" or "text/html") yield return part;
+            else if (mime.StartsWith("multipart/", StringComparison.OrdinalIgnoreCase))
+                foreach (var child in part.Array("parts").SelectMany(TextParts)) yield return child;
+        }
+        foreach (var part in TextParts(message.GetProperty("payload")).OrderBy(p => p.Str("mimeType") != "text/plain"))
+        {
+            if (!part.TryGetProperty("body", out var body) || body.Str("data") is not { Length: > 0 } encoded) continue;
+            string text;
+            try { text = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(Clip(encoded, 16_384))); }
+            catch (FormatException) { continue; }
+            if (part.Str("mimeType") == "text/html")
+            {
+                text = Regex.Split(text, @"<blockquote\b|<div[^>]*\bclass=[""']gmail_quote", RegexOptions.IgnoreCase)[0];
+                text = Regex.Replace(text, @"<(head|style|script)\b[^>]*>.*?</\1>", " ", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+                text = Regex.Replace(text, @"<br\b[^>]*>|</(?:div|p|li)>", "\n", RegexOptions.IgnoreCase);
+                text = WebUtility.HtmlDecode(Regex.Replace(text, "<[^>]*>", " "));
+            }
+            text = Regex.Split(text.Replace("\r", ""), @"\n(?:On [^\n]{1,250} wrote:|From: |-{2,}Original Message|>)", RegexOptions.IgnoreCase)[0];
+            text = Regex.Replace(text, @"\s+", " ").Trim();
+            if (text.Length > 0) return Clip(text, 1300);
+        }
+        return Clip(WebUtility.HtmlDecode(message.Str("snippet")), 600);
+    }
+
+    public async Task<List<BriefEvidence>> SlackAsync(string token, DateTimeOffset since, List<string> warnings, CancellationToken ct)
+    {
+        using var check = Authorized(HttpMethod.Post, "https://slack.com/api/auth.test", token);
+        using var account = await FetchAsync(check, ct);
+        var auth = account.RootElement;
+        var user = auth.Str("user_id");
+        if (!SlackOk(auth) || !Regex.IsMatch(user, @"^[UW][A-Z0-9]+$") || auth.Str("team_id") != config["WORK_SLACK_TEAM_ID"])
+            throw new HttpRequestException("Slack identity unavailable.");
+        var result = new List<BriefEvidence>();
+        var failed = new List<string>();
+        foreach (var mentions in new[] { false, true })
+        {
+            try { result.AddRange(await SearchSlackAsync(token, user, since, mentions, ct)); }
+            catch (Exception ex) when (IsReadFailure(ex, ct)) { failed.Add(mentions ? "channel mentions" : "direct messages"); }
+        }
+        if (failed.Count == 2) throw new HttpRequestException("Slack search unavailable.");
+        if (failed.Count == 1) warnings.Add($"Slack {failed[0]} could not be checked.");
+        return result.DistinctBy(e => e.Key).ToList();
+    }
+
+    private async Task<List<BriefEvidence>> SearchSlackAsync(string token, string user, DateTimeOffset since, bool mentions, CancellationToken ct)
+    {
+        using var search = Authorized(HttpMethod.Post, "https://slack.com/api/assistant.search.context", token);
+        search.Content = JsonContent.Create(new {
+            query = mentions ? $"<@{user}>" : $"with:<@{user}>",
+            channel_types = mentions ? new[] { "public_channel", "private_channel" } : ["im", "mpim"],
+            content_types = new[] { "messages" }, include_bots = false,
+            include_context_messages = true, sort = "timestamp", sort_dir = "desc",
+            after = since.ToUnixTimeSeconds(), limit = SlackMatches
+        });
+        using var result = await FetchAsync(search, ct);
+        var root = result.RootElement;
+        if (!SlackOk(root) || root.Str("warning") == "content_type_search_failed" ||
+            root.TryGetProperty("response_metadata", out var meta) &&
+            meta.Array("warnings").Any(w => w.GetString() == "content_type_search_failed"))
+            throw new HttpRequestException("Slack search unavailable.");
+        var evidence = new List<BriefEvidence>();
+        foreach (var hit in result.RootElement.GetProperty("results").Array("messages").Take(SlackMatches))
+        {
+            var content = hit.Str("content");
+            if (string.IsNullOrWhiteSpace(content) || (mentions && !content.Contains($"<@{user}>", StringComparison.Ordinal)
+                && !content.Contains($"<@{user}|", StringComparison.Ordinal))) continue;
+            var channel = hit.Str("channel_id");
+            if (!Uri.TryCreate(hit.Str("permalink"), UriKind.Absolute, out var url) || url.Scheme != "https"
+                || !url.IsDefaultPort || url.UserInfo.Length != 0 || !url.IdnHost.EndsWith(".slack.com", StringComparison.OrdinalIgnoreCase)
+                || !Regex.IsMatch(channel, @"^[A-Z0-9]+$") || !Regex.IsMatch(url.AbsolutePath, $"^/archives/{channel}/p[0-9]+$")) continue;
+            var author = hit.Str("author_user_id") == user ? "You" : Clip(hit.Str("author_name"), 100);
+            var title = mentions ? "Slack mention" : "Slack DM";
+            var lines = new List<string> { $"{title}\n{FormatSlackTime(hit.Str("message_ts"))} · {author}: {Clip(content, 1100)}" };
+            // Unthreaded channel context can include unrelated speakers. Only include surrounding
+            // messages in the user's direct conversations; enforce literal mentions for channel hits.
+            if (!mentions && hit.TryGetProperty("context_messages", out var context))
+            {
+                foreach (var direction in new[] { "before", "after" })
+                {
+                    var nearby = context.Array(direction);
+                    foreach (var line in direction == "before" ? nearby.TakeLast(2) : nearby.Take(3))
+                    {
+                        var who = line.Str("user_id") == user ? "You" : Clip(line.Str("user_id"), 40);
+                        lines.Add($"{direction} · {FormatSlackTime(line.Str("ts"))} · {who}: {Clip(line.Str("text"), 330)}");
+                    }
+                }
+            }
+            var target = url.GetLeftPart(UriPartial.Path);
+            evidence.Add(BriefEvidence.Create("Slack", target, string.Join('\n', lines),
+                new BriefSource(author.Length > 0 ? $"{title} · {author}" : title, target)));
+        }
+        return evidence;
+    }
+
+    private static bool SlackOk(JsonElement value) =>
+        value.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True;
+    private static long ParseLong(string value) => long.TryParse(value, CultureInfo.InvariantCulture, out var number) ? number : 0;
+    private static string FormatSlackTime(string value) => FormatTime(ParseLong(value.Split('.')[0]));
+    private static string FormatTime(long unix) => unix > 0 && unix < 253402300800
+        ? DateTimeOffset.FromUnixTimeSeconds(unix).ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture) : "Time unknown";
+    private static string Clip(string text, int limit) => text.Length <= limit ? text : text[..limit];
+    private static HttpRequestMessage Authorized(HttpMethod method, string uri, string token) =>
+        new(method, uri) { Headers = { Authorization = new AuthenticationHeaderValue("Bearer", token) } };
+    private async Task<JsonDocument> FetchAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        using var response = await client.SendAsync(request, ct);
+        response.EnsureSuccessStatusCode();
+        return await ReadDocumentAsync(response, ct);
+    }
+    internal static async Task<JsonDocument> ReadDocumentAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        using var stream = await response.Content.ReadAsStreamAsync(ct);
+        return await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+    }
+    internal static bool IsReadFailure(Exception error, CancellationToken ct) =>
+        error is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException ||
+        error is OperationCanceledException && !ct.IsCancellationRequested;
+}
+
+internal static class WorkBriefJson
+{
+    internal static string Str(this JsonElement value, string property) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(property, out var item) && item.ValueKind == JsonValueKind.String
+        ? item.GetString() ?? "" : "";
+    internal static IEnumerable<JsonElement> Array(this JsonElement value, string property) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(property, out var items) && items.ValueKind == JsonValueKind.Array
+        ? items.EnumerateArray() : [];
+}

@@ -26,6 +26,7 @@ import type { SkillGoal } from '../skillGoals'
 import { GoalLine } from './habits/SkillGoals'
 import { habitStyle } from '../habitColor'
 import { CheckIn } from './today/CheckIn'
+import { WorkBriefSection } from './work/WorkBriefSection'
 import { splitByFocus } from '../seasons'
 import { eventOnDay, PLAN_DAYS } from './plan/days'
 import { Alerts, ComingUp, HabitTiles, LogTimeSheet, RunningTimers, TodayList } from './today/parts'
@@ -160,6 +161,8 @@ export default function TodayPage() {
 
     <RunningTimers timers={timers} goals={goals.data} elapsedMs={elapsedMs}
       onStop={id => { void stop(id).catch(() => { /* TimerProvider shows the error. */ }) }} />
+
+    <WorkBriefSection />
 
     <section aria-labelledby="td-habits">
       <SectionHead id="td-habits" title="Habits" aside={<span className="td-hint">Tap to log</span>} />

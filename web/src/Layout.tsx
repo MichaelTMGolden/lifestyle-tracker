@@ -15,6 +15,8 @@ import { Icon, ListRow, Sheet, ToastProvider } from './ui'
 import { useToast, type IconName } from './ui/hooks'
 import { pendingWrites, startHabitSync, subscribe } from './offline/habitSync'
 import { refreshPush } from './push'
+import { WorkFeedbackSheet } from './pages/work/WorkFeedbackSheet'
+import type { FeedbackContext } from './workBrief'
 
 type Destination = { path: string; label: string; detail: string; keywords: string; icon: IconName }
 
@@ -54,6 +56,9 @@ export default function Layout() {
   const navigate = useNavigate()
   const [moreOpen, setMoreOpen] = useState(false)
   const [quickOpen, setQuickOpen] = useState(false)
+  const [feedback, setFeedback] = useState<FeedbackContext | null>(null)
+  const [feedbackRevision, setFeedbackRevision] = useState(0)
+  const openFeedback = (context: FeedbackContext = {}) => setFeedback(context)
   const [query, setQuery] = useState('')
   const current = all.find(d => matches(d, location.pathname))
   const inMore = !primary.some(d => matches(d, location.pathname))
@@ -108,6 +113,7 @@ export default function Layout() {
           <NavLink to="/" className="sidebar-brand" aria-label="Personal Dashboard home"><span className="brand">Personal<br />Dashboard</span></NavLink>
           <button className="sidebar-search sidebar-quick" onClick={() => setQuickOpen(true)} aria-haspopup="dialog" aria-expanded={quickOpen}><Icon name="plus" /><span>Quick log</span></button>
           <button className="sidebar-search" onClick={openMore} aria-haspopup="dialog" aria-expanded={moreOpen}><Icon name="search" /><span>Find a page</span><kbd>Ctrl K</kbd></button>
+          <button type="button" className="sidebar-search wb-sidebar-feedback" aria-haspopup="dialog" onClick={() => openFeedback()}><Icon name="feedback" />Give feedback</button>
           <nav className="sidebar-groups" aria-label="Main navigation">
             <div className="sidebar-group">
               {primary.map(d => <NavLink key={d.path} to={d.path} end={d.path === '/'} className={sideClass}><Icon name={d.icon} /><span>{d.label}</span></NavLink>)}
@@ -121,7 +127,7 @@ export default function Layout() {
 
         <div className="shell-content">
           <main id="main-content" ref={main} tabIndex={-1}>
-            <RouteErrorBoundary key={location.pathname}><div className="route-view"><Outlet /></div></RouteErrorBoundary>
+            <RouteErrorBoundary key={location.pathname}><div className="route-view"><Outlet context={{openFeedback, feedbackRevision}} /></div></RouteErrorBoundary>
           </main>
         </div>
 
@@ -142,12 +148,15 @@ export default function Layout() {
           </div>
           <p className="ui-sr-only" role="status">{q ? `${results.length} pages found.` : ''}</p>
           <nav aria-label="More pages" className="ui-list">
+            {!q && <ListRow title="Give feedback" icon="feedback" onClick={() => { closeMore(); openFeedback() }} />}
             {results.map(d => <ListRow key={d.path} to={d.path} icon={d.icon} title={d.label} meta={d.detail} current={matches(d, location.pathname)} onClick={closeMore} />)}
             {results.length === 0 && <p className="more-empty">No page matches “{query}”.</p>}
           </nav>
         </Sheet>
       </div>
       <MobileActionBar />
+      {feedback && <WorkFeedbackSheet context={feedback} onChange={() => setFeedbackRevision(version => version + 1)}
+        onClose={() => setFeedback(current => current === feedback ? null : current)}/>}
       {/* Desktop entry point; on phones the action bar opens its own. */}
       <QuickLogSheet open={quickOpen || quickFromUrl} onClose={closeQuick} />
       <HabitSync />

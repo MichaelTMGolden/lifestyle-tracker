@@ -5,6 +5,7 @@ import { api, type Connection } from '../api'
 import { Button, Card, Pill } from '../ui'
 import { useToast } from '../ui/hooks'
 import { HealthCard, HevyCard, WorkoutHabitsCard } from './connect/WorkoutCards'
+import { WorkConnectionsCard } from './work/WorkConnectionsCard'
 import './connect/connect.css'
 
 /** "Synced 12 Jun, 18:53 · 3h ago"; "Never synced" when it hasn't run. */
@@ -40,8 +41,9 @@ export default function ConnectionsPage() {
   return <div className="cn-page">
     <header className="cn-head">
       <h1>Connect</h1>
-      <p className="cn-head__sub">Where your data comes from. Sources sync on their own every hour.</p>
+      <p className="cn-head__sub">Manage your dashboard’s data sources.</p>
     </header>
+    <WorkConnectionsCard />
     <HevyCard />
     <HealthCard />
     <WorkoutHabitsCard />

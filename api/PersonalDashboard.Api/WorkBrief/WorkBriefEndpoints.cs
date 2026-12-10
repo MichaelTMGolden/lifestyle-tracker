@@ -1,0 +1,86 @@
+using Microsoft.EntityFrameworkCore;
+using PersonalDashboard.Api.Data;
+using PersonalDashboard.Api.Domain;
+
+namespace PersonalDashboard.Api.WorkBrief;
+
+public sealed record FeedbackRequest(string? Scope, string? Target, string? ItemKey, string? Text, DateOnly? Day);
+
+public static class WorkBriefEndpoints
+{
+    // The dashboard has one owner. Ignore overlapping generation requests from their tabs.
+    private static readonly SemaphoreSlim Generation = new(1, 1);
+
+    public static void MapWorkBrief(this RouteGroupBuilder api)
+    {
+        var brief = api.MapGroup("/work-brief");
+        brief.MapGet("/status", (IConfiguration config) => Results.Ok(new {
+            claudeConfigured = !string.IsNullOrWhiteSpace(config["Anthropic:ApiKey"] ?? config["ANTHROPIC_API_KEY"])
+        }));
+        brief.MapPost("/generate", Generate);
+        brief.MapGet("/feedback", async (AppDbContext db, CancellationToken ct) =>
+            Results.Ok(await db.WorkBriefNotes.AsNoTracking().OrderByDescending(n => n.UpdatedAt)
+                .ThenByDescending(n => n.Id).ToListAsync(ct)));
+        brief.MapPost("/feedback", (FeedbackRequest input, AppDbContext db, CancellationToken ct) =>
+            SaveNote(null, input, db, ct));
+        brief.MapPut("/feedback/{id:int}", (int id, FeedbackRequest input, AppDbContext db, CancellationToken ct) =>
+            SaveNote(id, input, db, ct));
+        brief.MapDelete("/feedback/{id:int}", async (int id, AppDbContext db, CancellationToken ct) =>
+        {
+            var deleted = await db.WorkBriefNotes.Where(n => n.Id == id).ExecuteDeleteAsync(ct);
+            return deleted == 0 ? Results.NotFound() : Results.NoContent();
+        });
+    }
+
+    private static async Task<IResult> Generate(WorkBriefGenerator generator, AppDbContext db, CancellationToken ct)
+    {
+        if (!await Generation.WaitAsync(0, ct))
+            return Results.Conflict(new {error = "A work brief is already being generated."});
+        try
+        {
+            var feedback = await ActiveFeedback(db, WorkBriefGenerator.Today).ToListAsync(ct);
+            var brief = await generator.GenerateAsync(feedback, ct);
+            return Results.Ok(brief);
+        }
+        catch (WorkBriefException e)
+        {
+            return Results.Json(new {error = e.Message}, statusCode: e.StatusCode);
+        }
+        finally { Generation.Release(); }
+    }
+
+    internal static IQueryable<BriefFeedbackInput> ActiveFeedback(AppDbContext db, DateOnly day) =>
+        db.WorkBriefNotes.AsNoTracking().Where(n => n.Scope == "ongoing" || (n.Scope == "once" && n.Day == day))
+            .OrderBy(n => n.UpdatedAt).ThenBy(n => n.Id)
+            .Select(n => new BriefFeedbackInput(n.Scope, n.Target, n.ItemKey, n.Text));
+
+    internal static async Task<IResult> SaveNote(int? id, FeedbackRequest input, AppDbContext db, CancellationToken ct)
+    {
+        var text = input.Text?.Trim();
+        if (string.IsNullOrEmpty(text) || text.Length > 500)
+            return Results.BadRequest(new {error = "Enter 1 to 500 characters of feedback."});
+        if (input.Scope is not ("once" or "ongoing") || input.Target is not ("brief" or "assistant" or "item"))
+            return Results.BadRequest(new {error = "Choose a feedback scope and target."});
+        if (input.Target == "assistant" && input.Scope != "ongoing")
+            return Results.BadRequest(new {error = "Dashboard-wide preferences apply to future suggestions."});
+        var key = input.ItemKey?.Trim();
+        if (input.Target == "item" && (string.IsNullOrEmpty(key) || key.Length > 96 ||
+                !key.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-')))
+            return Results.BadRequest(new {error = "Choose the work item this feedback applies to."});
+        if (input.Day > WorkBriefGenerator.Today)
+            return Results.BadRequest(new {error = "Feedback must refer to a current or previous brief."});
+
+        var note = id is null ? new WorkBriefNote() : await db.WorkBriefNotes.FindAsync([id.Value], ct);
+        if (note is null) return Results.NotFound();
+        note.Scope = input.Scope;
+        note.Target = input.Target;
+        note.ItemKey = input.Target == "item" ? key : null;
+        note.Text = text;
+        note.Day = input.Day ?? (id is null ? WorkBriefGenerator.Today : note.Day);
+        note.UpdatedAt = DateTimeOffset.UtcNow;
+        if (id is null) db.WorkBriefNotes.Add(note);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException) when (id.HasValue) { return Results.NotFound(); }
+        return Results.Ok(note);
+    }
+}

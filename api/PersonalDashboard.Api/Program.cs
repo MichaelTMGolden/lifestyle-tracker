@@ -10,6 +10,7 @@ using PersonalDashboard.Api.Garmin;
 using PersonalDashboard.Api.Integrations;
 using PersonalDashboard.Api.Nutrition;
 using PersonalDashboard.Api.Reviews;
+using PersonalDashboard.Api.WorkBrief;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -74,6 +75,16 @@ builder.Services.AddSingleton<AlertService>();
 
 // Weekly review generation requires its own opt-in and a server-side provider key.
 builder.Services.AddSingleton<ReviewSynthesisService>();
+builder.Services.AddScoped<WorkConnections>();
+builder.Services.AddScoped<IWorkTokenSource>(sp => sp.GetRequiredService<WorkConnections>());
+builder.Services.AddScoped<WorkBriefGenerator>();
+builder.Services.AddHttpClient("work-oauth", client => client.Timeout = TimeSpan.FromSeconds(30))
+    .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddHttpClient("WorkBriefHttp", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(90);
+    client.MaxResponseContentBufferSize = 4 * 1024 * 1024;
+}).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 
 // Data-source providers. Garmin import is live today; the rest are labelled
 // seams that go live by implementing IDataProvider + flipping Configured.
@@ -162,6 +173,19 @@ app.UseCors(DevCors);
 app.Use(async (ctx, next) =>
 {
     var path = ctx.Request.Path.Value ?? "";
+    var workBrief = ctx.Request.Path.StartsWithSegments("/api/work-brief");
+    if (workBrief)
+    {
+        ctx.Response.Headers.CacheControl = "private, no-store";
+        ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+        if (string.IsNullOrWhiteSpace(appPassword) && !(app.Environment.IsDevelopment()
+            && ctx.Connection.RemoteIpAddress is { } address && System.Net.IPAddress.IsLoopback(address)))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            await ctx.Response.WriteAsJsonAsync(new { error = "Configure dashboard sign-in to use the work brief." });
+            return;
+        }
+    }
     if (!string.IsNullOrEmpty(appPassword)
         && path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)
         && !path.StartsWith("/api/auth/", StringComparison.OrdinalIgnoreCase)
@@ -174,6 +198,13 @@ app.Use(async (ctx, next) =>
             await ctx.Response.WriteAsJsonAsync(new { error = "unauthorized" });
             return;
         }
+    }
+    if (workBrief && !HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method)
+        && ctx.Request.Headers["X-Work-Brief"] != "1")
+    {
+        ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+        await ctx.Response.WriteAsJsonAsync(new { error = "Open the dashboard to perform this action." });
+        return;
     }
     await next();
 });
@@ -204,6 +235,9 @@ app.MapGet("/healthz", () => Results.Ok(new { status = "ok", service = "personal
 app.MapApiEndpoints();
 PersonalDashboard.Api.Endpoints.WorkoutEndpoints.MapIngest(app);
 app.MapGroup("/api").MapTodayBundleEndpoints();
+var workApi = app.MapGroup("/api");
+workApi.MapWorkBrief();
+workApi.MapWorkConnections();
 app.MapSettingsEndpoints();
 app.MapSkillProgressEndpoints();
 app.MapExportEndpoints();

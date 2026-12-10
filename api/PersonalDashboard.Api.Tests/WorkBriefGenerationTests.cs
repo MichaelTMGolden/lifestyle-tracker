@@ -1,0 +1,194 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Configuration;
+using PersonalDashboard.Api.WorkBrief;
+using Xunit;
+
+namespace PersonalDashboard.Api.Tests;
+
+public class WorkBriefGenerationTests
+{
+    [Fact]
+    public async Task Generates_from_recent_threads_and_direct_messages_with_server_verified_links()
+    {
+        var providers = new Providers();
+        var feedback = new BriefFeedbackInput("ongoing", "assistant", null, "Put blocked colleagues first.");
+        var brief = await providers.Generate([feedback]);
+
+        Assert.Equal(WorkBriefGenerator.Today, brief.Day);
+        Assert.Empty(brief.Warnings);
+        Assert.Equal("Check the supplier response", brief.First!.Title);
+        Assert.Equal("https://mail.google.com/mail/u/?authuser=owner%40example.invalid#all/abc123",
+            Assert.Single(brief.First.Sources).Url);
+        Assert.Equal("https://example.slack.com/archives/D123/p1720000000000001", Assert.Single(Assert.Single(brief.Waiting).Sources).Url);
+        Assert.Matches("^wb_[a-f0-9]{24}$", brief.First.Key);
+        Assert.Equal("Put blocked colleagues first.", providers.Context.GetProperty("feedback")[0].GetProperty("text").GetString());
+        var excerpts = providers.Context.GetProperty("evidence").EnumerateArray().Select(e => e.GetProperty("excerpt").GetString()!).ToArray();
+        Assert.Equal(3, excerpts.Length);
+        Assert.Contains(excerpts, e => e.Contains("Send the supplier request") && e.Contains("You: Sent the request."));
+        Assert.Contains(excerpts, e => e.Contains("You: I will follow up."));
+        Assert.Contains(excerpts, e => e.Contains("Please check the stockroom"));
+        Assert.DoesNotContain("EXCLUDED", string.Join(" ", excerpts));
+        Assert.DoesNotContain("https://mail.google.com", providers.Context.GetRawText());
+        Assert.DoesNotContain("https://example.slack.com", providers.Context.GetRawText());
+
+        var regenerated = await providers.Generate([new("once", "item", brief.First.Key, "  already HANDLED.  ")]);
+        Assert.Null(regenerated.First);
+        Assert.Single(regenerated.Waiting);
+        Assert.Equal(2, providers.ClaudeCalls);
+    }
+
+    [Fact]
+    public async Task Unknown_citation_fails_closed()
+    {
+        var providers = new Providers { InvalidCitation = true };
+        var ex = await Assert.ThrowsAsync<WorkBriefException>(() => providers.Generate([]));
+        Assert.Equal(502, ex.StatusCode);
+        Assert.DoesNotContain("invented", ex.Message);
+    }
+
+    [Fact]
+    public async Task One_failed_search_does_not_hide_the_available_source()
+    {
+        var providers = new Providers { FailSlackMentions = true, Disconnected = ["gmail"] };
+        var brief = await providers.Generate([]);
+        Assert.Null(brief.First);
+        Assert.Single(brief.Waiting);
+        Assert.Contains(brief.Warnings, w => w.Contains("Gmail"));
+        Assert.Contains(brief.Warnings, w => w.Contains("channel mentions"));
+        Assert.Equal(1, providers.ClaudeCalls);
+    }
+
+    [Fact]
+    public async Task Empty_search_returns_no_items_and_skips_claude()
+    {
+        var providers = new Providers { Empty = true };
+        var brief = await providers.Generate([]);
+        Assert.Null(brief.First);
+        Assert.Empty(brief.Owe);
+        Assert.Empty(brief.Waiting);
+        Assert.Empty(brief.Warnings);
+        Assert.Equal(0, providers.ClaudeCalls);
+    }
+
+    [Fact]
+    public async Task Unavailable_gmail_thread_keeps_other_threads_and_reports_the_gap()
+    {
+        var providers = new Providers { FailOneThread = true };
+        var brief = await providers.Generate([]);
+        Assert.NotNull(brief.First);
+        Assert.Contains(brief.Warnings, w => w.Contains("Gmail threads"));
+    }
+
+    [Fact]
+    public async Task Disconnected_providers_return_setup_error_and_skip_claude()
+    {
+        var providers = new Providers { Disconnected = ["gmail", "slack"] };
+        var ex = await Assert.ThrowsAsync<WorkBriefException>(() => providers.Generate([]));
+        Assert.Equal(409, ex.StatusCode);
+        Assert.Contains("Gmail", ex.Message);
+        Assert.Contains("Slack", ex.Message);
+        Assert.Equal(0, providers.ClaudeCalls);
+    }
+
+    private sealed class Providers : HttpMessageHandler, IHttpClientFactory, IWorkTokenSource
+    {
+        public bool Empty { get; init; }
+        public bool InvalidCitation { get; init; }
+        public bool FailSlackMentions { get; init; }
+        public bool FailOneThread { get; init; }
+        public string[] Disconnected { get; init; } = [];
+        public JsonElement Context { get; private set; }
+        public int ClaudeCalls { get; private set; }
+        private readonly IConfiguration config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+            ["WORK_GMAIL_ACCOUNT"] = "owner@example.invalid", ["WORK_SLACK_TEAM_ID"] = "TEXAMPLE", ["ANTHROPIC_API_KEY"] = "test-only"
+        }).Build();
+
+        public Task<WorkBriefResult> Generate(List<BriefFeedbackInput> feedback) =>
+            new WorkBriefGenerator(this, this, config).GenerateAsync(feedback, CancellationToken.None);
+        public HttpClient CreateClient(string name) { Assert.Equal("WorkBriefHttp", name); return new(this, disposeHandler: false); }
+        public Task<string> GetAccessTokenAsync(string source, CancellationToken ct) =>
+            Disconnected.Contains(source) ? throw new WorkConnectionException(409, "Connect the account.") : Task.FromResult("test-" + source);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        {
+            var uri = req.RequestUri!;
+            if (uri.Host == "gmail.googleapis.com")
+            {
+                Assert.Equal(HttpMethod.Get, req.Method);
+                Assert.Equal("test-gmail", req.Headers.Authorization!.Parameter);
+                if (uri.AbsolutePath.EndsWith("/threads"))
+                {
+                    Assert.Contains("after:", Uri.UnescapeDataString(uri.Query));
+                    string[] ids = Empty ? [] : FailOneThread ? ["abc123", "deadbeef"] : ["abc123"];
+                    return Json(new { threads = ids.Select(id => new { id }) });
+                }
+                if (uri.AbsolutePath.EndsWith("/deadbeef")) return new(HttpStatusCode.ServiceUnavailable);
+                Assert.EndsWith("/threads/abc123", uri.AbsolutePath);
+                return Json(new { messages = new object[] {
+                    Message("INBOX", "1000", "Colleague", "Send the supplier request\nOn Monday Alex wrote: EXCLUDED quote"),
+                    Message("SENT", "2000", "Work alias", "Sent the request."),
+                    Message("DRAFT", "3000", "Work alias", "EXCLUDED draft")
+                } });
+            }
+            if (uri.Host == "slack.com")
+            {
+                Assert.Equal(HttpMethod.Post, req.Method);
+                Assert.Equal("test-slack", req.Headers.Authorization!.Parameter);
+                if (uri.AbsolutePath.EndsWith("/auth.test")) return Json(new { ok = true, user_id = "UOWNER", team_id = "TEXAMPLE" });
+                Assert.EndsWith("/assistant.search.context", uri.AbsolutePath);
+                var body = await req.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                var isDm = body.GetProperty("channel_types")[0].GetString() == "im";
+                Assert.Equal(isDm ? "with:<@UOWNER>" : "<@UOWNER>", body.GetProperty("query").GetString());
+                if (!isDm && FailSlackMentions) return Json(new { ok = false, error = "missing_scope" });
+                var hits = new List<object>();
+                if (!Empty && isDm)
+                {
+                    hits.Add(Hit("D123", "example.slack.com", "I am reviewing your request."));
+                    hits.Add(Hit("D456", "example.slack.com.example.invalid", "EXCLUDED false permalink"));
+                }
+                if (!Empty && !isDm)
+                {
+                    hits.Add(Hit("C123", "example.slack.com", "<@UOWNER> Please check the stockroom."));
+                    hits.Add(Hit("C124", "example.slack.com", "EXCLUDED unrelated channel message"));
+                }
+                return Json(new { ok = true, results = new { messages = hits } });
+            }
+            Assert.Equal("https://api.anthropic.com/v1/messages", uri.AbsoluteUri);
+            Assert.Contains("test-only", req.Headers.GetValues("x-api-key"));
+            ClaudeCalls++;
+            var request = await req.Content!.ReadFromJsonAsync<JsonElement>(ct);
+            Assert.Equal("claude-sonnet-5-5", request.GetProperty("model").GetString());
+            Assert.Equal("json_schema", request.GetProperty("output_config").GetProperty("format").GetProperty("type").GetString());
+            Context = JsonSerializer.Deserialize<JsonElement>(request.GetProperty("messages")[0].GetProperty("content").GetString()!);
+            var items = new List<object>();
+            foreach (var e in Context.GetProperty("evidence").EnumerateArray())
+            {
+                var gmail = e.GetProperty("provider").GetString() == "Gmail";
+                if (!gmail && !e.GetProperty("excerpt").GetString()!.Contains("Slack DM")) continue;
+                var key = InvalidCitation ? "invented" : e.GetProperty("key").GetString();
+                items.Add(new { category = gmail ? "action" : "waiting", title = gmail ? "Check the supplier response" : "Supplier review",
+                    reason = "The supplier has the request.", sources = new[] { key } });
+            }
+            return Json(new { stop_reason = "end_turn", content = new[] { new { type = "text", text = JsonSerializer.Serialize(new { items }) } } });
+        }
+
+        private static object Message(string label, string time, string sender, string text) => new {
+            labelIds = new[] { label }, internalDate = time, snippet = "EXCLUDED fallback",
+            payload = new { mimeType = "multipart/mixed",
+                headers = new[] { new { name = "Subject", value = "Supplier" }, new { name = "From", value = sender } },
+                parts = new[] { Part("attachment.txt", "EXCLUDED attachment"), Part("", text) } }
+        };
+        private static object Part(string name, string text) => new { filename = name, mimeType = "text/plain",
+            body = new { data = Convert.ToBase64String(Encoding.UTF8.GetBytes(text)).TrimEnd('=').Replace('+', '-').Replace('/', '_') } };
+        private static object Hit(string channel, string host, string content) => new {
+            channel_id = channel, author_user_id = "UCOLLEAGUE", author_name = "Colleague", message_ts = "1720000000.000001", content,
+            permalink = $"https://{host}/archives/{channel}/p1720000000000001",
+            context_messages = new { after = new[] { new { user_id = "UOWNER", ts = "1720000010.123456",
+                text = channel.StartsWith('D') ? "I will follow up." : "EXCLUDED channel context" } } }
+        };
+        private static HttpResponseMessage Json(object body) => new(HttpStatusCode.OK) { Content = JsonContent.Create(body) };
+    }
+}
