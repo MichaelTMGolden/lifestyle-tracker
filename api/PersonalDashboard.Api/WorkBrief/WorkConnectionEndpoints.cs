@@ -22,19 +22,21 @@ public static class WorkConnectionEndpoints
         });
         connections.MapGet("/{source}/callback", async (string source, WorkConnections service, HttpContext ctx, CancellationToken ct) =>
         {
-            if (!WorkConnections.Sources.Contains(source)) return Results.NotFound();
-            var (name, options) = FlowCookie(source, service.PublicOrigin);
             var query = ctx.Request.Query;
+            var state = query["state"].ToString();
+            var grantSource = WorkConnections.CallbackSource(source, state);
+            if (grantSource == null) return Results.NotFound();
+            var (name, options) = FlowCookie(grantSource, service.PublicOrigin);
             string result;
             try
             {
-                result = await service.CompleteAsync(source, query["state"].ToString(), ctx.Request.Cookies[name],
+                result = await service.CompleteAsync(grantSource, state, ctx.Request.Cookies[name],
                     query["code"].ToString(), query.ContainsKey("error"), ct);
             }
             catch (WorkConnectionException) { result = "retry"; }
             // A stale or forged callback must not remove the cookie for a newer attempt.
             if (result != "retry") ctx.Response.Cookies.Delete(name, options);
-            return Results.Redirect($"/connect?work_source={source}&work_result={result}#work-brief");
+            return Results.Redirect($"/settings/connect?work_source={grantSource}&work_result={result}#work-brief");
         });
         connections.MapDelete("/{source}", async (string source, WorkConnections service, HttpContext ctx, CancellationToken ct) =>
         {

@@ -85,12 +85,41 @@ public class WorkBriefGenerationTests
     [Fact]
     public async Task Disconnected_providers_return_setup_error_and_skip_claude()
     {
-        var providers = new Providers { Disconnected = ["gmail", "slack"] };
+        var providers = new Providers { Disconnected = ["gmail", "slack", "calendar"] };
         var ex = await Assert.ThrowsAsync<WorkBriefException>(() => providers.Generate([]));
         Assert.Equal(409, ex.StatusCode);
         Assert.Contains("Gmail", ex.Message);
         Assert.Contains("Slack", ex.Message);
         Assert.Equal(0, providers.ClaudeCalls);
+    }
+
+    [Fact]
+    public async Task Calendar_alone_can_generate_a_cited_brief_with_only_planning_fields()
+    {
+        var providers = new Providers { Disconnected = ["gmail", "slack"], WithMeetings = true };
+        var brief = await providers.Generate([]);
+        Assert.Equal("Prepare for the delivery review", brief.First?.Title);
+        Assert.Equal(1, brief.CalendarEventCount);
+        Assert.Equal("https://calendar.google.com/calendar/event?eid=d29yaw", Assert.Single(brief.First!.Sources).Url);
+        Assert.Contains(brief.Warnings, w => w.Contains("Gmail"));
+        Assert.Contains(brief.Warnings, w => w.Contains("Slack"));
+        var evidence = Assert.Single(providers.Context.GetProperty("evidence").EnumerateArray());
+        var meeting = JsonSerializer.Deserialize<JsonElement>(evidence.GetProperty("excerpt").GetString()!);
+        Assert.Equal("Delivery review", meeting.GetProperty("title").GetString());
+        Assert.True(meeting.GetProperty("busy").GetBoolean());
+        Assert.DoesNotContain("EXCLUDED", providers.Context.GetRawText());
+        Assert.DoesNotContain("d29yaw", providers.Context.GetRawText());
+    }
+
+    [Fact]
+    public async Task Unavailable_calendar_does_not_hide_other_sources_or_imply_a_free_day()
+    {
+        var providers = new Providers { FailCalendar = true };
+        var brief = await providers.Generate([]);
+        Assert.Contains(brief.Warnings, w => w.Contains("Work Calendar"));
+        Assert.Null(brief.CalendarEventCount);
+        Assert.NotNull(brief.First);
+        Assert.DoesNotContain("Work Calendar", providers.Context.GetProperty("sourcesRead").GetRawText());
     }
 
     private sealed class Providers : HttpMessageHandler, IHttpClientFactory, IWorkTokenSource
@@ -99,6 +128,8 @@ public class WorkBriefGenerationTests
         public bool InvalidCitation { get; init; }
         public bool FailSlackMentions { get; init; }
         public bool FailOneThread { get; init; }
+        public bool WithMeetings { get; init; }
+        public bool FailCalendar { get; init; }
         public string[] Disconnected { get; init; } = [];
         public JsonElement Context { get; private set; }
         public int ClaudeCalls { get; private set; }
@@ -115,6 +146,19 @@ public class WorkBriefGenerationTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             var uri = req.RequestUri!;
+            if (uri.Host == "www.googleapis.com")
+            {
+                Assert.Equal("/calendar/v3/calendars/primary/events", uri.AbsolutePath);
+                Assert.Equal("test-calendar", req.Headers.Authorization!.Parameter);
+                if (FailCalendar) return new(HttpStatusCode.Forbidden);
+                var today = WorkBriefGenerator.Today.ToString("yyyy-MM-dd");
+                var start = new { dateTime = today + "T12:00:00Z" };
+                var end = new { dateTime = today + "T13:00:00Z" };
+                object[] events = WithMeetings ? [new { id = "EXCLUDED-id", summary = "Delivery review", start, end,
+                    description = "EXCLUDED description", location = "EXCLUDED room", htmlLink = "https://www.google.com/calendar/event?eid=d29yaw&junk=EXCLUDED",
+                    attendees = new[] { new { self = false, responseStatus = "declined", email = "EXCLUDED attendee" } } }] : [];
+                return Json(new { items = events });
+            }
             if (uri.Host == "gmail.googleapis.com")
             {
                 Assert.Equal(HttpMethod.Get, req.Method);
@@ -166,6 +210,12 @@ public class WorkBriefGenerationTests
             var items = new List<object>();
             foreach (var e in Context.GetProperty("evidence").EnumerateArray())
             {
+                if (e.GetProperty("provider").GetString() == "Work Calendar")
+                {
+                    items.Add(new { category = "action", title = "Prepare for the delivery review", reason = "The meeting is scheduled today.",
+                        sources = new[] { e.GetProperty("key").GetString() } });
+                    continue;
+                }
                 var gmail = e.GetProperty("provider").GetString() == "Gmail";
                 if (!gmail && !e.GetProperty("excerpt").GetString()!.Contains("Slack DM")) continue;
                 var key = InvalidCitation ? "invented" : e.GetProperty("key").GetString();

@@ -37,12 +37,15 @@ export function WorkConnectionsCard() {
   }
   return <section id="work-brief" aria-labelledby="wb-connect-title">
     <Card title={<span id="wb-connect-title">Work brief</span>} as="div">
-      <p className="cn-muted">Generate a brief on Today. Claude reads recent work email, Slack DMs and mentions when you ask.</p>
+      <p className="cn-muted">Connect your work calendar to include meeting titles and times when Claude plans your day. Your brief can also use recent work email, Slack DMs and mentions.</p>
       {returned && returnResult && Object.hasOwn(returnMessages,returnResult) && <p className="cn-p" role="status">{workSourceNames[returned]} · {returnMessages[returnResult]}</p>}
       {setup.isPending ? <p className="cn-muted" role="status">Checking setup…</p> :
         setup.isError ? <><p className="cn-error" role="alert">{setup.error.message}</p><Button size="sm" onClick={() => void setup.refetch()}>Retry</Button></> : <>
           {workSources.map(source => {
             const data = setup.data.connections[source]
+            if (!data) return <div key={source} className="wb-connection">
+              <div><b>{workSourceNames[source]}</b><small>Available after the dashboard server updates</small></div>
+            </div>
             return <div key={source} className="wb-connection">
               <div><b>{workSourceNames[source]}</b><small>{!data.configured ? 'Server setup required' : data.connected ? 'Connected · Read-only' : 'Ready to connect'}</small></div>
               {(data.configured || data.connected) && <Button size="sm" variant={data.connected ? 'quiet' : 'ghost'} disabled={!!busy}
@@ -52,7 +55,7 @@ export function WorkConnectionsCard() {
           })}
           <div className="wb-connection"><div><b>Claude</b><small>Work brief generation</small></div>
             <Pill tone={setup.data.claudeConfigured ? 'good' : undefined}>{setup.data.claudeConfigured ? 'Key configured' : 'Server setup required'}</Pill></div>
-          {(!setup.data.claudeConfigured || workSources.some(s => !setup.data.connections[s].configured)) &&
+          {(!setup.data.claudeConfigured || workSources.some(s => !setup.data.connections[s]?.configured)) &&
             <a className="wb-link" href="https://github.com/MichaelTMGolden/lifestyle-tracker/blob/main/docs/work-brief.md" target="_blank" rel="noopener noreferrer">Work brief setup guide ↗</a>}
         </>}
       {error && <p className="cn-error" role="alert">{error}</p>}

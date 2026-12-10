@@ -1,6 +1,6 @@
 # Work brief setup
 
-The **Work brief** on Today reads recent work Gmail threads, Slack direct messages and channel mentions when you choose **Generate** or **Refresh**. Claude receives excerpts and your applicable feedback. Each proposed action links back to a source. You can start with one connected source and add the other later.
+On **Today**, choose **Generate** or **Refresh** to plan around today's work meetings. Claude receives the titles and times from your primary work Google calendar, recent work Gmail or Slack excerpts, and applicable feedback from the sources you connect. Each suggested action links back to its source. You can start with just the work calendar.
 
 ## Set up the server
 
@@ -19,11 +19,13 @@ Use the web service’s Environment settings for the values below. Keep the API 
 | `WORK_BRIEF_ORIGIN` | Canonical dashboard origin, such as `https://dashboard.example.com`. Render supplies `RENDER_EXTERNAL_URL` automatically for the default service domain. Set the override when using a custom domain and open Connect on that domain. |
 | `WORK_BRIEF_ENCRYPTION_KEY` | Optional stable base64-encoded key generated from 32 random bytes. The Render blueprint supplies `GARMIN_ENC_KEY`, from which the app can derive a separate work-credentials key. Changing the active key requires reconnecting both accounts. |
 
-## Authorize Gmail
+## Authorize the work Google account
 
-1. Enable the Gmail API in the work Google Cloud project. Configure the OAuth consent screen for your organization and add the `https://www.googleapis.com/auth/gmail.readonly` scope. [Gmail API setup](https://developers.google.com/workspace/gmail/api/quickstart/js)
-2. Create an OAuth client of type **Web application**. Add the exact authorized redirect URI `https://YOUR-DASHBOARD/api/work-brief/connections/gmail/callback`, substituting the dashboard host. [Google credentials](https://developers.google.com/workspace/guides/create-credentials)
-3. Set the Google credentials and expected mailbox on Render. After deployment, open **Connect → Work brief → Work Gmail**, choose **Connect**, and consent using that mailbox.
+1. Enable the **Google Calendar API** in the work Google Cloud project. Configure the OAuth consent screen for your organization. The calendar connection requests read-only access to events on calendars you own (`calendar.events.owned.readonly`) and verifies your Google account identity. If you also want email in the brief, enable the **Gmail API** and add `gmail.readonly`. [Google Calendar scopes](https://developers.google.com/workspace/calendar/api/auth)
+2. Create or select an OAuth client of type **Web application**. Register `https://YOUR-DASHBOARD/api/work-brief/connections/gmail/callback` with the dashboard's actual host. Both Google connections use this callback. [Google credentials](https://developers.google.com/workspace/guides/create-credentials)
+3. Set `WORK_GOOGLE_CLIENT_ID`, `WORK_GOOGLE_CLIENT_SECRET` and `WORK_GMAIL_ACCOUNT` on Render. Open **Settings → Connect → Work brief**, choose **Connect** beside **Work calendar**, and sign in with that work account. Authorize **Work Gmail** separately if desired.
+
+The brief reads the current Dublin day directly from the work account. The iCal subscriptions used on Today and Plan keep their existing sharing permissions. A work calendar that shares free/busy times publicly can still provide private meeting names to the brief. The personal iCal feed is outside the work brief.
 
 ## Authorize Slack
 

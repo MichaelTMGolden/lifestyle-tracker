@@ -1,8 +1,9 @@
 // Connect: where the dashboard's data comes from. Workouts (Hevy, Apple Health), Garmin (live sync or CSV),
 // Google Calendar (secret iCal feeds, read-only), and the remaining sources.
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { api, type Connection } from '../api'
-import { Button, Card, Pill } from '../ui'
+import { Button, Card, Icon, Pill } from '../ui'
 import { useToast } from '../ui/hooks'
 import { HealthCard, HevyCard, WorkoutHabitsCard } from './connect/WorkoutCards'
 import { WorkConnectionsCard } from './work/WorkConnectionsCard'
@@ -31,6 +32,9 @@ function useRunner(reload: () => void) {
 }
 
 export default function ConnectionsPage() {
+  const { hash } = useLocation()
+  // A bookmarked OAuth result can arrive before this lazy-loaded page mounts.
+  useEffect(() => { if (hash === '#work-brief') document.getElementById('work-brief')?.scrollIntoView({ block: 'start' }) }, [hash])
   const [conns, setConns] = useState<Connection[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const load = () => { api.connections().then(c => { setConns(c); setError(null) }, e => setError(e instanceof Error ? e.message : String(e))) }
@@ -40,6 +44,7 @@ export default function ConnectionsPage() {
 
   return <div className="cn-page">
     <header className="cn-head">
+      <Link to="/settings" className="cn-back"><Icon name="chevron" size={16} />Settings</Link>
       <h1>Connect</h1>
       <p className="cn-head__sub">Manage your dashboard’s data sources.</p>
     </header>

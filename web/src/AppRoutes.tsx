@@ -1,5 +1,5 @@
 import { Suspense, lazy } from 'react'
-import { Link, Navigate, Route, Routes } from 'react-router-dom'
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import Layout from './Layout'
 
 const pages = {
@@ -50,12 +50,17 @@ if (import.meta.env.PROD) {
 const KitPage = lazy(() => import('./pages/KitPage'))
 const loading = <p className="route-loading" role="status">Loading your dashboard…</p>
 
+function LegacyConnectRedirect() {
+  const { search, hash } = useLocation()
+  return <Navigate to={{ pathname: '/settings/connect', search, hash }} replace />
+}
+
 export default function AppRoutes() {
   return <Routes>
     <Route element={<Layout />}>
       <Route path="/" element={<Suspense fallback={loading}><TodayPage /></Suspense>} />
       <Route path="/tasks" element={<Suspense fallback={loading}><TasksPage /></Suspense>} />
-      <Route path="/connect" element={<Suspense fallback={loading}><ConnectionsPage /></Suspense>} />
+      <Route path="/connect" element={<LegacyConnectRedirect />} />
       <Route path="/habits" element={<Suspense fallback={loading}><HabitsPage /></Suspense>} />
       <Route path="/habits/:id" element={<Suspense fallback={loading}><HabitPage /></Suspense>} />
       <Route path="/goals" element={<Suspense fallback={loading}><GoalsPage /></Suspense>} />
@@ -65,6 +70,7 @@ export default function AppRoutes() {
       <Route path="/stats" element={<Suspense fallback={loading}><StatsPage /></Suspense>} />
       <Route path="/schedule" element={<Suspense fallback={loading}><SchedulePage /></Suspense>} />
       <Route path="/settings" element={<Suspense fallback={loading}><SettingsPage /></Suspense>} />
+      <Route path="/settings/connect" element={<Suspense fallback={loading}><ConnectionsPage /></Suspense>} />
       <Route path="/health" element={<Suspense fallback={loading}><HealthPage /></Suspense>} />
       <Route path="/kit" element={<Suspense fallback={loading}><KitPage /></Suspense>} />
       {/* Hidden in v2 (their data stays): old links and bookmarks land on Today. */}
