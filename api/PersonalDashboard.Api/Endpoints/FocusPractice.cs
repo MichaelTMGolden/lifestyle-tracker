@@ -45,7 +45,8 @@ public static class FocusPractice
         return Results.Ok(new { habitId, minutes, habit = await ApiEndpoints.HabitRowAsync(db, today, habitId) });
     }
 
-    public static async Task<IResult> LogAsync(AppDbContext db, int habitId, ManualFocusInput input, DateTimeOffset now, DateOnly today)
+    public static async Task<IResult> LogAsync(AppDbContext db, int habitId, ManualFocusInput input, DateTimeOffset now, DateOnly today,
+        Func<Task>? onApplied = null)
     {
         if (input.Minutes is < 1 or > 1440 || input.RequestId == Guid.Empty)
             return Results.BadRequest(new { message = "Enter 1 to 1440 minutes and a valid request ID." });
@@ -65,7 +66,10 @@ public static class FocusPractice
 
         var saved = await HabitWrites.AddMinutesAsync(db, habitId, today, input.Minutes, input.RequestId, today);
         if (saved == HabitWrites.Outcome.Applied)
+        {
             await RecordAsync(db, habitId, input.SkillGoalId, title, null, now, input.Minutes);
+            if (onApplied != null) await onApplied();
+        }
         await tx.CommitAsync();
         return Results.NoContent();
     }

@@ -50,6 +50,13 @@
 .wb-warnings p { padding:5px 0; }
 .wb-revision { margin: 0; padding: 5px var(--rite-3); font-size: 13px; color: var(--rite-accent-light); }
 .wb-empty { padding-block: 12px; }
+.wb-agent-finished { padding: 0 var(--rite-4); border-top: 1px solid var(--rite-border); }
+.wb-agent-finished summary { padding: 12px 0; font-size: 14px; cursor: pointer; }
+.wb-agent-finished ul { list-style: none; margin: 0; padding: 0 0 10px; }
+.wb-agent-finished li { padding: 6px 0; font-size: 14px; overflow-wrap: anywhere; }
+.wb-agent-finished small { display: block; color: var(--rite-muted); margin-top: 2px; }
+.wb-handoff { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-handoff small { display: block; font-size: 12px; color: var(--rite-muted); }
 .wb-section .td-error { margin-bottom: var(--rite-2); }
 .wb-section > div > .wb-actions { margin-bottom: 6px; }
 .wb-sidebar-feedback { margin-top: -15px; }

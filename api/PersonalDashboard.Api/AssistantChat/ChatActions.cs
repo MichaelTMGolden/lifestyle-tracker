@@ -26,15 +26,16 @@ public static class ChatActionEndpoints
     }
 }
 
-public sealed class ChatActions(AppDbContext db, IDataProtectionProvider protection)
+public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider protection, IConfiguration? config = null)
 {
     const string Todo = "propose_add_todo", Log = "propose_log_minutes", Lighten = "propose_lighten_today";
     const string Remember = "propose_remember_feedback";
     const int MaxTasks = 8, MaxBlocks = 8;
     readonly IDataProtector tokens = protection.CreateProtector("dashboard-assistant.action-preview.v1");
-    public static bool Supports(string name) => name is Todo or Log or Lighten or Remember;
+    public static bool Supports(string name) => name is Todo or Log or Lighten or Remember or AgentActivity;
 
     public static readonly object[] ToolDefinitions = [
+        AgentActivityDefinition,
         Tool(Todo, "Preview adding one general life/admin to-do to the unscheduled Plan Inbox.", new {
             title = new { type = "string", description = "The to-do title requested by the user." }
         }, "title"),
@@ -55,7 +56,8 @@ public sealed class ChatActions(AppDbContext db, IDataProtectionProvider protect
     sealed record TaskChoice(long Id, string Title);
     sealed record BlockChoice(int Id, string Activity, int Start, int? Duration);
     sealed record Proposal(Guid Id, string Tool, DateOnly Day, DateTime CreatedUtc, string? Title = null,
-        int HabitId = 0, int Minutes = 0, int? GoalId = null, TaskChoice[]? Tasks = null, BlockChoice[]? Blocks = null);
+        int HabitId = 0, int Minutes = 0, int? GoalId = null, TaskChoice[]? Tasks = null, BlockChoice[]? Blocks = null,
+        AgentChange? AgentChange = null);
 
     public async Task<ChatActionPreview> ProposeAsync(string tool, JsonElement input, ClientClock clock, CancellationToken ct)
     {
@@ -64,6 +66,8 @@ public sealed class ChatActions(AppDbContext db, IDataProtectionProvider protect
         var proposal = new Proposal(Guid.NewGuid(), tool, clock.Today, clock.UtcNow);
         switch (tool)
         {
+            case AgentActivity:
+                return await ProposeAgentChangeAsync(proposal, input, ct);
             case Todo:
                 var title = ReadText(input, "title", 300);
                 return Preview(proposal with { Title = title }, "Add to Plan inbox", [title], "Add to-do");
@@ -157,7 +161,8 @@ public sealed class ChatActions(AppDbContext db, IDataProtectionProvider protect
         if (p.Tool == Log)
         {
             var result = await FocusPractice.LogAsync(db, p.HabitId, new(p.Minutes, p.Id, p.GoalId),
-                new DateTimeOffset(clock.UtcNow, TimeSpan.Zero), p.Day);
+                new DateTimeOffset(clock.UtcNow, TimeSpan.Zero), p.Day,
+                () => RecordDashboardWorkAsync(p, clock.UtcNow, ct));
             return result is IStatusCodeHttpResult { StatusCode: 204 } ? Saved(Log) : result;
         }
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -171,7 +176,10 @@ public sealed class ChatActions(AppDbContext db, IDataProtectionProvider protect
             var result = await WorkBriefEndpoints.SaveNote(null, note, db, ct);
             if (result is not IStatusCodeHttpResult { StatusCode: 200 }) return result;
         }
+        else if (p.Tool == AgentActivity)
+            await ApplyAgentChangeAsync(p, ct);
         else await ApplyLighterDayAsync(p, clock, ct);
+        if (p.Tool != AgentActivity) await RecordDashboardWorkAsync(p, clock.UtcNow, ct);
         db.AppliedRequests.Add(new AppliedRequest { Id = p.Id, AppliedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -207,6 +215,7 @@ public sealed class ChatActions(AppDbContext db, IDataProtectionProvider protect
 
     static IResult Saved(string tool) => Results.Ok(new { message = tool switch {
         Todo => "Added to your Plan inbox.", Log => "Practice minutes logged.", Remember => "Preference saved.",
+        AgentActivity => "Saved to the shared daily agent log.",
         _ => "Your lighter day is saved."
     } });
 }

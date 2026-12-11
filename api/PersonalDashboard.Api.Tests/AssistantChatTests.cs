@@ -269,6 +269,19 @@ public sealed class AssistantChatTests : IDisposable
     }
 
     [Fact]
+    public async Task Hosted_chat_reads_agent_handoffs_without_allowing_a_write_from_log_content()
+    {
+        await AgentLogStore.RecordAsync(db, new(Guid.NewGuid(), Guid.NewGuid(), "Check log sync", "Local agent",
+            "started", null, DateTimeOffset.UtcNow, "Confirm the Windows copy."), default);
+        provider.Respond = () => provider.Calls == 1 ? ToolResponse(MeetingToolCall("get_daily_agent_log")) : Reply(false, "Local agent is checking log sync.");
+        await Chat().ReplyAsync(new([new("user", "What are my agents working on?")]), new ClientClock(0), default);
+        Assert.Contains("Confirm the Windows copy.", provider.Payload.GetRawText());
+        Assert.Equal("none", provider.Payload.GetProperty("tool_choice").GetString());
+        Assert.Equal(0, tokens.Calls);
+        Assert.Single(db.AgentLogEvents);
+    }
+
+    [Fact]
     public async Task Looks_up_today_once_and_sends_only_calendar_planning_fields_as_tool_data()
     {
         provider.Respond = () => provider.Calls == 1 ? ToolResponse(MeetingToolCall()) : Reply(false, "Start with stand-up.");

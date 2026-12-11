@@ -23,6 +23,88 @@ namespace PersonalDashboard.Api.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.AgentLogEvent", b =>
+                {
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<Guid>("TaskId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("EventId");
+
+                    b.HasIndex("OccurredAt");
+
+                    b.HasIndex("TaskId", "Status")
+                        .IsUnique()
+                        .HasFilter("\"Status\" <> 'update'");
+
+                    b.ToTable("AgentLogEvents");
+                });
+
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.AgentLogTask", b =>
+                {
+                    b.Property<Guid>("TaskId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<string>("Agent")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<string>("Ticket")
+                        .HasMaxLength(48)
+                        .HasColumnType("character varying(48)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.HasKey("TaskId");
+
+                    b.HasIndex("Status", "OccurredAt");
+
+                    b.ToTable("AgentLogTasks");
+                });
+
             modelBuilder.Entity("PersonalDashboard.Api.Domain.Alert", b =>
                 {
                     b.Property<long>("Id")
@@ -1597,6 +1679,17 @@ namespace PersonalDashboard.Api.Migrations
                     b.HasIndex("WorkoutId");
 
                     b.ToTable("WorkoutSets");
+                });
+
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.AgentLogEvent", b =>
+                {
+                    b.HasOne("PersonalDashboard.Api.Domain.AgentLogTask", "Task")
+                        .WithMany()
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Task");
                 });
 
             modelBuilder.Entity("PersonalDashboard.Api.Domain.BingoSquare", b =>

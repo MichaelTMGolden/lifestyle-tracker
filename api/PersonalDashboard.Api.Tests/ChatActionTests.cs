@@ -19,6 +19,42 @@ public class ChatActionTests
     static ChatActions Service(AppDbContext db) => new(db, new EphemeralDataProtectionProvider());
     static int? Status(IResult result) => ((IStatusCodeHttpResult)result).StatusCode;
 
+    [Fact]
+    public async Task Hosted_agent_can_start_handoff_and_finish_one_shared_task_with_confirmed_replays()
+    {
+        await using var db = Db();
+        var actions = Service(db);
+        const string title = "Check the shared daily file";
+        async Task Record(string status, string task, string note)
+        {
+            var input = JsonSerializer.SerializeToElement(new { status, task, note, ticket = (string?)null });
+            var preview = await actions.ProposeAsync("propose_agent_log_entry", input, Clock, default);
+            Assert.Equal(200, Status(await actions.ConfirmAsync(preview.Token, Clock, default)));
+            Assert.Equal(200, Status(await actions.ConfirmAsync(preview.Token, Clock, default)));
+        }
+        await Record("started", title, "Check the new entry from the PC.");
+        await Record("update", title, "The new entry is visible.");
+        var taskId = db.AgentLogEvents.Select(e => e.TaskId).Distinct().Single();
+        await Record("finished", taskId.ToString(), "Both ends verified.");
+        Assert.Equal(3, db.AgentLogEvents.Count());
+        Assert.All(db.AgentLogEvents, e => Assert.Equal("Dashboard assistant", e.Actor));
+    }
+
+    [Fact]
+    public async Task Confirmed_dashboard_action_logs_its_lifecycle_once_without_the_private_todo_text()
+    {
+        await using var db = Db();
+        var config = new Microsoft.Extensions.Configuration.ConfigurationManager();
+        config["AGENT_LOG_KEY_SHA256"] = new string('a', 64);
+        var actions = new ChatActions(db, new EphemeralDataProtectionProvider(), config);
+        var preview = await actions.ProposeAsync("propose_add_todo", JsonSerializer.SerializeToElement(new { title = "A confidential reminder" }), Clock, default);
+        Assert.Empty(db.AgentLogEvents);
+        await actions.ConfirmAsync(preview.Token, Clock, default);
+        await actions.ConfirmAsync(preview.Token, Clock, default);
+        Assert.Equal(2, db.AgentLogEvents.Count());
+        Assert.DoesNotContain("confidential", Assert.Single(db.AgentLogTasks).Title);
+    }
+
     [Theory]
     [InlineData("propose_add_todo", "title", "Clean email")]
     [InlineData("propose_remember_feedback", "text", "Allow 15 minutes between meetings")]
