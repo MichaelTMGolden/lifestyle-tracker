@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -21,7 +22,11 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
     public static DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, WorkCalendar.Dublin).DateTime);
     public bool Configured => !string.IsNullOrWhiteSpace(OpenAiDashboard.ApiKey(config));
 
-    public async Task<WorkBriefResult> GenerateAsync(IReadOnlyList<BriefFeedbackInput> feedback, CancellationToken ct)
+    public async Task<WorkBriefResult> GenerateAsync(IReadOnlyList<BriefFeedbackInput> feedback, CancellationToken ct) =>
+        (await GenerateOrReuseAsync(feedback, null, null, ct)).Result;
+
+    public async Task<(WorkBriefResult Result, string? Fingerprint)> GenerateOrReuseAsync(
+        IReadOnlyList<BriefFeedbackInput> feedback, WorkBriefResult? previous, string? previousFingerprint, CancellationToken ct)
     {
         if (!Configured)
             throw new WorkBriefException("Set OPENAI_API_KEY on the dashboard server to generate a work brief.", 503);
@@ -38,6 +43,7 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
         var evidence = new List<BriefEvidence>();
         var sourcesRead = new List<string>();
         int? calendarEventCount = null;
+        IReadOnlyList<WorkMeeting> meetings = [];
         var calendarPartial = false;
         var unavailableStatus = 409;
 
@@ -49,6 +55,7 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
                 if (source == "calendar")
                 {
                     var calendar = await WorkCalendar.ReadDayAsync(client, token, day, ct, config);
+                    meetings = calendar.Meetings;
                     calendarEventCount = calendar.Meetings.Count;
                     calendarPartial = calendar.IsPartial;
                     if (calendarPartial) warnings.Add("Only part of today’s work calendar could be checked.");
@@ -77,11 +84,23 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
         foreach (var provider in referenced.Select(t => t.Reference.Contains('#') ? "GitHub" : "Jira").Distinct())
             if (!sourcesRead.Contains(provider)) sourcesRead.Add(provider);
         if (sourcesRead.Count == 0) throw new WorkBriefException(string.Join(" ", warnings), unavailableStatus);
-        if (evidence.Count == 0) return new(day, null, [], [], warnings, calendarEventCount);
+        if (evidence.Count == 0) return (new(day, null, [], [], warnings, calendarEventCount), null);
 
         var context = new { date = day, localNow, timeZone = WorkCalendar.Dublin.Id, sourcesRead, calendarPartial,
             feedback, evidence, trackerReferencesBySource = trackers.SourceReferences };
         var model = OpenAiDashboard.Model(config);
+        // A meeting becoming imminent, starting or ending can change the next work block
+        // even when the provider returns exactly the same event records.
+        var fingerprintInput = new {
+            day, model, SystemPrompt, feedback, calendarPartial, sourcesRead = sourcesRead.Order(),
+            warnings = warnings.Order(), meetingPhases = meetings.OrderBy(m => m.Id).Select(m => MeetingPhase(m, now)),
+            dayPart = localNow.Hour < 12 ? "morning" : localNow.Hour < 17 ? "afternoon" : "evening",
+            evidence = evidence.OrderBy(e => e.Key).Select(e => new { e.Key, e.Excerpt, e.Link, e.TrackerHints,
+                references = trackers.SourceReferences.GetValueOrDefault(e.Key)?.Order() }),
+        };
+        var fingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(fingerprintInput, Json)));
+        if (previous?.Day == day && fingerprint == previousFingerprint)
+            return (previous, fingerprint);
         using var request = OpenAiDashboard.Request(config, new {
             model, store = false, max_completion_tokens = 3600,
             messages = new[] {
@@ -117,15 +136,15 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
             if (items.GetArrayLength() > MaxItems)
                 throw new InvalidModelOutput("OpenAI exceeded the brief item limit.");
             parsingFailure = "The generated brief could not be matched to its source records.";
-            return Assemble(items.EnumerateArray(), evidence, feedback, trackers, day, warnings) with { CalendarEventCount = calendarEventCount };
+            return (Assemble(items.EnumerateArray(), evidence, feedback, trackers, day, warnings) with { CalendarEventCount = calendarEventCount }, fingerprint);
         }
         catch (InvalidModelOutput ex)
         {
-            return VerifiedOnly(ex.Message);
+            return (VerifiedOnly(ex.Message), null);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {
-            return VerifiedOnly(parsingFailure);
+            return (VerifiedOnly(parsingFailure), null);
         }
         catch (Exception ex) when (WorkBriefSources.IsReadFailure(ex, ct))
         {
@@ -140,6 +159,16 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
             warnings.Add("Partial brief. " + diagnostic + " Showing verified tracker work only.");
             return partial with { CalendarEventCount = calendarEventCount };
         }
+    }
+
+    private static string MeetingPhase(WorkMeeting meeting, DateTimeOffset now)
+    {
+        if (meeting.AllDay) return "all-day";
+        var start = DateTimeOffset.Parse(meeting.Start, System.Globalization.CultureInfo.InvariantCulture);
+        if (now < start.AddMinutes(-30)) return "upcoming";
+        if (now < start) return "soon";
+        return meeting.End != null && now >= DateTimeOffset.Parse(meeting.End, System.Globalization.CultureInfo.InvariantCulture)
+            ? "ended" : "started";
     }
 
     private static WorkBriefResult Assemble(IEnumerable<JsonElement> items, List<BriefEvidence> evidence,
@@ -184,10 +213,19 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
             }
             if (category == "in_progress" && verified.Count > 0 && ids.All(id => available[id].Provider is "GitHub" or "Jira"))
                 continue; // An open, assigned ticket alone supplies no evidence that someone started it.
+            var references = trackers.ActionReferences(verified, title, reason, ids.Select(id => available[id]));
+            if (category == "action" && references.Length > 0 && verified.Count == 0)
+            {
+                if (!warnings.Contains(BriefActionStatus.Unverified)) warnings.Add(BriefActionStatus.Unverified);
+                continue;
+            }
             // Same evidence produces the same key across runs, even if the wording or source order changes.
             var key = ids.Min(StringComparer.Ordinal)!;
             if (ids.Any(handled.Contains) || !used.Add(key)) continue;
-            var item = new BriefItem(key, title, reason, ids.Select(id => available[id].Link).ToList());
+            var item = new BriefItem(key, title, reason, ids.Select(id => available[id].Link).ToList())
+            {
+                TrackerReferences = references,
+            };
             var destination = category switch { "action" => actions, "in_progress" => inProgress, _ => waiting };
             destination.Add(item);
         }
@@ -242,7 +280,8 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
         For sources, copy only the opaque wb_ key from the top level of the relevant evidence record.
         Ticket references, PR numbers, and titles belong in the text of the brief and are invalid as source keys.
         Use the calendar titles to identify upcoming meetings, and plan the first work block around busy meetings
-        that are ongoing or upcoming at localNow. Respect tentative and free entries. For all-day entries end is exclusive.
+        that are ongoing or upcoming at localNow. Write specific times as Dublin clock times so the saved brief
+        remains clear later in the day. Respect tentative and free entries. For all-day entries end is exclusive.
         A null end means the end time is unknown. Do not assume a duration or promise a free block after it.
         A meeting can support a suggestion to attend or prepare, but its title alone does not establish a task,
         deadline or deliverable. Only sources in sourcesRead were checked. A missing or partial calendar cannot

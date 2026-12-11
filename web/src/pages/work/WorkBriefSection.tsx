@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useOutletContext } from 'react-router-dom'
-import { dateKey } from '../../dailyPlanning'
 import { Button, Card, Icon, SectionHead, Tabs } from '../../ui'
-import { useWorkSetup, workBriefApi, workResultKey, workSourceNames, workSources, workTrackers, type BriefItem, type OpenFeedback } from '../../workBrief'
+import { workBriefApi, workResultKey, type BriefItem, type OpenFeedback } from '../../workBrief'
+import { briefDate, briefTimestamp, dublinDay, nextBriefRead } from './briefDates'
+import { PersonalBriefSection } from './PersonalBriefSection'
 import './workBrief.css'
 
 const emptyListText = {
@@ -27,41 +28,48 @@ function FollowUp({ item, onFeedback }: { item: BriefItem; onFeedback: () => voi
 
 export function WorkBriefSection() {
   const { openFeedback, feedbackRevision } = useOutletContext<{ openFeedback: OpenFeedback; feedbackRevision: number }>()
-  const setup = useWorkSetup()
+  const cache = useQueryClient()
   const [expanded, setExpanded] = useState(true)
   const [selectedList, setList] = useState<BriefList | null>(null)
-  const readySources = [
-    ...workSources.filter(s => setup.data?.connections[s]?.connected && setup.data.connections[s].configured),
-    ...workTrackers.filter(tracker => setup.data?.trackerSetup?.[tracker]),
-  ]
-  const canGenerate = !!setup.data?.assistantConfigured && readySources.length > 0 && !setup.isError
-  // This read is billable. Only the user's Generate / Refresh action may start it.
-  // Results live in memory and never enter the offline Today bundle.
-  const brief = useQuery({ queryKey: [...workResultKey, dateKey(), ...readySources],
-    queryFn: async () => ({ ...await workBriefApi.generate(), feedbackRevision }),
-    enabled: false, retry: false, gcTime: 30 * 60_000, networkMode: 'always' })
-  const data = canGenerate ? brief.data : undefined
+  const [appliedFeedback, setAppliedFeedback] = useState(feedbackRevision)
+  const brief = useQuery({ queryKey: workResultKey, queryFn: ({ signal }) => workBriefApi.latest(signal),
+    refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchInterval: query => nextBriefRead(query.state.data?.refreshedAt),
+    retry: false, gcTime: 30 * 60_000, networkMode: 'always' })
+  const refresh = useMutation({
+    mutationFn: workBriefApi.generate,
+    onMutate: () => feedbackRevision,
+    retry: false, networkMode: 'always',
+    onSuccess: async (result, _variables, revision) => {
+      await cache.cancelQueries({ queryKey: workResultKey })
+      cache.setQueryData(workResultKey, result)
+      setAppliedFeedback(revision)
+    },
+  })
+  const data = brief.data
   const progressCount = data?.inProgress?.length ?? 0
   const list = selectedList ?? (!data?.owe.length && progressCount > 0 ? 'inProgress' : 'owe')
   const visibleItems = data?.[list] ?? []
-  const generate = () => { setExpanded(true); void brief.refetch({ cancelRefetch: false }) }
-  const connectLink = <Link className="wb-link" to="/settings/connect#work-brief">Work connections →</Link>
+  const stale = data && data.day !== dublinDay()
+  const generate = () => { setExpanded(true); refresh.mutate() }
   return <section className="wb-section" aria-labelledby="wb-title">
     <SectionHead id="wb-title" title={<button type="button" className="wb-heading" aria-expanded={expanded} aria-controls="wb-body"
-      onClick={() => setExpanded(!expanded)}>Work brief <Icon name="chevron" size={15}/></button>} aside={<div className="wb-actions"><span className="td-hint">{readySources.map(s => workSourceNames[s]).join(' · ')}</span>
+      onClick={() => setExpanded(!expanded)}>Daily brief <Icon name="chevron" size={15}/></button>} aside={<div className="wb-actions">
+        <Button size="sm" variant="ghost" disabled={refresh.isPending} onClick={generate}>{refresh.isPending ? 'Refreshing…' : 'Refresh brief'}</Button>
         <button type="button" className="wb-mobile-feedback" aria-label="Give assistant feedback" aria-haspopup="dialog" onClick={() => openFeedback()}><Icon name="feedback" size={17}/></button></div>}/>
-    {!expanded && <button className="wb-compact" onClick={() => setExpanded(true)}>{data?.first?.title ?? 'Open work brief'}
-      {data && <small>{data.owe.length} follow-ups · {data.waiting.length} waiting{progressCount > 0 && ` · ${progressCount} in progress`}</small>}</button>}
+    {!expanded && <button className="wb-compact" onClick={() => setExpanded(true)}>{data?.first?.title ?? 'Open daily brief'}
+      {data?.refreshedAt && <small>Last saved {briefTimestamp(data.refreshedAt)}</small>}</button>}
     <div id="wb-body" hidden={!expanded}>
-      {setup.isPending ? <p className="td-hint" role="status">Checking work connections…</p> :
-        setup.isError ? <div className="wb-actions"><p className="td-error" role="alert">{setup.error.message}</p><Button size="sm" onClick={() => void setup.refetch()}>Retry</Button></div> :
-        !canGenerate ? <Card as="div"><p className="wb-note">{!readySources.length ? 'Set up a work source in Settings to generate a brief.' : 'Your work sources are configured. Check the OpenAI setup to generate a brief.'}</p>{connectLink}</Card> :
-        <>
-          {readySources.length < workSources.length + (setup.data.trackerSetup ? workTrackers.length : 0) && <div className="wb-actions">{connectLink}</div>}
-          {brief.error && <p className="td-error" role="alert">{brief.error.message}{data && ' Showing the previous brief.'}</p>}
-          {!data ? <Card as="div"><p className="wb-note">Plan your next work block around your meetings and follow-ups from connected sources.</p>
-            <div><Button size="sm" variant="primary" icon="review" disabled={brief.isFetching} onClick={generate}>{brief.isFetching ? 'Generating…' : 'Generate work brief'}</Button></div></Card> :
+      {brief.error && <div className="wb-actions"><p className="td-error" role="alert">{brief.error.message}{data && ' Showing the last saved brief.'}</p><Button size="sm" variant="quiet" onClick={() => void brief.refetch()}>Retry loading</Button></div>}
+      {refresh.error && <p className="td-error" role="alert">{refresh.error.message}{data && ' Showing the last saved brief.'}</p>}
+      {!data && brief.isPending && <p className="td-hint" role="status">Loading the daily brief…</p>}
+      {!data && brief.isSuccess && <Card as="div"><p className="wb-note">Your daily brief runs at 8 am Dublin time, including weekends. Choose Refresh brief to prepare it now.</p></Card>}
+      {data &&
             <div className="wb-card">
+              <p className="wb-saved-time">{stale ? `Last saved brief · ${briefDate(data.day)}` : 'Today’s brief'}
+                <span>Daily at 8 am Dublin time</span>
+                {data.refreshedAt && <span>Updated <time dateTime={data.refreshedAt}>{briefTimestamp(data.refreshedAt)}</time></span>}
+              </p>
+              {data.personal && <PersonalBriefSection data={data.personal} day={data.day}/>}
               <div className="wb-lead" key={data.first?.key ?? 'empty'}>
                 <span className="wb-kicker"><Icon name="plan" size={15}/>First work block</span>
                 <h3>{data.first?.title ?? 'No new work block suggested'}</h3>
@@ -70,7 +78,7 @@ export function WorkBriefSection() {
                   <Button size="sm" variant="quiet" onClick={() => openFeedback({ item: data.first!, day: data.day })}>Feedback</Button>
                 </div></>}
               </div>
-              {data.calendarEventCount != null && <p className="td-hint">Read {data.calendarEventCount} work calendar {data.calendarEventCount === 1 ? 'event' : 'events'} for today.</p>}
+              {data.calendarEventCount != null && <p className="wb-work-calendar td-hint">Read {data.calendarEventCount} work calendar {data.calendarEventCount === 1 ? 'event' : 'events'} for {stale ? briefDate(data.day) : 'today'}.</p>}
               <div className="wb-followups"><Tabs<BriefList> label="Work brief list" value={list} onChange={setList}
                 options={[
                   { value: 'owe', label: 'You owe · ' + data.owe.length },
@@ -81,11 +89,10 @@ export function WorkBriefSection() {
                   <p className="td-hint wb-empty">{emptyListText[list]}</p>}
               </div>
               {data.warnings.length > 0 && <div className="wb-warnings" role="status">{data.warnings.map(note => <p key={note}>{note}</p>)}</div>}
-              {data.feedbackRevision !== feedbackRevision && <p className="wb-revision" role="status">Feedback changed. Refresh this brief to apply it.</p>}
-              <div className="wb-toolbar"><Button size="sm" variant="quiet" disabled={brief.isFetching} onClick={generate}>{brief.isFetching ? 'Refreshing…' : 'Refresh brief'}</Button>
-                <Button size="sm" variant="quiet" onClick={() => openFeedback({day:data.day})}>Give feedback</Button></div>
+              {appliedFeedback !== feedbackRevision && <p className="wb-revision" role="status">Feedback changed. Refresh this brief to apply it.</p>}
+              <div className="wb-toolbar"><Button size="sm" variant="quiet" onClick={() => openFeedback({day:data.day})}>Give feedback</Button>
+                <Link className="wb-link" to="/settings/connect#work-brief">Work connections →</Link></div>
             </div>}
-        </>}
     </div>
   </section>
 }

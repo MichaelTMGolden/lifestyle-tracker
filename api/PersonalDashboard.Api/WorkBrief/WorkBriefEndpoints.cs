@@ -8,9 +8,6 @@ public sealed record FeedbackRequest(string? Scope, string? Target, string? Item
 
 public static class WorkBriefEndpoints
 {
-    // The dashboard has one owner. Ignore overlapping generation requests from their tabs.
-    private static readonly SemaphoreSlim Generation = new(1, 1);
-
     public static void MapWorkBrief(this RouteGroupBuilder api)
     {
         var brief = api.MapGroup("/work-brief");
@@ -22,6 +19,16 @@ public static class WorkBriefEndpoints
             }
         }));
         brief.MapPost("/generate", Generate);
+        brief.MapGet("/latest", async (DailyBriefRefresh refresh, IHttpClientFactory clients,
+            IConfiguration config, CancellationToken ct) =>
+        {
+            var saved = await refresh.LatestAsync(ct);
+            if (saved == null) return Results.NoContent();
+            var result = saved.Brief;
+            if (result.Day == WorkBriefGenerator.Today)
+                result = await BriefActionStatus.RecheckAsync(result, clients, config, ct);
+            return Results.Ok(result);
+        });
         brief.MapGet("/feedback", async (AppDbContext db, CancellationToken ct) =>
             Results.Ok(await db.WorkBriefNotes.AsNoTracking().OrderByDescending(n => n.UpdatedAt)
                 .ThenByDescending(n => n.Id).ToListAsync(ct)));
@@ -36,21 +43,16 @@ public static class WorkBriefEndpoints
         });
     }
 
-    private static async Task<IResult> Generate(WorkBriefGenerator generator, AppDbContext db, CancellationToken ct)
+    private static async Task<IResult> Generate(DailyBriefRefresh refresh, CancellationToken ct)
     {
-        if (!await Generation.WaitAsync(0, ct))
-            return Results.Conflict(new {error = "A work brief is already being generated."});
         try
         {
-            var feedback = await ActiveFeedback(db, WorkBriefGenerator.Today).ToListAsync(ct);
-            var brief = await generator.GenerateAsync(feedback, ct);
-            return Results.Ok(brief);
+            return Results.Ok(await refresh.RefreshAsync(scheduled: false, ct));
         }
         catch (WorkBriefException e)
         {
             return Results.Json(new {error = e.Message}, statusCode: e.StatusCode);
         }
-        finally { Generation.Release(); }
     }
 
     internal static IQueryable<BriefFeedbackInput> ActiveFeedback(AppDbContext db, DateOnly day) =>

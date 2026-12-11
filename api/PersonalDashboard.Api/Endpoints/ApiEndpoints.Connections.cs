@@ -55,7 +55,7 @@ public static partial class ApiEndpoints
     }
 
     // --- Google Calendar feed list (stored encrypted as JSON in AppSecret) ---
-    private static async Task<List<GoogleFeed>> LoadGoogleFeedsAsync(AppDbContext db)
+    internal static async Task<List<GoogleFeed>> LoadGoogleFeedsAsync(AppDbContext db)
     {
         var raw = await GetSecretAsync(db, "google.calendars");
         if (raw is not null)
