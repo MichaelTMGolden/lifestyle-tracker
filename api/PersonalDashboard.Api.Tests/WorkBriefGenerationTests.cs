@@ -16,7 +16,9 @@ public class WorkBriefGenerationTests
         var providers = new Providers();
         var first = await providers.Reread([], null, null);
         Assert.NotNull(first.Fingerprint);
-        var repeat = await providers.Reread([], first.Result, first.Fingerprint);
+        const string previousFailure = "A Slack message link could not be verified. The question will be checked again.";
+        var repeat = await providers.Reread([], first.Result with { Warnings = [.. first.Result.Warnings, previousFailure] }, first.Fingerprint);
+        Assert.DoesNotContain(previousFailure, repeat.Result.Warnings);
         Assert.Equal(1, providers.OpenAiCalls);
         Assert.Equal(first.Fingerprint, repeat.Fingerprint);
 
