@@ -20,10 +20,13 @@ export type SkillGoal = {
 type GoalInput = { title: string; note: string | null; habitId?: number } & Partial<GoalPlan>
 export const SKILL_GOALS_CHANGED = 'pd:skill-goals-changed'
 
+export function notifySkillGoalsChanged() {
+  try { localStorage.setItem(SKILL_GOALS_CHANGED, newRequestId()) } catch { /* storage unavailable */ }
+}
+
 async function write<T>(method: string, url: string, body?: unknown) {
   const result = await send<T>(method, url, body)
-  // Invalidate other dashboard tabs only after the server commits the write.
-  try { localStorage.setItem(SKILL_GOALS_CHANGED, newRequestId()) } catch { /* storage unavailable */ }
+  notifySkillGoalsChanged()
   return result
 }
 

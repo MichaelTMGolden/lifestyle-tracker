@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { get, send } from '../api'
+import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query'
+import { get, send, type ApiError } from '../api'
 import { useTimer } from '../timer/useTimer'
 import { oweDetailKey, workBriefApi, workFeedbackKey, workResultKey, type BriefItem } from '../workBrief'
 import { Button, Icon, Sheet } from '../ui'
 import { workCitations } from './workCitations'
 import { OweItemContext, SuggestedPromise } from './OweItemContext'
 import { acceptsSuggestedPromise, trackedSuggestion } from './promiseSuggestion'
+import { FocusGoalContext } from './FocusGoalContext'
+import { focusGoalKey, focusGoalScope, getFocusGoals, refreshFocusGoals, type FocusGoalScope } from './focusGoalChat'
 import './DashboardChat.css'
 
 type Preview = { kind: string; token: string; title: string; details: string[]; confirmLabel: string }
@@ -28,8 +30,8 @@ export function AssistantLauncher({ onOpen }: { onOpen: () => void }) {
   </button>
 }
 
-export function DashboardChat({ open, oweItemKey, onClose, onFeedbackSaved }: {
-  open: boolean; oweItemKey?: string; onClose: () => void; onFeedbackSaved: () => void
+export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedbackSaved }: {
+  open: boolean; oweItemKey?: string; goalHabitId?: number; onClose: () => void; onFeedbackSaved: () => void
 }) {
   const queryClient = useQueryClient()
   const { notifyChange } = useTimer()
@@ -41,7 +43,8 @@ export function DashboardChat({ open, oweItemKey, onClose, onFeedbackSaved }: {
   const [actionError, setActionError] = useState('')
   const actionInFlight = useRef(false)
   const activeRequest = useRef<AbortController | null>(null)
-  const submitted = useRef<{ content: string; id: string } | null>(null)
+  const submitted = useRef<{ content: string; id: string; focusGoal?: FocusGoalScope } | null>(null)
+  const draftScope = useRef<FocusGoalScope | undefined>(undefined)
   const log = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const status = useQuery({
@@ -51,18 +54,22 @@ export function DashboardChat({ open, oweItemKey, onClose, onFeedbackSaved }: {
   const ready = !status.isError && status.data?.configured && status.data.capabilities.includes('chat')
   const detail = useQuery({ queryKey: oweDetailKey(oweItemKey ?? ''), enabled: !!oweItemKey && open, staleTime: 0, retry: false,
     networkMode: 'always', queryFn: ({ signal }) => workBriefApi.oweDetail(oweItemKey!, signal) })
+  const goalDetail = useQuery({ queryKey: focusGoalKey(goalHabitId ?? 0), enabled: goalHabitId != null && open,
+    staleTime: 0, retry: false, networkMode: 'always', queryFn: ({ signal }) => getFocusGoals(goalHabitId!, signal) })
+  const canChat = ready && (goalHabitId == null || goalDetail.isSuccess)
+  const changingGoal = useIsMutating({ mutationKey: focusGoalKey(goalHabitId ?? 0) }) > 0
   const content = draft.trim()
   const total = history.reduce((length, message) => length + historyText(message).length, content.length)
   const chatFull = history.length + 1 > messageLimit || total > historyLimit
-  const canSend = ready && content.length > 0 && content.length <= userLimit && !chatFull && !pending && !savingAction
+  const canSend = canChat && !changingGoal && content.length > 0 && content.length <= userLimit && !chatFull && !pending && !savingAction
 
   useEffect(() => () => activeRequest.current?.abort(), [])
   useEffect(() => {
     if (open && ready && window.matchMedia('(pointer: fine)').matches) input.current?.focus({ preventScroll: true })
   }, [open, ready])
   useEffect(() => {
-    if (open && log.current) log.current.scrollTop = oweItemKey && history.length === 0 && !pending ? 0 : log.current.scrollHeight
-  }, [open, history, pending, error, oweItemKey])
+    if (open && log.current) log.current.scrollTop = (oweItemKey || goalHabitId) && history.length === 0 && !pending ? 0 : log.current.scrollHeight
+  }, [open, history, pending, error, oweItemKey, goalHabitId])
 
   function reflectChange(kind: string) {
     void queryClient.invalidateQueries({ queryKey: ['work-brief-agent-log-revision'] })
@@ -78,6 +85,7 @@ export function DashboardChat({ open, oweItemKey, onClose, onFeedbackSaved }: {
       void queryClient.invalidateQueries({ queryKey: workResultKey })
       if (oweItemKey) void queryClient.invalidateQueries({ queryKey: oweDetailKey(oweItemKey) })
     }
+    if (goalHabitId && ['step_done', 'backlog_add', 'switch_focus'].includes(kind)) void refreshFocusGoals(queryClient, goalHabitId, true)
   }
 
   async function submit() {
@@ -99,21 +107,28 @@ export function DashboardChat({ open, oweItemKey, onClose, onFeedbackSaved }: {
     setError('')
     setActionError('')
     try {
-      if (submitted.current?.content !== content) submitted.current = { content, id: crypto.randomUUID() }
+      if (submitted.current?.content !== content) submitted.current = { content, id: crypto.randomUUID(),
+        focusGoal: draftScope.current ?? (goalDetail.data ? focusGoalScope(goalDetail.data) : undefined) }
       const { reply, action, appliedKind, suggestedPromise } = await send<{
         reply: string; action?: Preview; appliedKind?: string; suggestedPromise?: string
       }>(
-        'POST', endpoint + '/chat', { messages, requestId: submitted.current.id, oweItemKey }, {
+        'POST', endpoint + '/chat', { messages, requestId: submitted.current.id, oweItemKey, focusGoal: submitted.current.focusGoal }, {
         cache: 'no-store', headers: { 'X-Dashboard-Action': '1' }, signal: request.signal,
       })
       if (typeof reply !== 'string' || !reply.trim()) throw new Error('The assistant returned an empty reply.')
       submitted.current = null
+      draftScope.current = undefined
       if (appliedKind) reflectChange(appliedKind)
+      else if (goalHabitId) void goalDetail.refetch()
       setHistory(previous => [...previous.map(m => m.action && !m.outcome ? { ...m, outcome: 'Superseded.' } : m),
         message, { role: 'assistant', content: reply, action, suggestedPromise }])
       setDraft('')
     } catch (e) {
       if (!request.signal.aborted) setError(e instanceof Error ? e.message : 'Please try again.')
+      if (goalHabitId && [404, 409].includes((e as ApiError).status)) {
+        submitted.current = null; draftScope.current = undefined
+        void refreshFocusGoals(queryClient, goalHabitId)
+      }
     } finally {
       activeRequest.current = null
       setPending(null)
@@ -146,6 +161,7 @@ export function DashboardChat({ open, oweItemKey, onClose, onFeedbackSaved }: {
   function newChat() {
     if (activeRequest.current || actionInFlight.current) return
     submitted.current = null
+    draftScope.current = undefined
     setHistory([])
     setError('')
     setActionError('')
@@ -153,11 +169,12 @@ export function DashboardChat({ open, oweItemKey, onClose, onFeedbackSaved }: {
   }
 
   // Focus mode makes the app root inert. Its launcher opens this same dialog in the top layer.
-  return createPortal(<Sheet open={open} onClose={onClose} title="Dashboard assistant"
-    labelledBy={oweItemKey ? 'assistant-item-chat-title' : 'assistant-chat-title'} className={'assistant-panel' + (oweItemKey ? ' assistant-panel--item' : '')}>
+  return createPortal(<Sheet open={open} onClose={onClose} title={goalHabitId ? 'Goal chat' : 'Dashboard assistant'}
+    labelledBy={goalHabitId ? 'assistant-goal-chat-title' : oweItemKey ? 'assistant-item-chat-title' : 'assistant-chat-title'} className={'assistant-panel' + (oweItemKey || goalHabitId ? ' assistant-panel--item' : '')}>
     <div ref={log} className="assistant-log" role="log" aria-label="Conversation">
       {oweItemKey && <OweItemContext itemKey={oweItemKey} detail={detail} />}
-      {!oweItemKey && ready && !history.length && !pending && <p className="assistant-intro">
+      {goalHabitId != null && <FocusGoalContext details={goalDetail} chatBusy={!!pending || savingAction} />}
+      {!oweItemKey && !goalHabitId && ready && !history.length && !pending && <p className="assistant-intro">
         Ask “What should I do next?”, check your practice time, or see what your agents are working on.
       </p>}
       {history.map((message, index) => <div key={index}>
@@ -196,8 +213,12 @@ export function DashboardChat({ open, oweItemKey, onClose, onFeedbackSaved }: {
       {content.length > userLimit ? <p role="status" className="assistant-limit">Shorten your message to 4,000 characters.</p>
         : chatFull && <p role="status" className="assistant-limit">This conversation is full. Start a new chat to continue with your draft.</p>}
       <span className="ui-sr-only" id="assistant-compose-help">Press Enter to send or Shift and Enter for a new line.</span>
-      <textarea ref={input} aria-label="Message" aria-describedby="assistant-compose-help" value={pending ? '' : draft} rows={2} placeholder="Message the assistant…"
-        disabled={!ready} readOnly={!!pending} onChange={event => { setDraft(event.target.value); setError('') }}
+      <textarea ref={input} aria-label="Message" aria-describedby="assistant-compose-help" value={pending ? '' : draft} rows={2} placeholder={goalHabitId ? 'Ask about this habit’s goals…' : 'Message the assistant…'}
+        disabled={!canChat} readOnly={!!pending} onChange={event => {
+          if (!event.target.value.trim()) draftScope.current = undefined
+          else if (!draftScope.current && goalDetail.data) draftScope.current = focusGoalScope(goalDetail.data)
+          setDraft(event.target.value); setError('')
+        }}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault()
@@ -205,7 +226,7 @@ export function DashboardChat({ open, oweItemKey, onClose, onFeedbackSaved }: {
           }
         }} />
       <div className="assistant-actions">
-        <Button variant="quiet" disabled={!history.length || !!pending || savingAction} onClick={newChat}>{oweItemKey ? 'Clear chat' : 'New chat'}</Button>
+        <Button variant="quiet" disabled={!history.length || !!pending || savingAction} onClick={newChat}>{oweItemKey || goalHabitId ? 'Clear chat' : 'New chat'}</Button>
         <Button type="submit" variant="primary" disabled={!canSend}>{error ? 'Try again' : 'Send'}</Button>
       </div>
     </form>

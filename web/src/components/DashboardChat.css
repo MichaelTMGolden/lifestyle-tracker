@@ -55,6 +55,19 @@
 .assistant-message a { color: var(--rite-accent-light); text-decoration: underline; text-underline-offset: 2px; }
 .assistant-message--user > p { background: var(--rite-tint-strong); }
 .assistant-panel--item .assistant-log { height:min(55dvh, 430px); }
+.goal-chat-context { display:grid; gap:var(--rite-3); font:400 14px/1.45 var(--font-body); overflow-wrap:anywhere; }
+.goal-chat-context:not(:last-child) { padding-bottom:var(--rite-3); margin-bottom:var(--rite-3); border-bottom:1px solid var(--rite-border); }
+.goal-chat-context small, .goal-chat-meta, .goal-chat-disclosure { color:var(--rite-muted); font-size:12px; }
+.goal-chat-context h3 { margin:2px 0 0; font:600 17px/1.35 var(--font-body); }
+.goal-chat-context p { margin:0; }
+.goal-chat-steps, .goal-chat-form { display:grid; gap:var(--rite-2); }
+.goal-chat-step { display:flex; align-items:center; gap:var(--rite-2); min-height:36px; cursor:pointer; }
+.goal-chat-step input { width:18px; height:18px; flex:none; margin:0; accent-color:var(--rite-accent); }
+.goal-chat-step input:checked + span { color:var(--rite-muted); text-decoration:line-through; }
+.goal-chat-disclosure { justify-self:start; background:none; border:0; cursor:pointer; padding:4px 0; text-decoration:underline; text-underline-offset:3px; }
+.goal-chat-actions { display:flex; align-items:center; flex-wrap:wrap; gap:var(--rite-2); }
+.goal-chat-form label { display:grid; gap:4px; font-weight:500; }
+.goal-chat-form input, .goal-chat-form select { width:100%; min-width:0; min-height:40px; padding:6px 10px; border:1px solid var(--rite-border-strong); border-radius:var(--rite-radius); color:var(--rite-text); background:var(--rite-bg); font:400 16px/1.4 var(--font-body); }
 .owe-context { display:grid; gap:7px; color:var(--rite-text); font:400 14px/1.45 var(--font-body); overflow-wrap:anywhere; }
 .owe-context:not(:last-child) { padding-bottom:var(--rite-3); margin-bottom:var(--rite-3); border-bottom:1px solid var(--rite-border); }
 .owe-context__heading small { color:var(--rite-accent-light); font-weight:600; }

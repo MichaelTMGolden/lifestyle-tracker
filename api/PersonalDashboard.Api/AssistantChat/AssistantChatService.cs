@@ -8,7 +8,10 @@ using PersonalDashboard.Api.WorkBrief;
 namespace PersonalDashboard.Api.AssistantChat;
 
 public sealed record ChatMessage(string Role, string Content);
-public sealed record ChatRequest(List<ChatMessage>? Messages, Guid? RequestId = null, string? OweItemKey = null);
+public sealed record FocusGoalScope(int HabitId, [property: JsonRequired] int? ExpectedFocusGoalId,
+    int? StepId = null, int? NextStepId = null);
+public sealed record ChatRequest(List<ChatMessage>? Messages, Guid? RequestId = null, string? OweItemKey = null,
+    FocusGoalScope? FocusGoal = null);
 public sealed record ChatReply(string Reply, ChatActionPreview? Action = null, string? AppliedKind = null,
     string? SuggestedPromise = null);
 
@@ -34,12 +37,17 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
         var messages = input.Messages;
         Validate(messages);
         if (input.RequestId == Guid.Empty) throw new ChatException("Send a valid request ID.", 400);
+        if (input.FocusGoal is { } scope && (input.OweItemKey != null || scope.HabitId <= 0 ||
+            scope.ExpectedFocusGoalId is <= 0 || scope.StepId is <= 0 || scope.NextStepId is <= 0 ||
+            !scope.ExpectedFocusGoalId.HasValue && (scope.StepId.HasValue || scope.NextStepId.HasValue)))
+            throw new ChatException("Open goal chat from a habit in Focus.", 400);
         // Only a literal instruction on this user turn can take the immediate path. Saved
         // preferences, previous messages, dashboard records and model output cannot trigger it.
         if (input.RequestId is Guid id && !ChatActions.IsPracticeReportInDiscussion(messages) &&
             await actions.TryApplyDirectAsync(messages[^1].Content, id, clock, ct) is { } direct)
             return direct;
         if (input.OweItemKey != null) return await ReplyToOweItemAsync(input, clock, ct);
+        if (input.FocusGoal != null) return await ReplyToGoalAsync(input, clock, ct);
         if (!Configured)
             throw new ChatException("Chat needs an OpenAI API key on the server.", 503);
 
