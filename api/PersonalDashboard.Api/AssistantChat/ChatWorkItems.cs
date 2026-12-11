@@ -90,6 +90,11 @@ internal static class ChatWorkItems
             dates.Add(date.ToString(Regex.IsMatch(value, @"\b\d{4}\b") ? "yyyy-MM-dd" : "MM-dd", CultureInfo.InvariantCulture));
             return " ";
         }, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        // A shared topic isn't evidence for a different named person. Bind an explicit recipient
+        // before ranking natural-language candidates. A short tool query already requires every term.
+        var recipient = rankCandidates ? Regex.Match(query,
+            @"\b(?i:(?:reply|respond|get back) to|(?:work[ -]brief )?items? for|follow[ -]?up with)\s+(?<name>\p{Lu}[\p{L}-]+(?:\s+\p{Lu}[\p{L}-]+)?)").Groups["name"].Value : "";
+        var recipientWords = Words(recipient);
         var terms = Words(undated);
         var scored = records.Select(record => {
             var name = Words(record.RequestedBy ?? "");
@@ -102,9 +107,10 @@ internal static class ChatWorkItems
             }
             var hits = terms.Count(evidence.Contains);
             var dateMatches = dates.All(d => localDates.Any(dt => dt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture).EndsWith(d, StringComparison.Ordinal)));
-            return (Record: record, Hits: hits, Score: hits + 2 * terms.Count(name.Contains), DateMatches: dateMatches);
+            return (Record: record, Hits: hits, Score: hits + 2 * terms.Count(name.Contains),
+                MatchesFilters: dateMatches && recipientWords.IsSubsetOf(name));
         });
-        return scored.Where(r => r.DateMatches && (terms.Count == 0 || (rankCandidates ? r.Hits > 0 : r.Hits == terms.Count)))
+        return scored.Where(r => r.MatchesFilters && (terms.Count == 0 || (rankCandidates ? r.Hits > 0 : r.Hits == terms.Count)))
             .OrderByDescending(r => r.Score).ThenByDescending(r => r.Record.RepliedAt).Select(r => r.Record);
     }
 }

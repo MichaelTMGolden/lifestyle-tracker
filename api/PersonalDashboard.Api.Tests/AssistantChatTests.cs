@@ -143,6 +143,7 @@ public sealed class AssistantChatTests : IDisposable
     [InlineData("Did I reply to Avery’s November 25 question about sending notes or joining a call? When did I reply, and can you link to my Slack reply?", true)]
     [InlineData("Look up answered work-brief items for Avery. Which question about notes did I answer, and when? Give me the saved reply link.", true)]
     [InlineData("Did I respond to Rowan about filing taxes?", false)]
+    [InlineData("Did I reply to Rowan about sending notes or joining?", false)]
     [InlineData("Did I respond to Avery’s December 25 question?", false)]
     public async Task Past_reply_questions_receive_saved_evidence_before_a_model_can_decline_to_read_it(string prompt, bool found)
     {
