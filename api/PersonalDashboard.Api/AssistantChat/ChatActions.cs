@@ -122,7 +122,7 @@ public sealed class ChatActions(AppDbContext db, IDataProtectionProvider protect
         var week = RoutineRest.WeekOf(clock.Today);
         var excluded = (await db.ScheduleOverrides.Where(o => o.WeekStart == week && (o.RestInstead || o.Details != null))
             .Select(o => o.ScheduleBlockId).ToListAsync(ct)).ToHashSet();
-        var events = await db.CalendarEvents.AsNoTracking().Where(e => e.StartsAt < clock.TodayEndUtc &&
+        var events = await db.CalendarEvents.AsNoTracking().Where(e => !e.AllDay && e.StartsAt < clock.TodayEndUtc &&
             e.EndsAt > clock.TodayStartUtc).Select(e => new { e.StartsAt, e.EndsAt }).ToListAsync(ct);
         var choices = new List<BlockChoice>();
         foreach (var b in blocks.Where(b => RoutineRest.IsFlexible(b) && b.StartMinutes > clock.NowMinutes &&

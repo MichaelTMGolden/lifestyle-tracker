@@ -96,6 +96,8 @@ public class ChatActionTests
         db.ScheduleBlocks.AddRange(practice, Block("Morning", 8), Block("Protected lesson", 16, true), Block("Overlaps", 17));
         db.CalendarEvents.Add(new CalendarEvent { Title = "Fixed event", StartsAt = Clock.TodayStartUtc.AddHours(17),
             EndsAt = Clock.TodayStartUtc.AddHours(18) });
+        db.CalendarEvents.Add(new CalendarEvent { Title = "Birthday", AllDay = true, StartsAt = Clock.TodayStartUtc,
+            EndsAt = Clock.TodayEndUtc });
         await db.SaveChangesAsync();
         var args = JsonSerializer.SerializeToElement(new { });
         var preview = await actions.ProposeAsync("propose_lighten_today", args, Clock, default);
@@ -113,6 +115,6 @@ public class ChatActionTests
         Assert.Equal(3, db.TodoItems.Count(t => t.PlannedFor == Clock.Today));
         Assert.Single(await RoutineRest.BlocksForDayAsync(db, Clock.Today), b => b.Activity == RoutineRest.Label);
         Assert.Contains(await RoutineRest.BlocksForDayAsync(db, Clock.Today.AddDays(7)), b => b.Activity == "Guitar practice");
-        Assert.Equal("Fixed event", Assert.Single(db.CalendarEvents).Title);
+        Assert.Equal(["Birthday", "Fixed event"], await db.CalendarEvents.OrderBy(e => e.Title).Select(e => e.Title).ToArrayAsync());
     }
 }
