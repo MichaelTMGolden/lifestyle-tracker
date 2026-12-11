@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { questionCoverage, withoutDoneQuestion, youOwe } from '../src/pages/work/briefQuestions.ts'
+import { questionCoverage, withoutDoneItem, youOwe } from '../src/pages/work/briefQuestions.ts'
 
 const question = { key: 'ask1', isTrackedQuestion: true }
 const followup = { key: 'ask2', isTrackedQuestion: true }
@@ -22,9 +22,15 @@ test('a sole tracked question is visible in You owe even when it leads the brief
 
 test('completion removes the exact question, promotes the next action and preserves a later ask', () => {
   const saved = { first: question, owe: [followup, design], waiting: [design] }
-  const visible = withoutDoneQuestion(saved, question.key)
+  const visible = withoutDoneItem(saved, question.key)
   assert.deepEqual(visible, { first: followup, owe: [design], waiting: [design] })
-  assert.deepEqual(withoutDoneQuestion(saved, followup.key), { ...saved, owe: [design] })
-  assert.deepEqual(withoutDoneQuestion({ first: question, owe: [] }, question.key), { first: null, owe: [] })
+  assert.deepEqual(withoutDoneItem(saved, followup.key), { ...saved, owe: [design] })
+  assert.deepEqual(withoutDoneItem({ first: question, owe: [], waiting: [] }, question.key), { first: null, owe: [], waiting: [] })
   assert.deepEqual(youOwe(visible), [followup, design])
+})
+
+test('following up clears the waiting reminder while preserving other messages and agent activity', () => {
+  const saved = { first: design, owe: [], waiting: [question, followup], inProgress: [design] }
+  assert.deepEqual(withoutDoneItem(saved, question.key), { ...saved, waiting: [followup] })
+  assert.deepEqual(withoutDoneItem(saved, design.key), { ...saved, first: null })
 })

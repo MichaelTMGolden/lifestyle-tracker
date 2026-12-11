@@ -20,6 +20,8 @@ public static class WorkBriefEndpoints
         }));
         brief.MapPost("/generate", Generate);
         brief.MapPost("/questions/{key}/done", WorkQuestionCompletion.MarkDoneAsync);
+        brief.MapPost("/items/{key}/done", WorkQuestionCompletion.MarkItemDoneAsync);
+        brief.MapDelete("/items/{key}/done", WorkQuestionCompletion.UndoAsync);
         brief.MapGet("/agent-log/revision", async (AppDbContext db, CancellationToken ct) =>
             Results.Ok(await AgentLogStore.RevisionAsync(db, ct)));
         brief.MapGet("/latest", async (IHttpClientFactory clients,

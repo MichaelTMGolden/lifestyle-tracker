@@ -10,7 +10,9 @@ Opening today's saved brief also checks the current status of tickets and pull r
 
 The first search for older unanswered questions covers the previous 90 days of work Gmail and Slack. Each morning or manual refresh checks another batch and checks saved questions for replies. Gmail includes archived mail addressed or copied to you. Slack checks direct messages and channel mentions within your existing access. Each question shows who asked, when, and a link back to its source.
 
-A saved question stays in **You owe** across days, including after it passes the 90-day discovery window. A verified reply closes it on refresh. Choose **Mark done** to remove it immediately, including when you answered elsewhere. A new question in the same conversation can appear separately. If a conversation cannot be checked, its existing question stays open. Disconnecting a source clears its saved questions and completion marks.
+A saved question stays in **You owe** across days, including after it passes the 90-day discovery window. A verified reply closes it on refresh. Tick the box next to an item in **First work block** or **You owe** when you have handled it, or in **Waiting on** once you have followed up. The confirmation offers **Undo**. The tick records the work in the dashboard. A new question in the same conversation can appear separately. If a conversation cannot be checked, its existing question stays open.
+
+Open **Source details** for scan counts, search limits and incomplete reply checks. When a source fails, the summary flags the problem. **In progress → Finished by agents** shows recent handoffs.
 
 **Refresh brief** checks the connected sources again. The dashboard reuses the work suggestions when the same day's evidence, saved feedback and relevant time context still match. If the work refresh fails and an earlier work brief is available from today, a warning shows when that work section was last checked.
 
@@ -92,7 +94,7 @@ OpenAI receives the selected item’s title, reference, state and how the owner 
 
 The chat button opens a conversation from any dashboard page. Ask “What should I do next?” for one suggestion that fits the current time. Chat checks both calendars, the routine, work already underway, completed tasks and practice, focused goals, and recent habit activity against your current focus and cadence. If a calendar is unavailable, the time estimate is conditional. Ask “What’s my First work block?” for the priority from the saved work brief, or “How much Writing have I logged today?” for the minutes recorded against that habit. **Refresh brief** reads Gmail and Slack again.
 
-Each message sends the conversation and preferences saved for **All assistant suggestions** to OpenAI. When a question needs dashboard records, the app sends the relevant lookup results too. Ask specifically about health, sleep or workouts to include records from those areas. Closing the panel keeps the conversation in the current tab. **New chat** or a page reload clears it.
+Each message sends the conversation and preferences saved for **Chat and future work briefs** to OpenAI. When a question needs dashboard records, the app sends the relevant lookup results too. Ask specifically about health, sleep or workouts to include records from those areas. Closing the panel keeps the conversation in the current tab. **New chat** or a page reload clears it.
 
 | What to ask | What to check in the preview |
 | --- | --- |
@@ -100,12 +102,12 @@ Each message sends the conversation and preferences saved for **All assistant su
 | “Log 10 minutes of writing.” | The habit and number of minutes before recording the session. |
 | “I’m sick today. Lighten my schedule.” | The individual dashboard tasks to defer and routine blocks to use for recovery. Meetings keep their original times. |
 | “Remember to put blocked colleagues first.” | The wording of the preference before saving it for future chats and briefs. |
-| “Remember that I prefer a lighter plan on Fridays.” | The preference to save for future chat replies and work briefs. Edit or forget it under **Saved feedback**. |
+| “Remember that I prefer a lighter plan on Fridays.” | The preference to save for future chat replies and work briefs. Edit or forget it under **Give feedback → Saved feedback and settings**. |
 
 Confirm the preview to save the change.
 
 ## Feedback and storage
 
-Open **Give feedback** in the sidebar, **More** on mobile, or **Feedback** on a brief item. Choose **This brief only** for a correction that should apply to regenerations on the same Dublin calendar day. Choose **Remember for future suggestions** for a standing preference. Open **Saved feedback** to edit or forget a note. Changes take effect the next time you generate.
+Open **Give feedback** in the sidebar or under **More** on mobile. Write what should change, choose **Save feedback**, then refresh the brief. By default the note applies to that Dublin calendar day. For a standing preference, open **Saved feedback and settings** and choose **This and future work briefs** or **Chat and future work briefs** before saving. You can also edit or forget an existing note there.
 
 The dashboard database keeps an encrypted copy of the latest brief so you can reopen it after leaving Today or restarting the service. Saved work items include titles, summaries and source links. The dashboard processes raw message excerpts in memory. It also stores your written feedback and encrypted OAuth grants. The signed-in JSON export includes feedback and omits the saved brief and OAuth grants. Disconnecting a Work brief account clears the saved brief and removes that account’s grant. Use the provider’s connected-app settings to revoke access there as well.

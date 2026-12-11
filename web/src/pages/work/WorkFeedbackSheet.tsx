@@ -1,97 +1,106 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Sheet, Tabs } from '../../ui'
+import { Button, Sheet } from '../../ui'
 import { useToast } from '../../ui/hooks'
-import { workBriefApi, workFeedbackKey, type FeedbackContext, type FeedbackInput, type WorkFeedback } from '../../workBrief'
+import { workBriefApi, workFeedbackKey, type FeedbackContext, type WorkFeedback } from '../../workBrief'
+import { feedbackDraft } from './feedbackDraft'
 import './workBrief.css'
 
-const targetNames = { brief: 'Work briefs', assistant: 'All assistant suggestions', item: 'Work item' }
+const audiences = [
+  { target: 'brief', scope: 'once', label: 'This brief only' },
+  { target: 'brief', scope: 'ongoing', label: 'This and future work briefs' },
+  { target: 'assistant', scope: 'ongoing', label: 'Chat and future work briefs' },
+  { target: 'item', scope: 'once', label: 'This work item in this brief' },
+  { target: 'item', scope: 'ongoing', label: 'This work item in future briefs' },
+] as const
+const targetNames = { brief: 'Work briefs', assistant: 'Chat and work briefs', item: 'Work item' }
 
 export function WorkFeedbackSheet({ context, onChange, onClose }: { context: FeedbackContext; onChange: () => void; onClose: () => void }) {
-  const [page, setPage] = useState<'write'|'saved'>('write')
+  const [draft, setDraft] = useState(() => feedbackDraft(context))
   const [editing, setEditing] = useState<WorkFeedback | null>(null)
-  const [target, setTarget] = useState<FeedbackInput['target']>(context.item ? 'item' : 'brief')
-  const [scope, setScope] = useState<FeedbackInput['scope']>('once')
-  const [text, setText] = useState('')
+  const [manage, setManage] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const qc = useQueryClient(), toast = useToast()
-  const notes = useQuery({ queryKey: workFeedbackKey, queryFn: workBriefApi.feedback, gcTime: 0, staleTime: 0, retry: false, networkMode: 'always' })
+  const notes = useQuery({ queryKey: workFeedbackKey, queryFn: workBriefApi.feedback, enabled: manage,
+    gcTime: 0, staleTime: 0, retry: false, networkMode: 'always' })
   const itemKey = editing?.itemKey ?? context.item?.key
-  const itemLabel = context.item?.key === itemKey ? context.item?.title : undefined
-  function chooseTarget(next: FeedbackInput['target']) {
-    setTarget(next)
-    if (next === 'assistant') setScope('ongoing')
-  }
-  function fill(record: WorkFeedback | null) {
+  const choices = audiences.filter(choice => choice.target !== 'item' || itemKey)
+  const audience = audiences.find(a => a.target === draft.target && a.scope === draft.scope)!
+
+  function edit(record: WorkFeedback | null) {
     setEditing(record)
-    setTarget(record?.target ?? (context.item ? 'item' : 'brief'))
-    setScope(record?.scope ?? 'once')
-    setText(record?.text ?? '')
+    setDraft(feedbackDraft(context, record))
     setError('')
-    setPage('write')
+    setManage(record === null)
+    if (record) inputRef.current?.focus()
   }
   async function save(e: FormEvent) {
     e.preventDefault()
-    if (busy || !text.trim() || (target === 'item' && !itemKey)) return
-    setBusy(true); setError('')
+    if (busy || !draft.text.trim() || (draft.target === 'item' && !draft.itemKey)) return
+    setBusy(true)
+    setError('')
     try {
-      await workBriefApi.saveFeedback(editing?.id ?? null, {
-        target, scope, text: text.trim(), itemKey: target === 'item' ? itemKey! : null,
-        day: editing?.day ?? context.day,
-      })
+      await workBriefApi.saveFeedback(editing?.id ?? null, { ...draft, text: draft.text.trim() })
       onChange()
-      await qc.invalidateQueries({queryKey: workFeedbackKey})
-      toast.show({message: scope === 'ongoing' ? 'Preference saved.' : 'Feedback saved. Refresh this brief to apply it.'})
+      await qc.invalidateQueries({ queryKey: workFeedbackKey })
+      toast.show({ message: audience.scope === 'ongoing' ? 'Preference saved.' : 'Feedback saved. Refresh the brief to apply it.' })
       onClose()
     } catch (e) { setError(e instanceof Error ? e.message : 'Couldn’t save your feedback.') }
     finally { setBusy(false) }
   }
   async function forget(record: WorkFeedback) {
     if (busy) return
-    setBusy(true); setError('')
+    setBusy(true)
+    setError('')
     try {
       await workBriefApi.forgetFeedback(record.id)
       onChange()
-      if (editing?.id === record.id) { setEditing(null); setText(''); chooseTarget(context.item ? 'item' : 'brief'); setScope('once') }
-      await qc.invalidateQueries({queryKey: workFeedbackKey})
-      toast.show({message:'Feedback forgotten.'})
+      if (editing?.id === record.id) edit(null)
+      await qc.invalidateQueries({ queryKey: workFeedbackKey })
+      toast.show({ message: 'Feedback forgotten.' })
     } catch (e) { setError(e instanceof Error ? e.message : 'Couldn’t forget that feedback.') }
     finally { setBusy(false) }
   }
-  return <Sheet open title="Assistant feedback" labelledBy="work-feedback-title" onClose={onClose}>
-    <Tabs label="Feedback views" value={page} onChange={next => { setPage(next); setError('') }}
-      options={[{value:'write', label:'Give feedback'}, {value:'saved', label:'Saved feedback' + (notes.data ? ' · ' + notes.data.length : '')}]}/>
-    {page === 'write' ? <form className="wb-form" onSubmit={save}>
-      <label className="wb-field">About<select value={target} onChange={e => chooseTarget(e.target.value as FeedbackInput['target'])}>
-        {itemKey && <option value="item">{itemLabel ?? 'This work item'}</option>}
-        <option value="brief">Work briefs</option><option value="assistant">All assistant suggestions</option>
-      </select></label>
-      <label className="wb-field">What should the assistant change or keep doing?
-        <textarea value={text} onChange={e => setText(e.target.value)} rows={3} maxLength={500} required
-          placeholder="e.g. Bring deadlines forward when I’m preparing for a meeting."/></label>
-      <div className="wb-examples">
-        {target === 'item' && <Button size="sm" onClick={() => { setText('Already handled'); setScope('once') }}>Already handled</Button>}
-        <Button size="sm" onClick={() => { setText('Put time-sensitive replies ahead of other work in my brief.'); setScope('ongoing'); chooseTarget('brief') }}>Put deadlines first</Button>
+  return <Sheet open title={editing ? 'Edit feedback' : 'Give feedback'} labelledBy="work-feedback-title" onClose={onClose}>
+    <div className="wb-form">
+      <form className="wb-form" onSubmit={save}>
+        <label className="wb-field">What should change?
+          <textarea ref={inputRef} value={draft.text} onChange={e => setDraft({ ...draft, text: e.target.value })} rows={3}
+            maxLength={500} required disabled={busy} aria-describedby="feedback-audience" /></label>
+        <p id="feedback-audience" className="wb-hint">{audience.label}</p>
+        <div className="wb-actions">
+          <Button type="submit" variant="primary" disabled={!draft.text.trim() || busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save feedback'}</Button>
+          {editing && <Button variant="quiet" disabled={busy} onClick={() => edit(null)}>Cancel edit</Button>}
+        </div>
+      </form>
+      <div>
+        <Button size="sm" variant="quiet" aria-expanded={manage} aria-controls="feedback-management"
+          onClick={() => setManage(open => !open)}>Saved feedback and settings</Button>
+        {manage && <div className="wb-saved" id="feedback-management">
+          <label className="wb-field">Apply feedback to
+            <select value={audience.label} disabled={busy} onChange={e => {
+              const next = choices.find(choice => choice.label === e.target.value)
+              if (next) setDraft({ ...draft, target: next.target, scope: next.scope,
+                itemKey: next.target === 'item' ? itemKey ?? null : null })
+            }}>
+              {choices.map(choice => <option key={choice.label}>{choice.label}</option>)}
+            </select>
+          </label>
+          <strong>Saved feedback</strong>
+          {notes.isPending ? <p className="wb-hint" role="status">Loading feedback…</p> :
+            notes.isError ? <><p className="wb-error" role="alert">{notes.error.message}</p><Button size="sm" onClick={() => void notes.refetch()}>Retry</Button></> :
+            !notes.data.length ? <p className="wb-hint">No saved feedback yet.</p> :
+            <ul>{notes.data.map(record => <li key={record.id}>
+              <p>{record.text}</p>
+              <small>{record.scope === 'ongoing' ? 'Remembered preference' : 'Brief for ' + record.day} · {targetNames[record.target]}</small>
+              <div className="wb-actions"><Button size="sm" variant="quiet" disabled={busy} onClick={() => edit(record)}>Edit</Button>
+                <Button size="sm" variant="quiet" disabled={busy} onClick={() => void forget(record)}>Forget</Button></div>
+            </li>)}</ul>}
+        </div>}
       </div>
-      <fieldset className="wb-scope"><legend>Apply to</legend>
-        <label><input type="radio" name="wb-scope" checked={scope === 'once'} disabled={target === 'assistant'} onChange={() => setScope('once')}/>This brief only</label>
-        <label><input type="radio" name="wb-scope" checked={scope === 'ongoing'} onChange={() => setScope('ongoing')}/>Remember for future suggestions</label>
-      </fieldset>
-      <p className="wb-hint">{target === 'assistant' ? 'The assistant uses this preference in chat and future work briefs.' : 'The assistant uses your feedback the next time you generate a brief.'}</p>
-      <div className="wb-actions"><Button type="submit" variant="primary" disabled={!text.trim() || busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save feedback'}</Button>
-        {editing && <Button disabled={busy} onClick={() => { fill(null); setPage('saved') }}>Cancel edit</Button>}</div>
-    </form> : <div className="wb-saved">
-      {notes.isPending ? <p className="wb-hint" role="status">Loading feedback…</p> :
-        notes.isError ? <><p className="wb-error" role="alert">{notes.error.message}</p><Button size="sm" onClick={() => void notes.refetch()}>Retry</Button></> :
-        !notes.data.length ? <p className="wb-hint">Your saved feedback will appear here.</p> :
-        <ul>{notes.data.map(record => <li key={record.id}>
-          <p>{record.text}</p>
-          <small>{record.scope === 'ongoing' ? 'Remembered preference' : 'Brief for ' + record.day} · {record.target === 'item' && context.item?.key === record.itemKey ? context.item.title : targetNames[record.target]}</small>
-          <div className="wb-actions"><Button size="sm" variant="quiet" disabled={busy} onClick={() => fill(record)}>Edit</Button>
-            <Button size="sm" variant="quiet" disabled={busy} onClick={() => void forget(record)}>Forget</Button></div>
-        </li>)}</ul>}
-    </div>}
-    {error && <p className="wb-error" role="alert">{error}</p>}
+      {error && <p className="wb-error" role="alert">{error}</p>}
+    </div>
   </Sheet>
 }

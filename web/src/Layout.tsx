@@ -130,7 +130,7 @@ export default function Layout() {
 
         <div className="shell-content">
           <main id="main-content" ref={main} tabIndex={-1}>
-            <RouteErrorBoundary key={location.pathname}><div className="route-view"><Outlet context={{openFeedback, feedbackRevision, openChat}} /></div></RouteErrorBoundary>
+            <RouteErrorBoundary key={location.pathname}><div className="route-view"><Outlet context={{feedbackRevision, openChat}} /></div></RouteErrorBoundary>
           </main>
         </div>
 
