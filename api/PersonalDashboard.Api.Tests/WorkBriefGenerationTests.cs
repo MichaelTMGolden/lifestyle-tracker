@@ -57,6 +57,7 @@ public class WorkBriefGenerationTests
         var ex = await Assert.ThrowsAsync<WorkBriefException>(() => providers.Generate([]));
         Assert.Equal(502, ex.StatusCode);
         Assert.DoesNotContain("invented", ex.Message);
+        Assert.Contains("unknown source", ex.Message);
     }
 
     [Fact]
@@ -251,6 +252,56 @@ public class WorkBriefGenerationTests
         Assert.Equal("https://github.com/team/app/pull/6", Assert.Single(review.Sources).Url);
     }
 
+    [Fact]
+    public async Task Twenty_Jira_records_are_valid_source_choices_without_consuming_twenty_model_rows()
+    {
+        var providers = new Providers { IncludeJira = true, JiraCount = 20 };
+        var result = await providers.Generate([]);
+        Assert.Empty(result.Warnings);
+        Assert.Equal(20, result.InProgress.Count);
+        Assert.Equal("Check the supplier response", result.First?.Title);
+        var items = providers.Schema.GetProperty("properties").GetProperty("items");
+        Assert.Equal(10, items.GetProperty("maxItems").GetInt32());
+        var fields = items.GetProperty("items").GetProperty("properties");
+        Assert.Equal(180, fields.GetProperty("title").GetProperty("maxLength").GetInt32());
+        Assert.Equal(700, fields.GetProperty("reason").GetProperty("maxLength").GetInt32());
+        var citations = fields.GetProperty("sources");
+        Assert.Equal(1, citations.GetProperty("minItems").GetInt32());
+        Assert.Equal(5, citations.GetProperty("maxItems").GetInt32());
+        var options = citations.GetProperty("items").GetProperty("enum").EnumerateArray().Select(e => e.GetString()).ToArray();
+        var evidence = providers.Context.GetProperty("evidence").EnumerateArray();
+        Assert.Equal(evidence.Select(e => e.GetProperty("key").GetString()).Order(StringComparer.Ordinal), options);
+        Assert.DoesNotContain("TEST-1", options);
+    }
+
+    [Theory]
+    [InlineData("unknown", "unknown source")]
+    [InlineData("too-many", "item limit")]
+    [InlineData("empty-citations", "number of citations")]
+    [InlineData("invalid-json", "parsed as JSON")]
+    public async Task Invalid_model_rows_leave_only_verified_tracker_work_with_a_specific_diagnostic(string failure, string diagnostic)
+    {
+        var providers = new Providers { IncludeJira = true, JiraCount = 20, InvalidOutput = failure, GithubState = "open", DiscoverReview = true };
+        var partial = await providers.Generate([]);
+        Assert.Equal("Review logging changes", partial.First?.Title);
+        Assert.Empty(partial.Waiting);
+        Assert.Empty(partial.Owe);
+        Assert.Equal(21, partial.InProgress.Count);
+        var warning = Assert.Single(partial.Warnings);
+        Assert.Contains("Partial brief", warning);
+        Assert.Contains(diagnostic, warning);
+        Assert.DoesNotContain("private", warning);
+        Assert.All(partial.InProgress, i => Assert.DoesNotContain("private", i.Title));
+    }
+
+    [Fact]
+    public async Task API_billing_errors_still_surface_with_verified_tracker_records()
+    {
+        var providers = new Providers { IncludeJira = true, JiraCount = 20, ProviderStatus = HttpStatusCode.TooManyRequests };
+        var error = await Assert.ThrowsAsync<WorkBriefException>(() => providers.Generate([]));
+        Assert.Equal(429, error.StatusCode);
+    }
+
     private sealed class Providers : HttpMessageHandler, IHttpClientFactory, IWorkTokenSource
     {
         public string GmailCategory { get; init; } = "action";
@@ -261,6 +312,9 @@ public class WorkBriefGenerationTests
         public string MailReference { get; init; } = "";
         public bool DiscoverReview { get; init; }
         public bool IncludeJira { get; init; }
+        public int JiraCount { get; init; } = 1;
+        public string? InvalidOutput { get; init; }
+        public JsonElement Schema { get; private set; }
         public bool Empty { get; init; }
         public bool InvalidCitation { get; init; }
         public bool FailSlackMentions { get; init; }
@@ -324,7 +378,13 @@ public class WorkBriefGenerationTests
             {
                 var ticket = new { key = "TEST-7", fields = new { summary = "Implement feature",
                     status = new { name = "To Do", statusCategory = new { key = "new" } } } };
-                if (uri.AbsolutePath.EndsWith("/search/jql")) return Json(new { issues = new[] { ticket }, isLast = true });
+                if (uri.AbsolutePath.EndsWith("/search/jql"))
+                {
+                    if (JiraCount == 1) return Json(new { issues = new[] { ticket }, isLast = true });
+                    var issues = Enumerable.Range(1, JiraCount).Select(n => new { key = $"TEST-{n}",
+                        fields = new { summary = $"Work item {n}", status = new { name = "In progress", statusCategory = new { key = "indeterminate" } } } });
+                    return Json(new { issues, isLast = true });
+                }
                 Assert.EndsWith("/issue/TEST-7", uri.AbsolutePath);
                 return Json(ticket);
             }
@@ -396,6 +456,7 @@ public class WorkBriefGenerationTests
             var format = request.GetProperty("response_format");
             Assert.Equal("json_schema", format.GetProperty("type").GetString());
             Assert.True(format.GetProperty("json_schema").GetProperty("strict").GetBoolean());
+            Schema = format.GetProperty("json_schema").GetProperty("schema").Clone();
             var messages = request.GetProperty("messages");
             Assert.Equal("developer", messages[0].GetProperty("role").GetString());
             Assert.Equal("user", messages[1].GetProperty("role").GetString());
@@ -416,8 +477,13 @@ public class WorkBriefGenerationTests
                 items.Add(new { category = gmail ? GmailCategory : SlackCategory, title = gmail ? GmailTitle : "Supplier review",
                     reason = "The supplier has the request.", sources = new[] { key } });
             }
+            // A valid model row before a malformed row must also be discarded in a partial brief.
+            if (InvalidOutput is "unknown" or "empty-citations")
+                items.Add(new { category = "action", title = "private recommendation", reason = "private reason",
+                    sources = InvalidOutput == "unknown" ? new[] { "TEST-1" } : Array.Empty<string>() });
+            if (InvalidOutput == "too-many") while (items.Count <= 10) items.Add(new { });
             return Json(new { choices = new[] { new { finish_reason = FinishReason, message = new {
-                role = "assistant", content = JsonSerializer.Serialize(new { items }), refusal = Refusal
+                role = "assistant", content = InvalidOutput == "invalid-json" ? "private!" : JsonSerializer.Serialize(new { items }), refusal = Refusal
             } } } });
         }
 
