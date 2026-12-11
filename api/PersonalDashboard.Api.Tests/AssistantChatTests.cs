@@ -29,6 +29,29 @@ public sealed class AssistantChatTests : IDisposable
             ["OPENAI_API_KEY"] = key, ["OPENAI_MODEL"] = model
         }).Build(), db, tokens, new ChatActions(db, protection));
 
+    [Theory]
+    [InlineData(0, null, null, null)]
+    [InlineData(1, null, 2, null)]
+    [InlineData(1, 2, null, "work-item")]
+    public async Task Invalid_or_mixed_goal_context_cannot_apply_a_generic_command(int habitId, int? goalId, int? stepId, string? oweKey)
+    {
+        var input = new ChatRequest([new("user", "Add buy stamps to my to-do list")], Guid.NewGuid(), oweKey,
+            new FocusGoalScope(habitId, goalId, stepId));
+        var error = await Assert.ThrowsAsync<ChatException>(() => Chat().ReplyAsync(input, new ClientClock(0), default));
+        Assert.Equal(400, error.StatusCode);
+        Assert.Empty(db.TodoItems);
+        Assert.Equal(0, provider.Calls);
+    }
+
+    [Fact]
+    public void Goal_context_distinguishes_no_focused_goal_from_missing_information()
+    {
+        var options = JsonSerializerOptions.Web;
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<FocusGoalScope>("""{"habitId":1}""", options));
+        var scope = JsonSerializer.Deserialize<FocusGoalScope>("""{"habitId":1,"expectedFocusGoalId":null}""", options);
+        Assert.Equal(new FocusGoalScope(1, null), scope);
+    }
+
     [Fact]
     public async Task Sends_conversation_in_order_and_returns_the_actual_model_reply()
     {

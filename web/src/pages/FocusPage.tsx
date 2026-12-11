@@ -161,6 +161,7 @@ const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce
 /** Pick what to focus on: Work, a roll of the dice, or any timed habit. */
 function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error: unknown; onClose: () => void }) {
   const navigate = useNavigate()
+  const { openGoalChat } = useOutletContext<{ openGoalChat: (habitId: number) => void }>()
   const qc = useQueryClient()
   const { current: season } = useSeasons()
   const [roll, setRoll] = useState<{ habit: Habit; minutes: number } | null>(null)
@@ -234,13 +235,17 @@ function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error
 
       <ul>
         <li>
-          <button type="button" className="fx__choice fx__choice--work" onClick={() => void openWork()} disabled={!habits || workState === 'saving'}>
+          <div className="fx__choice-row"><button type="button" className="fx__choice fx__choice--work" onClick={() => void openWork()} disabled={!habits || workState === 'saving'}>
             <span className="fx__dot" aria-hidden="true" />Work<small>{work?.minutesToday ? `${work.minutesToday} min today` : 'Deep work sessions'}</small>
           </button>
+          {work && <Button variant="quiet" icon="chat" aria-haspopup="dialog" aria-label={'Open goal chat for ' + work.name}
+            title={'Open goal chat for ' + work.name} onClick={() => openGoalChat(work.id)} />}</div>
           {!['idle', 'saving'].includes(workState) && <p className="fx__error" role="alert">{workState}</p>}
         </li>
-        {practice.map(h => <li key={h.id} style={habitStyle(h)}>
+        {practice.map(h => <li key={h.id} className="fx__choice-row" style={habitStyle(h)}>
           <Link replace to={`/focus/${h.id}`} className="fx__choice"><span className="fx__dot" aria-hidden="true" />{h.name}<small>{h.minutesToday ? `${h.minutesToday} min today` : ''}</small></Link>
+          <Button variant="quiet" icon="chat" aria-haspopup="dialog" aria-label={'Open goal chat for ' + h.name}
+            title={'Open goal chat for ' + h.name} onClick={() => openGoalChat(h.id)} />
         </li>)}
       </ul>
       {habits && practice.length === 0 && <p className="fx__muted">No other habits track time yet. Turn on “Track time” in a habit's settings.</p>}
@@ -253,6 +258,7 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
   busy: boolean; note: string; error: string; onClose: () => void; onStart: (target?: number | null) => void; onStop: () => void
 }) {
   const { timers } = useTimer()
+  const { openGoalChat } = useOutletContext<{ openGoalChat: (habitId: number) => void }>()
   const planner = useSkillGoals()
   const active = planner.all.find(g => g.habitId === h.id && g.placement === 'focus' && !g.doneOn)
   const [generalFor, setGeneralFor] = useState<number | null>(null)
@@ -282,7 +288,10 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
   return <div className={`fx${running ? ' fx--running' : ''}${done ? ' fx--done' : ''}`} role="dialog" aria-modal="true" aria-labelledby="fx-name" style={habitStyle(h)}>
     <div className="fx__top">
       <Link to={`/habits/${h.id}`} className="fx__link">{h.name} page</Link>
-      <Button variant="quiet" icon="close" aria-label="Close focus" onClick={onClose} />
+      <div className="fx__goal-tools">
+        <Button size="sm" variant="ghost" icon="chat" aria-haspopup="dialog" aria-label={'Open goal chat for ' + h.name} onClick={() => openGoalChat(h.id)}>Goal chat</Button>
+        <Button variant="quiet" icon="close" aria-label="Close focus" onClick={onClose} />
+      </div>
     </div>
 
     <div className="fx__center">

@@ -53,6 +53,14 @@ public static partial class SkillGoals
 
     public static async Task<(GoalRow? Goal, string? Error)> CreateAsync(AppDbContext db, SkillGoalInput input, DateOnly today)
     {
+        await using var tx = await LockPlanningAsync(db);
+        var result = await CreateUnderPlanningLockAsync(db, input, today);
+        if (result.Goal != null) await tx.CommitAsync();
+        return result;
+    }
+
+    private static async Task<(GoalRow? Goal, string? Error)> CreateUnderPlanningLockAsync(AppDbContext db, SkillGoalInput input, DateOnly today)
+    {
         var (title, error) = Title(input.Title, "the goal");
         if (error is not null) return (null, error);
         var (note, noteError) = Note(input.Note);
@@ -60,7 +68,6 @@ public static partial class SkillGoals
         var steps = (input.Steps ?? new()).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).ToList();
         if (steps.Count > MaxSteps) return (null, $"a goal can have up to {MaxSteps} steps");
         if (steps.FirstOrDefault(s => s.Length > MaxTitle) is not null) return (null, $"each step must be {MaxTitle} characters or fewer");
-        await using var tx = await LockPlanningAsync(db);
         var goal = new SkillGoal
         {
             HabitId = input.HabitId, Title = title!, Note = note, CreatedOn = today,
@@ -71,7 +78,6 @@ public static partial class SkillGoals
         if (await ApplyPlanAsync(db, goal, plan) is { } invalid) return (null, invalid);
         db.SkillGoals.Add(goal);
         await db.SaveChangesAsync();
-        await tx.CommitAsync();
         return (Row(goal), null);
     }
 
@@ -121,10 +127,12 @@ public static partial class SkillGoals
     {
         var (title, error) = Title(input.Title, "the step");
         if (error is not null) return (null, error);
+        await using var tx = await LockPlanningAsync(db);
         if (await LoadAsync(db, id) is not { } goal) return (null, null);
         if (goal.Steps.Count >= MaxSteps) return (null, $"a goal can have up to {MaxSteps} steps");
         goal.Steps.Add(new SkillGoalStep { Title = title!, Position = goal.Steps.Count == 0 ? 0 : goal.Steps.Max(s => s.Position) + 1 });
         await db.SaveChangesAsync();
+        await tx.CommitAsync();
         return (Row(goal), null);
     }
 
@@ -137,21 +145,28 @@ public static partial class SkillGoals
             if (error is not null) return (null, error);
             title = t;
         }
+        await using var tx = await LockPlanningAsync(db);
         if (await LoadAsync(db, goalId) is not { } goal) return (null, null);
         if (goal.Steps.FirstOrDefault(s => s.Id == stepId) is not { } step) return (null, null);
         if (title is not null) step.Title = title;
-        if (input.Done is bool done) { if (done) step.DoneOn ??= today; else step.DoneOn = null; }
+        if (input.Done is bool done) SetStepDone(step, done, today);
         await db.SaveChangesAsync();
+        await tx.CommitAsync();
         return (Row(goal), null);
     }
 
+    private static void SetStepDone(SkillGoalStep step, bool done, DateOnly today) =>
+        step.DoneOn = done ? step.DoneOn ?? today : null;
+
     public static async Task<GoalRow?> RemoveStepAsync(AppDbContext db, int goalId, int stepId)
     {
+        await using var tx = await LockPlanningAsync(db);
         if (await LoadAsync(db, goalId) is not { } goal) return null;
         if (goal.Steps.FirstOrDefault(s => s.Id == stepId) is not { } step) return null;
         goal.Steps.Remove(step);
         db.SkillGoalSteps.Remove(step);
         await db.SaveChangesAsync();
+        await tx.CommitAsync();
         return Row(goal);
     }
 
@@ -161,6 +176,7 @@ public static partial class SkillGoals
 
     internal static void Map(RouteGroupBuilder api)
     {
+        MapFocusGoalActions(api);
         api.MapGet("/skill-goals", async (AppDbContext db) =>
             (await db.SkillGoals.AsNoTracking().Include(g => g.Steps).OrderBy(g => g.Id).ToListAsync()).Select(Row));
 
