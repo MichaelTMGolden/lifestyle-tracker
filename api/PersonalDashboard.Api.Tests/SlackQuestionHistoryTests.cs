@@ -99,6 +99,7 @@ public sealed class SlackQuestionHistoryTests
         bool fail = true;
         using var http = Client(body => {
             if (body.Str("query").StartsWith("with:")) return Results([]);
+            if (body.Str("query").Contains(" in:") && !body.Str("query").StartsWith("from:")) return Results([]);
             if (body.Str("query").StartsWith("<@"))
             {
                 ranges.Add((body.GetProperty("after").GetInt64(), body.GetProperty("before").GetInt64()));
@@ -145,6 +146,196 @@ public sealed class SlackQuestionHistoryTests
         Assert.Equal(query.Length == 0 ? "TTEST:CONE:" : "TTEST:CONE:1712999999.000001", bookmark.ConversationId);
     }
 
+    [Fact]
+    public async Task Ordinary_channel_response_can_answer_the_choice_and_separately_supply_a_recent_promise()
+    {
+        const string question = "Do you want to send your comments <@UOWNER> versus joining?";
+        const string response = "Yes will add my comments directly and please add me to a call tomorrow if required.";
+        var ask = Now.AddDays(-1).ToUnixTimeSeconds() + .123456m;
+        var watch = new QuestionWatch("channel-ask", new("Slack", "TTEST:CWORK:", Ts(ask), ask), "Choose whether to send comments or join the call");
+        using var http = Client(body => {
+            var query = body.Str("query");
+            if (!query.StartsWith("from:")) return Results([]);
+            Assert.DoesNotContain("threads:replies", query);
+            var before = new[] { new { ts = Ts(ask), user_id = "UANA", text = question } };
+            return Results([Hit("CWORK", ask + 6, response, "UOWNER", context: new { before })]);
+        });
+        var result = await new WorkBriefSources(http, Config).SlackQuestionsAsync("test", Request(open: [watch]), default);
+        Assert.Equal(watch.Key, Assert.Single(result.AnsweredKeys));
+        Assert.Equal(ask + 6, result.ReplyPointers[watch.Key].AskedAt);
+        var commitment = Assert.Single(result.FollowUpCommitments);
+        Assert.True(Assert.Single(commitment.DirectStatements).IsOwner);
+        Assert.Contains(Ts(ask + 6).Replace(".", ""), commitment.Link.Url);
+        Assert.DoesNotContain("comments", result.Cursor);
+    }
+
+    [Fact]
+    public async Task Reviews_later_unthreaded_answers_in_pages_and_revisits_legacy_threads_only_checkpoints()
+    {
+        const string topic = "Choose a layout for the discharge form";
+        const string original = "<@UOWNER> Which layout should the discharge form use?";
+        const string relevant = "Circling back on the discharge form, landscape is the one to use.";
+        var watch = new QuestionWatch("old-ask", new("Slack", "TTEST:CWORK:", Ts(Asked), Asked), topic);
+        var legacy = JsonSerializer.Serialize(new { Account = "TTEST:UOWNER", Lower = (long)Asked,
+            Upper = Now.AddDays(-7).ToUnixTimeSeconds(), Dms = new { Before = 0, Done = true }, Mentions = new { Before = 0, Done = true },
+            Checks = new Dictionary<string, object> { [watch.Key] = new { After = (long)Asked + 600_000, Through = 0L,
+                Position = (string?)null, Touched = Now.ToUnixTimeSeconds(), Answered = false } } });
+        var bounds = new List<(long From, long To)>();
+        var pages = new List<int>();
+        using var http = Client(body => {
+            if (body.Str("query").StartsWith("<@") && body.Str("query").Contains(" in:")) return Results([Hit("CWORK", Asked, original)]);
+            if (!body.Str("query").StartsWith("from:")) return Results([]);
+            Assert.DoesNotContain("threads:replies", body.Str("query"));
+            bounds.Add((body.GetProperty("after").GetInt64(), body.GetProperty("before").GetInt64()));
+            return Results(Enumerable.Range(0, 10).Select(i => Hit("CWORK", Asked + 3 * 86400 + i,
+                i == 0 ? relevant : $"I updated the meal plan number {i}.", "UOWNER",
+                context: new { before = new[] { new { ts = Ts(Asked + 2 * 86400), text = "Lunch is ready.", user_id = "UANA" } } })));
+        }, pairs => {
+            pages.Add(pairs.GetArrayLength());
+            return pairs.EnumerateArray().ToDictionary(p => p.Str("id"), p => {
+                var match = p.Str("laterOwnerMessage") == relevant;
+                Assert.Equal(original, p.Str("question"));
+                return new { answered = match, askQuote = match ? "discharge form" : "", replyQuote = match ? "landscape is the one to use" : "" };
+            });
+        });
+        var sources = new WorkBriefSources(http, ReviewConfig);
+        var first = await sources.SlackQuestionsAsync("test", Request(cursor: legacy, open: [watch]), default);
+        Assert.Empty(first.AnsweredKeys);
+        Assert.DoesNotContain("discharge", first.Cursor);
+        var second = await sources.SlackQuestionsAsync("test", Request(Now.AddDays(1), first.Cursor, [watch]), default);
+        Assert.Equal(watch.Key, Assert.Single(second.AnsweredKeys));
+        Assert.Equal(Asked + 3 * 86400, second.ReplyPointers[watch.Key].AskedAt);
+        Assert.Empty(second.FollowUpCommitments);
+        Assert.Equal([8, 2], pages);
+        Assert.Equal((long)Asked - 1, bounds[0].From);
+        Assert.Equal(bounds[0], bounds[1]);
+    }
+
+    [Fact]
+    public async Task Different_questions_in_one_thread_do_not_close_on_the_same_generic_reply()
+    {
+        var question1 = new QuestionWatch("first", new("Slack", "TTEST:CWORK:", Ts(Asked), Asked), "Can you post the report?");
+        var question2 = new QuestionWatch("second", new("Slack", $"TTEST:CWORK:{Ts(Asked)}", Ts(Asked + 10), Asked + 10), "Can you share the new release?");
+        using var http = Client(body => {
+            if (!body.Str("query").StartsWith("from:")) return Results([]);
+            var before = new[] { new { ts = Ts(Asked + 10), user_id = "UANA", text = question2.Topic, thread_ts = Ts(Asked) } };
+            return Results([Hit("CWORK", Asked + 11, "Yes", "UOWNER", Asked, context: new { before })]);
+        });
+        var result = await new WorkBriefSources(http, Config).SlackQuestionsAsync("test",
+            Request(open: [question1, question2]), default);
+        Assert.Equal(question2.Key, Assert.Single(result.AnsweredKeys));
+    }
+
+    [Fact]
+    public async Task Model_failure_preserves_a_witnessed_answer_and_retries_the_unverified_one()
+    {
+        const string firstAsk = "Can you send your comments directly?";
+        const string secondAsk = "<@UOWNER> Which layout should we use for the export?";
+        const string later = "Circling back on the export layout, use landscape.";
+        var direct = new QuestionWatch("direct", new("Slack", "TTEST:CWORK:", Ts(Asked), Asked), firstAsk);
+        var delayed = new QuestionWatch("delayed", new("Slack", "TTEST:CWORK:", Ts(Asked + 10), Asked + 10), secondAsk);
+        var before = new[] { new { ts = Ts(Asked), user_id = "UANA", text = firstAsk } };
+        bool fail = true;
+        using var http = Client(body => {
+            if (body.Str("query").StartsWith("<@") && body.Str("query").Contains(" in:")) return Results([Hit("CWORK", Asked + 10, secondAsk)]);
+            if (!body.Str("query").StartsWith("from:")) return Results([]);
+            return Results([Hit("CWORK", Asked + 1, "Yes", "UOWNER", context: new { before }), Hit("CWORK", Asked + 86400, later, "UOWNER")]);
+        }, pairs => fail ? new { unknown = true } : pairs.EnumerateArray().ToDictionary(p => p.Str("id"), p => {
+            var match = p.Str("question") == secondAsk;
+            return new { answered = match, askQuote = match ? "export" : "", replyQuote = match ? "export layout" : "" };
+        }));
+        var sources = new WorkBriefSources(http, ReviewConfig);
+        var first = await sources.SlackQuestionsAsync("test", Request(open: [direct, delayed]), default);
+        Assert.Equal(direct.Key, Assert.Single(first.AnsweredKeys));
+        Assert.Contains(first.Warnings, w => w.Contains("retry"));
+        fail = false;
+        var second = await sources.SlackQuestionsAsync("test", Request(Now.AddDays(1), first.Cursor, [delayed]), default);
+        Assert.Equal(delayed.Key, Assert.Single(second.AnsweredKeys));
+        Assert.Equal(Asked + 86400, second.ReplyPointers[delayed.Key].AskedAt);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Rechecks_legacy_question_at_exact_source_before_paging_a_busy_room(bool correctRequester)
+    {
+        const string question = "Do you want to send your comments <@UOWNER> versus joining?";
+        const string reply = "Yes will add my comments directly and please add me to a call tomorrow if required.";
+        var watch = new QuestionWatch("legacy-ask", new("Slack", "TTEST:CWORK:", Ts(Asked), Asked),
+            "Choose whether to join the meeting", correctRequester ? "Ana" : "Another person");
+        var cursor = JsonSerializer.Serialize(new { Account = "TTEST:UOWNER", Lower = (long)Asked,
+            Upper = (long)Asked + 10, Dms = new { Before = 0, Done = true }, Mentions = new { Before = 0, Done = true } });
+        int exactReads = 0, ownerPages = 0;
+        var after = new[] { new { ts = Ts(Asked + 10), text = reply, user_id = "UOWNER" } };
+        using var http = Client(body => {
+            var query = body.Str("query");
+            if (query.StartsWith("<@") && query.Contains("in:<#CWORK>"))
+            {
+                exactReads++;
+                Assert.Equal((long)Asked - 1, body.GetProperty("after").GetInt64());
+                Assert.Equal((long)Asked + 1, body.GetProperty("before").GetInt64());
+                return Results([Hit("CWORK", Asked, question, context: new { after }, team: "TOTHER"),
+                    Hit("COTHER", Asked, question, context: new { after }), Hit("CWORK", Asked + .01m, question, context: new { after }),
+                    Hit("CWORK", Asked, question, context: new { after })]);
+            }
+            if (!query.StartsWith("from:")) return Results([]);
+            ownerPages++;
+            return Results(Enumerable.Range(0, 20).Select(i => Hit("CWORK", Asked + 7 * 86400 + i, "FYI lunch is ready.", "UOWNER")), "older");
+        });
+        var result = await new WorkBriefSources(http, Config).SlackQuestionsAsync("test", Request(cursor: cursor, open: [watch]), default);
+        Assert.Equal(1, exactReads);
+        Assert.Equal(correctRequester ? 0 : 1, ownerPages);
+        if (correctRequester) Assert.Equal(Asked + 10, result.ReplyPointers[watch.Key].AskedAt);
+        else Assert.Empty(result.ReplyPointers);
+        Assert.DoesNotContain("comments", result.Cursor);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Missing_source_does_not_authorize_a_summary_match_or_block_a_later_confirmed_reply(bool restoreSource)
+    {
+        const string question = "<@UOWNER> Do you want to send your comments directly or join the call?";
+        const string callback = "Circling back on my comments for the call, I'll add them directly.";
+        const string immediate = "Yes will add my comments directly.";
+        var watch = new QuestionWatch("saved", new("Slack", "TTEST:CWORK:", Ts(Asked), Asked),
+            "This is a generated paraphrase, never quote it", "Ana");
+        bool second = false;
+        int reviews = 0;
+        var old = Asked + 5 * 86400;
+        var recent = Now.AddHours(18).ToUnixTimeSeconds();
+        using var http = Client(body => {
+            var query = body.Str("query");
+            if (query.StartsWith("<@") && query.Contains(" in:"))
+                return second && restoreSource ? Results([Hit("CWORK", Asked, question)]) : Results([]);
+            if (!query.StartsWith("from:")) return Results([]);
+            var lower = body.GetProperty("after").GetInt64();
+            var upper = body.GetProperty("before").GetInt64();
+            if (old >= lower && old < upper) return Results([Hit("CWORK", old, callback, "UOWNER")]);
+            var before = new[] { new { ts = Ts(Asked), text = question, user_id = "UANA" } };
+            return second && recent >= lower && recent < upper
+                ? Results([Hit("CWORK", recent, immediate, "UOWNER", context: new { before })]) : Results([]);
+        }, pairs => {
+            reviews++;
+            var pair = Assert.Single(pairs.EnumerateArray());
+            Assert.Equal(question, pair.Str("question"));
+            Assert.Equal(callback, pair.Str("laterOwnerMessage"));
+            return new { p1 = new { answered = true, askQuote = "send your comments", replyQuote = "I'll add them directly" } };
+        });
+        var sources = new WorkBriefSources(http, ReviewConfig);
+        var first = await sources.SlackQuestionsAsync("test", Request(open: [watch]), default);
+        Assert.Empty(first.AnsweredKeys);
+        Assert.Equal(0, reviews);
+        second = true;
+        var next = await sources.SlackQuestionsAsync("test", Request(Now.AddDays(1), first.Cursor, [watch]), default);
+        Assert.Equal(restoreSource ? old : recent, next.ReplyPointers[watch.Key].AskedAt);
+        Assert.Equal(restoreSource ? 1 : 0, reviews);
+    }
+
+    private static readonly IConfiguration ReviewConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+        ["WORK_SLACK_TEAM_ID"] = "TTEST", ["WORK_SLACK_USER_ID"] = "UOWNER", ["OPENAI_API_KEY"] = "test"
+    }).Build();
+
     private static QuestionHistoryRequest Request(DateTimeOffset? now = null, string? cursor = null, QuestionWatch[]? open = null)
     {
         var time = now ?? Now;
@@ -160,7 +351,16 @@ public sealed class SlackQuestionHistoryTests
     };
     private static object Results(IEnumerable<object> hits, string page = "") =>
         new { ok = true, results = new { messages = hits }, response_metadata = new { next_cursor = page } };
-    private static HttpClient Client(Func<JsonElement, object> search) => new(new Handler(async req => {
+    private static HttpClient Client(Func<JsonElement, object> search, Func<JsonElement, object>? review = null) => new(new Handler(async req => {
+        if (req.RequestUri!.Host == "api.openai.com")
+        {
+            Assert.NotNull(review);
+            var payload = await req.Content!.ReadFromJsonAsync<JsonElement>();
+            using var pairs = JsonDocument.Parse(payload.Array("messages").Last().Str("content"));
+            return new { choices = new[] { new { finish_reason = "stop", message = new {
+                role = "assistant", content = JsonSerializer.Serialize(review(pairs.RootElement))
+            } } } };
+        }
         if (req.RequestUri!.AbsolutePath.EndsWith("/auth.test")) return new { ok = true, team_id = "TTEST", user_id = "UOWNER" };
         Assert.EndsWith("/assistant.search.context", req.RequestUri.AbsolutePath);
         var body = await req.Content!.ReadFromJsonAsync<JsonElement>();

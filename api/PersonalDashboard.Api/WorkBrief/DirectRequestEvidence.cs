@@ -5,10 +5,12 @@ namespace PersonalDashboard.Api.WorkBrief;
 internal static partial class DirectRequestEvidence
 {
     private const string WorkVerb = @"(?:answer|reply|respond|follow up|get back|confirm|decide|check|find|send|share|deliver|draft|write|design|draw|prepare|create|build|update|provide|organise|organize|schedule|finish|take care of|sort out|look into|bring)";
+    [GeneratedRegex(@"(?:^\s*|[.!?;]\s+)(?:(?:yes|yep|sure|okay|ok)[,\s]+)?(?:I(?:['’]ll| will)|will)\s+add\s+(?:my\s+)?(?:comments?|feedback|notes?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AddOwnFeedback();
     [GeneratedRegex(@"\b(?:I owe you|I['’]m (?:working on|designing|drafting)|(?:I(?:['’]ll| will| shall| intend to| plan to| promise to|['’]m going to)|let me|will)\s+(?:(?:also|personally|definitely)\s+)?" + WorkVerb + @")\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OwnerCommitment();
 
-    internal static bool IsCommitment(string text) => OwnerCommitment().IsMatch(text);
+    internal static bool IsCommitment(string text) => OwnerCommitment().IsMatch(text) || AddOwnFeedback().IsMatch(text);
 
     internal static bool Matches(BriefDirectStatement statement, string actor, string quote, string title)
     {
@@ -27,6 +29,6 @@ internal static partial class DirectRequestEvidence
         }
         var sentence = statement.Text[start..end].Trim();
         return !DirectWorkActions.IsExcludedTask(title, sentence) &&
-            (statement.IsOwner ? OwnerCommitment().IsMatch(sentence) : DirectWorkActions.IsIncomingRequest(sentence));
+            (statement.IsOwner ? IsCommitment(sentence) : DirectWorkActions.IsIncomingRequest(sentence));
     }
 }

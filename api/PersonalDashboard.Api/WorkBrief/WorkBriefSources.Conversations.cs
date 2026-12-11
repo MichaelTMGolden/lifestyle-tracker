@@ -20,6 +20,7 @@ internal sealed partial class WorkBriefSources
     private sealed record MessageTurn(decimal Time, string Actor, string Text, bool IsOwner, bool Automated, string Audience, bool Directed, string Key)
     {
         public QuestionPointer? Pointer { get; init; }
+        public QuestionPointer? SlackReplyPointer { get; init; }
     }
 
     private static BriefConversation ConversationFacts(List<MessageTurn> turns, bool partial)

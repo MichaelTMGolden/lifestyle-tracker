@@ -15,6 +15,7 @@ internal sealed class WorkQuestionInbox
         public string? Cursor { get; set; }
         public List<Entry> Open { get; set; } = [];
         public Dictionary<string, DateTimeOffset> Answered { get; set; } = [];
+        public Dictionary<string, VerifiedSlackFollowUp> Replies { get; set; } = [];
     }
 
     private readonly Dictionary<string, ProviderState> states = new(StringComparer.OrdinalIgnoreCase);
@@ -47,6 +48,8 @@ internal sealed class WorkQuestionInbox
             // Closed keys only guard against rediscovery. Open questions have no expiry.
             foreach (var key in state.Answered.Where(kv => kv.Value < now.AddDays(-91)).Select(kv => kv.Key).ToList())
                 state.Answered.Remove(key);
+            foreach (var key in state.Replies.Where(kv => kv.Value.RepliedAt < now.AddDays(-91)).Select(kv => kv.Key).ToList())
+                state.Replies.Remove(key);
             inbox.states.Add(provider, state);
         }
         return inbox;
@@ -56,7 +59,7 @@ internal sealed class WorkQuestionInbox
     {
         var state = states[provider];
         var watches = state.Open.OrderBy(e => e.LastAttempt).ThenBy(e => e.Item.Key, StringComparer.Ordinal)
-            .Take(provider == "Slack" ? 2 : 12).Select(e => new QuestionWatch(e.Item.Key, e.Pointer)).ToList();
+            .Take(provider == "Slack" ? 6 : 12).Select(e => new QuestionWatch(e.Item.Key, e.Pointer, RequestedBy: e.Item.RequestedBy)).ToList();
         return new(Now, Now.AddDays(-90), state.Cursor, watches);
     }
 
@@ -64,8 +67,8 @@ internal sealed class WorkQuestionInbox
     {
         var state = states[provider];
         var attempted = request.Open.Select(w => w.Key).ToHashSet();
-        var savedKeys = state.Open.Select(e => e.Item.Key).ToHashSet();
-        foreach (var key in read.AnsweredKeys.Where(savedKeys.Contains))
+        if (provider == "Slack") RememberSlackReplies(read.ReplyPointers);
+        foreach (var key in read.AnsweredKeys)
             state.Answered[key] = Now;
         state.Open.RemoveAll(e => state.Answered.ContainsKey(e.Item.Key));
         for (int i = 0; i < state.Open.Count; i++)
@@ -80,9 +83,27 @@ internal sealed class WorkQuestionInbox
 
     internal void Observe(IEnumerable<BriefEvidence> offered)
     {
-        foreach (var statement in offered.SelectMany(e => e.DirectStatements))
-            if (!statement.IsOwner && statement.Pointer is { } pointer)
-                pointers[statement.Key] = pointer;
+        foreach (var evidence in offered)
+        {
+            if (evidence.Provider == "Slack") RememberSlackReplies(evidence.VerifiedSlackReplies);
+            foreach (var statement in evidence.DirectStatements)
+                if (!statement.IsOwner && statement.Pointer is { } pointer)
+                    pointers[statement.Key] = pointer;
+        }
+    }
+
+    private void RememberSlackReplies(IReadOnlyDictionary<string, QuestionPointer> replies)
+    {
+        if (replies.Count == 0) return;
+        var state = states["Slack"];
+        foreach (var entry in state.Open.Where(e => replies.ContainsKey(e.Item.Key)).ToList())
+        {
+            var proof = VerifiedSlackFollowUp.From(entry, replies[entry.Item.Key]);
+            if (proof == null) continue;
+            state.Replies[entry.Item.Key] = proof;
+            state.Answered[entry.Item.Key] = Now;
+            state.Open.Remove(entry);
+        }
     }
 
     internal async Task ClassifyHistoryAsync(HttpClient client, IConfiguration config, IEnumerable<BriefEvidence> history,
@@ -175,6 +196,8 @@ internal sealed class WorkQuestionInbox
             .Select(n => n.ItemKey).ToHashSet();
         var visible = open.Values.Where(i => !hiddenToday.Contains(i.Key)).ToList();
         return brief with { First = visible.FirstOrDefault(), Owe = visible.Skip(1).ToList(), QuestionScan = scanned,
+            VerifiedSlackFollowUps = states["Slack"].Replies.Values.Where(r => r.RepliedAt >= Now.AddDays(-91))
+                .OrderByDescending(r => r.RepliedAt).ThenBy(r => r.QuestionUrl, StringComparer.Ordinal).ToList(),
             Warnings = brief.Warnings.Concat(Warnings).Distinct().ToList() };
     }
 

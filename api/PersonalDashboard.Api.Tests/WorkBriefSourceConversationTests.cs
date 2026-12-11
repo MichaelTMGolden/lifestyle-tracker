@@ -61,7 +61,7 @@ public sealed class WorkBriefSourceConversationTests
         var hits = new[] {
             Hit("DANA", "Can you send me the first design?", after: [later, newAsk]),
             Hit("GTEAM", "Can someone deal with the alarms?", after: []),
-            Hit("CCHAN", "<@UOWNER> Please review the screen.", after: [later], thread: "1710000000.000001"),
+            Hit("CCHAN", "<@UOWNER> Can you send the screen?", after: [later], thread: "1710000000.000001"),
             Hit("CALONE", "<@UOWNER> Check the plan.", after: [later]),
             Hit("DBOT", "Please restart the service.", after: [], bot: true)
         };
@@ -96,6 +96,108 @@ public sealed class WorkBriefSourceConversationTests
             .Single(s => s.Link.Url.Contains("DANA"));
         Assert.NotEqual(dm.Key, again.Key);
         Assert.Equal(followup.Key, Assert.Single(again.DirectStatements, s => !s.IsOwner).Key);
+    }
+
+    [Theory]
+    [InlineData("CPLANS")]
+    [InlineData("GROOM")]
+    public async Task Unthreaded_directed_question_can_be_answered_in_the_room_with_a_new_commitment(string channel)
+    {
+        var ask = Hit(channel, "Do you want to send your comments <@UOWNER> versus joining?", [
+            new { user_id = "UOWNER", ts = "1710000541.000012", text = "Yes will add my comments directly and can join a call if required." },
+            new { user_id = "UOTHER", ts = "1710000543.000013", text = "Who ordered the coffee?" }
+        ]);
+        var item = Assert.Single(await ReadSlack(ask));
+        Assert.Equal("owner", item.Conversation!.LatestAuthor);
+        var commitment = Assert.Single(item.DirectStatements);
+        Assert.True(commitment.IsOwner);
+        Assert.Contains("add my comments", commitment.Text);
+        var proof = Assert.Single(item.VerifiedSlackReplies);
+        Assert.Equal("1710000541.000012", proof.Value.MessageId);
+        Assert.Equal($"TTEST:{channel}:", proof.Value.ConversationId);
+        Assert.DoesNotContain("coffee", item.Excerpt);
+        Assert.DoesNotContain(proof.Value.MessageId, JsonSerializer.Serialize(item));
+    }
+
+    [Fact]
+    public async Task Nearby_unrelated_replies_and_competing_asks_do_not_clear_a_channel_question()
+    {
+        var ask = Hit("CPLANS", "Can you approve the launch <@UOWNER>?", [
+            new { user_id = "UX", ts = "1710000010.000002", text = "Can you approve the lunch order <@UOWNER>?" },
+            new { user_id = "UOWNER", ts = "1710000012.000002", text = "Yes" }
+        ]);
+        var item = Assert.Single(await ReadSlack(ask));
+        Assert.Empty(item.VerifiedSlackReplies);
+        Assert.False(Assert.Single(item.DirectStatements).IsOwner);
+        Assert.DoesNotContain("lunch", item.Excerpt);
+        Assert.DoesNotContain("Yes", item.Excerpt);
+    }
+
+    [Fact]
+    public async Task Replies_from_other_threads_channels_or_workspaces_do_not_enter_a_channel_question()
+    {
+        const string answer = "I will send the launch comments.";
+        var ask = Hit("CPLANS", "Can you send your launch comments <@UOWNER>?", [
+            new { user_id = "UOWNER", ts = "1710000050.000010", text = answer, thread_ts = "1710000000.000001" },
+            new { user_id = "UOWNER", ts = "1710000051.000011", text = answer, team_id = "TOTHER" },
+            new { user_id = "UOWNER", ts = "1710000052.000012", text = answer, channel_id = "COTHER" }
+        ]);
+        var item = Assert.Single(await ReadSlack(ask));
+        Assert.Empty(item.VerifiedSlackReplies);
+        Assert.DoesNotContain(answer, item.Excerpt);
+        Assert.False(Assert.Single(item.DirectStatements).IsOwner);
+    }
+
+    [Fact]
+    public async Task Recent_review_pairs_a_later_answer_with_the_right_question_and_reuses_the_verdict_until_an_edit()
+    {
+        const string channel = "CPROPOSALS";
+        const string deck = "Which typeface should we use for the launch deck <@UOWNER>?";
+        const string budget = "When will the travel budget be ready <@UOWNER>?";
+        var answer = "Circling back to the deck, the slab serif version is right.";
+        int calls = 0;
+        using var http = new HttpClient(new Handler(async r => {
+            if (r.RequestUri!.AbsolutePath.EndsWith("/auth.test")) return new { ok = true, user_id = "UOWNER", team_id = "TTEST" };
+            var body = await r.Content!.ReadFromJsonAsync<JsonElement>();
+            if (r.RequestUri.Host == "api.openai.com")
+            {
+                calls++;
+                var input = JsonSerializer.Deserialize<JsonElement>(body.GetProperty("messages")[1].Str("content"));
+                Assert.Equal(2, input.GetArrayLength());
+                var responses = input.EnumerateArray().ToDictionary(p => p.Str("id"), p => {
+                    var matched = p.Str("question") == deck && answer.Contains("slab serif");
+                    return new { answered = matched, askQuote = matched ? "typeface" : "", replyQuote = matched ? "slab serif" : "" };
+                });
+                return new { choices = new[] { new { finish_reason = "stop", message = new { role = "assistant", content = JsonSerializer.Serialize(responses) } } } };
+            }
+            var groupQuestion = new { user_id = "UANA", ts = "1710000010.000002", text = budget };
+            var laterAnswer = new { user_id = "UOWNER", ts = "1710259210.000002", text = answer };
+            var asks = new[] {
+                Hit(channel, deck, [groupQuestion, laterAnswer]),
+                Hit(channel, budget, [laterAnswer]) with { message_ts = groupQuestion.ts,
+                    permalink = $"https://example.slack.com/archives/{channel}/p1710000010000002" }
+            };
+            return new { ok = true, results = new { messages = body.GetProperty("channel_types")[0].GetString() == "im" ? [] : asks } };
+        }));
+        var config = new ConfigurationBuilder().AddConfiguration(Config).AddInMemoryCollection(new Dictionary<string, string?> {
+            ["OPENAI_API_KEY"] = "test", ["OPENAI_MODEL"] = "recent-context-test"
+        }).Build();
+        var sources = new WorkBriefSources(http, config);
+        for (var read = 0; read < 2; read++)
+        {
+            var result = await sources.SlackAsync("test", DateTimeOffset.UtcNow, [], default);
+            Assert.Equal(1, calls);
+            var resolved = Assert.Single(result, item => item.Excerpt.Contains(deck));
+            Assert.Equal("1710259210.000002", Assert.Single(resolved.VerifiedSlackReplies).Value.MessageId);
+            Assert.DoesNotContain(resolved.DirectStatements, s => !s.IsOwner);
+            var open = Assert.Single(result, item => item.Excerpt.Contains(budget));
+            Assert.Empty(open.VerifiedSlackReplies);
+            Assert.Equal(budget, Assert.Single(open.DirectStatements).Text);
+        }
+        answer = "Circling back to the deck, I still need to look at it.";
+        var edited = await sources.SlackAsync("test", DateTimeOffset.UtcNow, [], default);
+        Assert.All(edited, item => Assert.Empty(item.VerifiedSlackReplies));
+        Assert.Equal(2, calls);
     }
 
     [Fact]
@@ -138,6 +240,17 @@ public sealed class WorkBriefSourceConversationTests
     private static SlackHit Hit(string channel, string message, object[] after, string thread = "", bool bot = false) =>
         new("TTEST", channel, "UANA", "Ana", message, "1710000001.000001", thread,
             $"https://example.slack.com/archives/{channel}/p1710000001000001", bot, new { after });
+
+    private static async Task<List<BriefEvidence>> ReadSlack(SlackHit hit)
+    {
+        using var http = new HttpClient(new Handler(async r => {
+            if (r.RequestUri!.AbsolutePath.EndsWith("/auth.test")) return new { ok = true, user_id = "UOWNER", team_id = "TTEST" };
+            var search = await r.Content!.ReadFromJsonAsync<JsonElement>();
+            var direct = search.GetProperty("channel_types")[0].GetString() == "im";
+            return new { ok = true, results = new { messages = direct == !hit.channel_id.StartsWith('C') ? new[] { hit } : [] } };
+        }));
+        return await new WorkBriefSources(http, Config).SlackAsync("test", DateTimeOffset.UtcNow, [], default);
+    }
 
     private sealed class Handler(Func<HttpRequestMessage, Task<object>> respond) : HttpMessageHandler
     {

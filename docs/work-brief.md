@@ -12,6 +12,8 @@ The first search for older unanswered questions covers the previous 90 days of w
 
 A saved question stays in **You owe** across days, including after it passes the 90-day discovery window. A verified reply closes it on refresh. Tick the box next to an item in **First work block** or **You owe** when you have handled it, or in **Waiting on** once you have followed up. The confirmation offers **Undo**. The tick records the work in the dashboard. A new question in the same conversation can appear separately. If a conversation cannot be checked, its existing question stays open.
 
+For Slack, the brief looks for replies you posted in the same channel or DM, including ordinary messages and thread replies. When you circle back days later, the brief can compare your message with the specific open question. Ambiguous follow-ups stay open. You can ask dashboard chat who you followed up with. For a tracked question it matched, chat can show the date and link to your reply. A promise in that reply can still be a separate action.
+
 Open **Source details** for scan counts, search limits and incomplete reply checks. When a source fails, the summary flags the problem. **In progress → Finished by agents** shows recent handoffs.
 
 **Refresh brief** checks the connected sources again. The dashboard reuses the work suggestions when the same day's evidence, saved feedback and relevant time context still match. If the work refresh fails and an earlier work brief is available from today, a warning shows when that work section was last checked.
