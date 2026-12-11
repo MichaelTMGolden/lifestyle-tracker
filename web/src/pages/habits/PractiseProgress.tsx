@@ -61,7 +61,7 @@ function Section({ p }: { p: Progress }) {
       <Stat label="Last 7 days" value={p.thisWeek.minutes} unit="min" sub={week.text} tone={week.tone} />
       <Stat label="Days practised" value={p.thisWeek.days} sub={days.text} tone={days.tone} />
       <Stat label="All time" value={fmtHours(p.totals.minutes)} sub={`${p.totals.sessions} sessions`} />
-      <Stat label="Personal bests" value={p.recentBests.length} sub="last 30 days" tone={p.recentBests.length ? 'accent' : undefined} />
+      <Stat label="Personal bests" value={p.personalBests30} sub="last 30 days" tone={p.personalBests30 ? 'accent' : undefined} />
     </div>
     <div className="pp-milestone">
       <div className="hb-card__goal-line"><span>Next milestone: {fmtHours(ms.next)}</span><span>{fmtHours(ms.next - p.totals.minutes)} to go</span></div>

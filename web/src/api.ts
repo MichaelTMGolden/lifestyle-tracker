@@ -24,6 +24,8 @@ export type PractiseProgress = {
   focusArea: string | null; quietAreas: string[]
   skills: PractiseSkill[]
   recentBests: { activity: string; name: string; display: string | null; previousDisplay: string | null; date: string }[]
+  /** Every record broken in the last 30 days; recentBests lists only the latest per activity. */
+  personalBests30: number
 }
 export type RecentWorkout = {
   id: number; type: string; title: string | null; startedAt: string; endedAt: string | null; durationMinutes: number

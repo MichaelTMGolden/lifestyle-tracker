@@ -18,7 +18,9 @@ public record PractiseProgressResult(
     PractiseTotals Totals, PractiseCompare ThisWeek, PractiseCompare LastWeek,
     IReadOnlyList<PractiseWeek> Weeks, IReadOnlyList<PractiseArea> Areas,
     string? FocusArea, IReadOnlyList<string> QuietAreas,
-    IReadOnlyList<PractiseSkill> Skills, IReadOnlyList<PractiseBest> RecentBests);
+    IReadOnlyList<PractiseSkill> Skills, IReadOnlyList<PractiseBest> RecentBests,
+    /// <summary>Every record broken in the last 30 days (RecentBests keeps only the latest per activity).</summary>
+    int PersonalBests30);
 
 /// <summary>
 /// How practice in one instrument is going: time per week and per skill area,
@@ -76,11 +78,12 @@ public static class PractiseProgress
             .Select(g => (area: g.Key, minutes: g.Sum(s => s.DurationMinutes))).OrderByDescending(x => x.minutes).FirstOrDefault();
         var quiet = areas.Where(x => x.LastPractised is null || x.LastPractised <= today.AddDays(-14)).Select(x => x.Area).ToList();
 
+        var (bests, bestCount) = Bests(rows, today);
         return new PractiseProgressResult(
             instrument, rows.Count > 0, rows.Count > 0 ? rows[^1].RecordedAt : null,
             totals, Window(today.AddDays(-6), today), Window(today.AddDays(-13), today.AddDays(-7)),
             weeks, areas, focus.minutes > 0 ? focus.area : null, rows.Count > 0 ? quiet : [],
-            Skills(rows, today), Bests(rows, today));
+            Skills(rows, today), bests, bestCount);
     }
 
     private static bool Better(double a, double b, bool higher) => higher ? a > b : a < b;
@@ -121,11 +124,11 @@ public static class PractiseProgress
         // Most improved first, then the most practised; things done once at the end.
         return out_.OrderByDescending(s => s.Days >= 2)
             .ThenByDescending(s => s.ChangePct ?? int.MinValue)
-            .ThenByDescending(s => s.Runs).Take(40).ToList();
+            .ThenByDescending(s => s.Runs).ToList();
     }
 
     /// <summary>Each time a test's best was beaten in the last 30 days, newest first (first runs don't count).</summary>
-    private static List<PractiseBest> Bests(List<PractiseSession> rows, DateOnly today)
+    private static (List<PractiseBest> Latest, int Count) Bests(List<PractiseSession> rows, DateOnly today)
     {
         var bests = new List<PractiseBest>();
         foreach (var g in Scored(rows).GroupBy(s => (s.Kind, s.Activity)))
@@ -139,6 +142,6 @@ public static class PractiseProgress
             }
         }
         // Each activity's bests were added oldest first, so its last one is the latest (even on one day).
-        return bests.GroupBy(b => b.Activity).Select(g => g.Last()).OrderByDescending(b => b.Date).Take(6).ToList();
+        return (bests.GroupBy(b => b.Activity).Select(g => g.Last()).OrderByDescending(b => b.Date).Take(6).ToList(), bests.Count);
     }
 }

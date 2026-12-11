@@ -94,6 +94,15 @@ public class PractiseProgressTests
     }
 
     [Fact]
+    public void Counts_every_recent_best_beyond_the_six_listed()
+    {
+        var rows = Enumerable.Range(0, 8).SelectMany(i => new[] { S(40, activity: $"games:g{i}", value: 10), S(2, activity: $"games:g{i}", value: 20) }).ToArray();
+        var r = PractiseProgress.Build("voice", rows, Today);
+        Assert.Equal(6, r.RecentBests.Count);
+        Assert.Equal(8, r.PersonalBests30);
+    }
+
+    [Fact]
     public void Shows_the_bare_number_when_no_display_was_sent()
     {
         var rows = new[] { S(3, value: 55.25), S(1, value: 61.5) };
@@ -106,8 +115,11 @@ public class PractiseProgressTests
     public void Two_bests_on_one_day_show_the_later_one()
     {
         var rows = new[] { S(5, value: 40), S(1, value: 45), S(1, value: 50) };
-        var b = Assert.Single(PractiseProgress.Build("voice", rows, Today).RecentBests);
+        var r = PractiseProgress.Build("voice", rows, Today);
+        var b = Assert.Single(r.RecentBests);
         Assert.Equal(("50%", "45%"), (b.Display, b.PreviousDisplay));
+        // Both records count, though the list shows the latest.
+        Assert.Equal(2, r.PersonalBests30);
     }
 
     [Fact]
