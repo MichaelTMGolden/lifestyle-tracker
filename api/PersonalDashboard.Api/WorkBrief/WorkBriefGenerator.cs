@@ -143,7 +143,13 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
         };
         var fingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(fingerprintInput, Json)));
         if (previous?.Day == day && fingerprint == previousFingerprint)
-            return (DirectWorkActions.Filter(previous) with { WorkCalendar = workCalendar, CalendarEventCount = calendarEventCount }, fingerprint);
+        {
+            // History and bookmark warnings belong to a single refresh. Reuse the ranked
+            // suggestions and their tracker caveat while reporting this run's source checks.
+            if (previous.Warnings.Contains(BriefActionStatus.Unverified)) warnings.Add(BriefActionStatus.Unverified);
+            return (DirectWorkActions.Filter(previous) with { Warnings = warnings.Distinct().ToList(),
+                WorkCalendar = workCalendar, CalendarEventCount = calendarEventCount }, fingerprint);
+        }
         using var request = OpenAiDashboard.Request(config, new {
             model, store = false, max_completion_tokens = 3600,
             messages = new[] {
