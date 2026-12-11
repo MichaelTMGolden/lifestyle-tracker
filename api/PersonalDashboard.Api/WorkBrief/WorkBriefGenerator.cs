@@ -26,13 +26,19 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
     public async Task<WorkBriefResult> GenerateAsync(IReadOnlyList<BriefFeedbackInput> feedback, CancellationToken ct) =>
         (await GenerateOrReuseAsync(feedback, null, null, ct)).Result;
 
-    public async Task<(WorkBriefResult Result, string? Fingerprint)> GenerateOrReuseAsync(
+    public Task<(WorkBriefResult Result, string? Fingerprint)> GenerateOrReuseAsync(
         IReadOnlyList<BriefFeedbackInput> feedback, WorkBriefResult? previous, string? previousFingerprint, CancellationToken ct)
+        => GenerateOrReuseAsync(feedback, previous, previousFingerprint, null, ct);
+
+    internal async Task<(WorkBriefResult Result, string? Fingerprint)> GenerateOrReuseAsync(
+        IReadOnlyList<BriefFeedbackInput> feedback, WorkBriefResult? previous, string? previousFingerprint,
+        WorkQuestionInbox? inbox, CancellationToken ct)
     {
-        if (!Configured)
-            throw new WorkBriefException("Set OPENAI_API_KEY on the dashboard server to generate a work brief.", 503);
-        if (feedback.Sum(n => (long)n.Text.Length) > 48_000)
-            throw new WorkBriefException("Shorten or remove some saved feedback to fit the brief.", 422);
+        var modelProblem = !Configured
+            ? new WorkBriefException("Set OPENAI_API_KEY on the dashboard server to generate a work brief.", 503)
+            : feedback.Sum(n => (long)n.Text.Length) > 48_000
+                ? new WorkBriefException("Shorten or remove some saved feedback to fit the brief.", 422) : null;
+        if (modelProblem != null && inbox == null) throw modelProblem;
 
         var now = DateTimeOffset.UtcNow;
         var localNow = TimeZoneInfo.ConvertTime(now, WorkCalendar.Dublin);
@@ -42,6 +48,7 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
         var sources = new WorkBriefSources(client, config);
         var warnings = new List<string>();
         var evidence = new List<BriefEvidence>();
+        var historical = new List<BriefEvidence>();
         var sourcesRead = new List<string>();
         int? calendarEventCount = null;
         var workCalendar = BriefWorkCalendar.AfterFailedRead(day, previous?.WorkCalendar);
@@ -52,6 +59,8 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
             try
             {
                 var token = await tokens.GetAccessTokenAsync(source, ct);
+                if (source == "slack" && inbox != null)
+                    inbox.ResolveSlackBookmark = (pointer, cancel) => sources.SlackQuestionBookmarkAsync(token, pointer, cancel);
                 if (source == "calendar")
                 {
                     var calendar = await WorkCalendar.ReadDayAsync(client, token, day, ct, config);
@@ -59,9 +68,28 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
                     workCalendar = BriefWorkCalendar.FromRead(calendar, DateTimeOffset.UtcNow);
                     if (calendar.IsPartial) warnings.Add("Only part of today’s work calendar could be checked.");
                 }
-                else if (source == "gmail") evidence.AddRange(await sources.GmailAsync(token, since, warnings, ct));
-                else evidence.AddRange(await sources.SlackAsync(token, since, warnings, ct));
-                sourcesRead.Add(label);
+                else
+                {
+                    if (inbox != null)
+                    {
+                        var history = inbox.Request(label);
+                        try
+                        {
+                            var read = source == "gmail" ? await sources.GmailQuestionsAsync(token, history, ct)
+                                : await sources.SlackQuestionsAsync(token, history, ct);
+                            inbox.Received(label, history, read);
+                            historical.AddRange(read.Evidence);
+                            if (!sourcesRead.Contains(label)) sourcesRead.Add(label);
+                        }
+                        catch (Exception ex) when (WorkBriefSources.IsReadFailure(ex, ct))
+                        {
+                            inbox.Warnings.Add($"Older {label} questions could not be checked. Saved questions will be checked again.");
+                        }
+                    }
+                    evidence.AddRange(source == "gmail" ? await sources.GmailAsync(token, since, warnings, ct)
+                        : await sources.SlackAsync(token, since, warnings, ct));
+                }
+                if (!sourcesRead.Contains(label)) sourcesRead.Add(label);
             }
             catch (WorkConnectionException ex)
             {
@@ -74,17 +102,26 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
                 unavailableStatus = 502;
             }
         }
+        var recentKeys = evidence.Select(e => e.Key).ToHashSet();
+        evidence = evidence.Concat(historical).DistinctBy(e => e.Key).ToList();
+        inbox?.Observe(evidence.Concat(historical));
         var trackerLookup = new WorkTrackerLookup(client, config);
         var discovered = await trackerLookup.DiscoverAsync(warnings, ct, sourcesRead);
         var referenced = await trackerLookup.ReadAsync(evidence.Select(e => e.Excerpt + "\n" + e.TrackerHints), warnings, ct);
         var trackers = new WorkBriefTrackers(trackerLookup, discovered, referenced, evidence);
         foreach (var provider in referenced.Select(t => t.Reference.Contains('#') ? "GitHub" : "Jira").Distinct())
             if (!sourcesRead.Contains(provider)) sourcesRead.Add(provider);
+        // A missing model must not disable verified reply detection for already tracked questions.
+        if (modelProblem != null) throw new WorkBriefException(modelProblem.Message, modelProblem.StatusCode) { WorkCalendar = workCalendar };
         if (sourcesRead.Count == 0) throw new WorkBriefException(string.Join(" ", warnings), unavailableStatus);
+        if (inbox != null)
+            await inbox.ClassifyHistoryAsync(client, config, historical, trackers, feedback, day, ct);
         // Calendar entries are shown directly. Only human conversations can create model-proposed actions.
         // Tracker evidence is included for relevant conversations, plus the discovered state used on the dashboard.
-        var conversations = evidence.Where(e => e.Provider is "Gmail" or "Slack" && e.Conversation?.AutomatedOnly != true).ToList();
-        if (conversations.Count == 0) return (AssembleBrief([], []), null);
+        var conversations = evidence.Where(e => recentKeys.Contains(e.Key) && e.Provider is ("Gmail" or "Slack") &&
+            e.Conversation?.AutomatedOnly != true).ToList();
+        if (conversations.Count == 0)
+            return (AssembleBrief([], []), null);
         var relatedReferences = conversations.SelectMany(e => trackers.SourceReferences.GetValueOrDefault(e.Key) ?? []).ToHashSet();
         var modelEvidence = conversations.Concat(evidence.Where(e => e.Provider is "GitHub" or "Jira" &&
             (trackers.SourceReferences.GetValueOrDefault(e.Key) ?? []).Any(relatedReferences.Contains))).ToList();
@@ -96,7 +133,7 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
         var fingerprintInput = new {
             day, model, SystemPrompt, feedback, sourcesRead = sourcesRead.Order(), warnings = warnings.Order(),
             dayPart = localNow.Hour < 12 ? "morning" : localNow.Hour < 17 ? "afternoon" : "evening",
-            evidence = evidence.OrderBy(e => e.Key).Select(e => new { e.Key, e.Excerpt, e.Link, e.TrackerHints, e.Conversation,
+            evidence = evidence.Where(e => recentKeys.Contains(e.Key) || e.Provider is "GitHub" or "Jira").OrderBy(e => e.Key).Select(e => new { e.Key, e.Excerpt, e.Link, e.TrackerHints, e.Conversation,
                 statementKeys = e.DirectStatements.Select(s => s.Key),
                 references = trackers.SourceReferences.GetValueOrDefault(e.Key)?.Order() }),
         };
@@ -138,7 +175,8 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
             if (items.GetArrayLength() > MaxItems)
                 throw new InvalidModelOutput("OpenAI exceeded the brief item limit.");
             parsingFailure = "The generated brief could not be matched to its source records.";
-            return (AssembleBrief(items.EnumerateArray(), modelEvidence), fingerprint);
+            var verified = AssembleBrief(items.EnumerateArray(), modelEvidence);
+            return (verified, fingerprint);
         }
         catch (InvalidModelOutput ex)
         {
@@ -214,8 +252,15 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
             var references = trackers.ActionReferences(verified, title, reason, cited);
             var key = statement?.Key ?? ids.Min(StringComparer.Ordinal)!;
             if (handled.Contains(key) || ids.Any(handled.Contains)) continue;
-            var item = new BriefItem(key, title, reason, cited.Select(e => e.Link).ToList()) {
-                TrackerReferences = references, DirectRequestKind = statement == null ? null : kind, RequestedBy = statement?.Actor
+            var pointer = statement is { IsOwner: false, Pointer: not null } &&
+                (kind is "reply" or "decision" || quote.Contains('?')) ? statement.Pointer : null;
+            // A durable question links to the message that actually establishes the ask.
+            // This also keeps its data confined to the connection that owns it.
+            var links = pointer == null ? cited.Select(e => e.Link).ToList()
+                : [cited.First(e => e.DirectStatements.Any(s => s.Key == key)).Link];
+            var item = new BriefItem(key, title, reason, links) {
+                TrackerReferences = references, DirectRequestKind = statement == null ? null : kind, RequestedBy = statement?.Actor,
+                IsTrackedQuestion = pointer != null, AskedAt = pointer?.AskedOn
             };
             bool independent = category == "action" && DirectWorkActions.IsIndependent(item);
             if (category == "action" && references.Length > 0 && verified.Count == 0 && !independent)
@@ -290,6 +335,8 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
         directStatements record as its anchor: copy the actor label exactly, and copy a short contiguous quote
         (4 to 350 characters) that expresses the question, decision, explicit request, or owner's promise.
         A generic status, greeting, acknowledgement, offer of help, or note about someone else's plan is insufficient.
+        Older messages may be included alongside new messages. Use dates as evidence, never present an older
+        invitation or an expired time slot as upcoming. Keep answerable questions eligible regardless of age.
         The source must establish both the substance and who owes it. State the actual question to answer,
         choice to make or artefact to deliver. Explain who needs it and why it is still open, without copying
         source keys, links, or private details into the title or reason. Never invent deadlines or urgency.

@@ -26,7 +26,7 @@ internal static class ChatDayOverview
         var workBrief = work == null ? null : new {
             work.Day, work.RefreshedAt, work.WorkRefreshedAt, stale = work.Day != dublinDay,
             firstWorkBlock = WorkItem(work.First),
-            youOwe = Limit(work.Owe, 14, "workBrief.youOwe").Select(WorkItem).ToArray(),
+            youOwe = Limit(YouOwe(work), 14, "workBrief.youOwe").Select(WorkItem).ToArray(),
             waitingOn = Limit(work.Waiting, 10, "workBrief.waitingOn").Select(WorkItem).ToArray(),
             inProgress = Limit(work.InProgress, 18, "workBrief.inProgress").Select(WorkItem).ToArray(),
             finishedByAgents = Limit(work.AgentFinished, 8, "workBrief.finishedByAgents").Select(WorkItem).ToArray(),
@@ -131,9 +131,12 @@ internal static class ChatDayOverview
         return new { day = overview, planningWindow, habitBalance, workCoverage };
     }
 
+    internal static IReadOnlyList<BriefItem> YouOwe(WorkBriefResult brief) =>
+        brief.First is { IsTrackedQuestion: true } first ? [first, .. brief.Owe.Where(i => i.Key != first.Key)] : brief.Owe;
+
     internal static object? WorkItem(BriefItem? item) => item == null ? null : new {
         title = Clip(item.Title), reason = Clip(item.Reason, 220), requestedReview = item.IsRequestedReview,
-        item.DirectRequestKind, requestedBy = Clip(item.RequestedBy, 120),
+        item.DirectRequestKind, requestedBy = Clip(item.RequestedBy, 120), item.AskedAt,
         agent = Clip(item.AgentLog?.Agent, 80), ticket = Clip(item.AgentLog?.Ticket, 48),
         handoff = Clip(item.AgentLog?.Note, 200), updatedAt = item.AgentLog?.At
     };

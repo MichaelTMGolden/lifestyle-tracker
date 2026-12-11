@@ -35,11 +35,12 @@ internal static class ChatWorkItems
         if (brief == null) return new { available = false, reason = "There is no saved brief yet." };
 
         var sections = new (string Name, IEnumerable<BriefItem> Items)[] {
-            ("first", brief.First == null ? [] : [brief.First]), ("owe", brief.Owe), ("waiting", brief.Waiting),
+            ("first", brief.First == null ? [] : [brief.First]),
+            ("owe", section == "owe" ? ChatDayOverview.YouOwe(brief) : brief.Owe), ("waiting", brief.Waiting),
             ("in_progress", brief.InProgress), ("finished", brief.AgentFinished)
         };
         bool Includes(string? value) => value?.Contains(query, StringComparison.OrdinalIgnoreCase) == true;
-        bool Matches(BriefItem item) => Includes(item.Title) || Includes(item.Reason) || Includes(item.AgentLog?.Ticket) ||
+        bool Matches(BriefItem item) => Includes(item.Title) || Includes(item.Reason) || Includes(item.RequestedBy) || Includes(item.AgentLog?.Ticket) ||
             Includes(item.AgentLog?.Agent) || Includes(item.AgentLog?.Note) || item.Sources.Any(s => Includes(s.Label)) ||
             item.TrackerReferences.Any(Includes);
         var hits = sections.Where(s => section == "all" || s.Name == section)

@@ -9,6 +9,8 @@ public sealed record BriefItem(string Key, string Title, string Reason, List<Bri
     // Recorded only after the generator verifies the direct request against a human source.
     public string? DirectRequestKind { get; init; }
     public string? RequestedBy { get; init; }
+    public bool IsTrackedQuestion { get; init; }
+    public DateTimeOffset? AskedAt { get; init; }
     public BriefAgentActivity? AgentLog { get; init; }
 }
 public sealed record WorkBriefResult(DateOnly Day, BriefItem? First, List<BriefItem> Owe,
@@ -21,5 +23,6 @@ public sealed record WorkBriefResult(DateOnly Day, BriefItem? First, List<BriefI
     public BriefWorkCalendar? WorkCalendar { get; init; }
     public DateTimeOffset? RefreshedAt { get; init; }
     public DateTimeOffset? WorkRefreshedAt { get; init; }
+    public Dictionary<string, int>? QuestionScan { get; init; }
 }
 public sealed record BriefFeedbackInput(string Scope, string Target, string? ItemKey, string Text);
