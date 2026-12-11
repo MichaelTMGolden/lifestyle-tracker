@@ -6,6 +6,27 @@ export type HevySyncResult = { ok: boolean; error: string | null; created: numbe
 export type WorkoutHabits = { strength: number | null; run: number | null; other: number | null }
 export type PractiseHabits = { voice: number | null; guitar: number | null }
 export type PractiseHubStatus = { hasKey: boolean; lastReceivedAt: string | null; sessions: number; path: string; habits: PractiseHabits }
+export type PractiseInstrument = 'voice' | 'guitar'
+export type PractiseCompare = { minutes: number; sessions: number; days: number }
+export type PractisePoint = { date: string; value: number; display: string | null }
+export type PractiseSkill = {
+  activity: string; name: string; area: string; kind: string; unit: string | null; higherIsBetter: boolean
+  runs: number; days: number; firstDisplay: string | null; latestDisplay: string | null; bestDisplay: string | null
+  /** + = better, % of where it started; null until there are two days of scores. */
+  changePct: number | null; lastPractised: string; points: PractisePoint[]
+}
+export type PractiseProgress = {
+  instrument: PractiseInstrument; hasData: boolean; lastSessionAt: string | null
+  totals: { minutes: number; sessions: number; activeDays: number; firstDay: string | null }
+  thisWeek: PractiseCompare; lastWeek: PractiseCompare
+  weeks: { weekStart: string; minutes: number; sessions: number }[]
+  areas: { area: string; minutes30: number; minutesPrev30: number; sessions30: number; lastPractised: string | null }[]
+  focusArea: string | null; quietAreas: string[]
+  skills: PractiseSkill[]
+  recentBests: { kind: string; activity: string; name: string; display: string | null; previousDisplay: string | null; date: string }[]
+  /** Every record broken in the last 30 days; recentBests lists only the latest per activity. */
+  personalBests30: number
+}
 export type RecentWorkout = {
   id: number; type: string; title: string | null; startedAt: string; endedAt: string | null; durationMinutes: number
   distanceMeters: number | null; calories: number | null; averageHeartRate: number | null; source: string
@@ -632,6 +653,7 @@ export const api = {
   practiseHubNewKey: () => post<{ key: string; path: string }>('/api/connections/practise-hub/key'),
   practiseHubRevokeKey: () => send<void>('DELETE', '/api/connections/practise-hub/key'),
   setPractiseHabits: (h: PractiseHabits) => send<PractiseHabits>('PUT', '/api/connections/practise-hub/habits', h),
+  practiseProgress: (instrument: PractiseInstrument) => get<PractiseProgress>(`/api/practise-hub/progress?instrument=${instrument}`),
   workoutHabits: () => get<WorkoutHabits>('/api/connections/workouts/habits'),
   setWorkoutHabits: (h: WorkoutHabits) => send<void>('PUT', '/api/connections/workouts/habits', h),
   recentWorkouts: (days = 90) => get<RecentWorkout[]>(`/api/workouts/recent?days=${days}`),

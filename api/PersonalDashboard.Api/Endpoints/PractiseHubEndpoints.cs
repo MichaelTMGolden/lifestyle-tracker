@@ -88,6 +88,14 @@ public static class PractiseHubEndpoints
             return Results.Ok(await ResolvedHabitsAsync(db));
         });
 
+        // How one instrument is going: time per week and skill area, score trends, recent bests.
+        api.MapGet("/practise-hub/progress", async (AppDbContext db, HttpRequest req, string instrument = "voice") =>
+        {
+            if (!PractiseProgress.AreasFor.ContainsKey(instrument)) return Results.BadRequest(new { message = "instrument must be voice or guitar" });
+            var rows = await db.PractiseSessions.AsNoTracking().Where(s => s.Instrument == instrument).ToListAsync();
+            return Results.Ok(PractiseProgress.Build(instrument, rows, ClientClock.From(req).Today));
+        });
+
         // Recent sessions, newest first (for the screens that will use them).
         api.MapGet("/practise-hub/sessions", async (AppDbContext db, HttpRequest req, int days = 30) =>
         {
