@@ -54,12 +54,20 @@ internal static partial class DirectWorkActions
         @"(?:mockups?|wireframes?|designs?|drafts?|notes?|links?|summar(?:y|ies)|reports?|specs?|proposals?|answers?|files?|copies|copy|estimates?|schedules?)\b", MatchOptions)]
     private static partial Regex IndependentDeliverable();
 
-    [GeneratedRegex(@"^(?:(?:create|draft|prepare|write|draw|design|deliver|share|produce|update|finali[sz]e)\s+.{0,80}\b" +
-        @"(?:designs?|wireframes?|mockups?|prototypes?|specifications?|design specs?)|" +
-        @"(?:(?:UX|UI|technical|product|interaction|visual)\s+)?(?:wireframes?|mockups?|designs?|prototypes?)\b)", MatchOptions)]
+    [GeneratedRegex(@"^(?:design\s+(?:the|an?|our|new)\s+\S|" +
+        @"(?:create|draft|prepare|write|draw|design|deliver|share|produce|update|finali[sz]e)\s+.{0,80}\b" +
+        @"(?:designs?|wireframes?|mockups?|prototypes?|design (?:specifications?|specs?|brief|document))\b|" +
+        @"(?:(?:UX|UI|technical|product|interaction|visual)\s+)?(?:wireframes?|mockups?|prototypes?|design(?:s for| (?:brief|document|specs?)))\b)", MatchOptions)]
     private static partial Regex DesignDeliverable();
 
-    internal static bool IsDesignDeliverable(string title) => DesignDeliverable().IsMatch(title.Trim());
+    // “Design system” often names a component rather than an assignment to produce a design.
+    // Applying an existing design is also implementation work, even if its title names a mockup.
+    [GeneratedRegex(@"^(?:(?:UX|UI)\s+)?design[ -]system\b|" +
+        @"\b(?:to|and|then)\s+(?:fix|implement|deploy|merge|apply|integrate|match|reflect|align with)\b", MatchOptions)]
+    private static partial Regex DesignImplementation();
+
+    internal static bool IsDesignDeliverable(string title) =>
+        DesignDeliverable().IsMatch(title.Trim()) && !DesignImplementation().IsMatch(title.Trim());
 
     private static bool HumanSource(BriefSource source) =>
         Uri.TryCreate(source.Url, UriKind.Absolute, out var uri) && uri.Scheme == "https" &&

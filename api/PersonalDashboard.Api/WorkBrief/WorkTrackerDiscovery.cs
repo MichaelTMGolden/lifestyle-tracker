@@ -31,27 +31,16 @@ internal sealed partial class WorkTrackerLookup
             warnings.AddRange(result.Warnings);
             all.AddRange(result.Items);
         }
-        // A review request has a specific next action even though implementation is already underway.
+        // Preserve the review relationship when searches overlap so it cannot become a fresh implementation task.
         return all.OrderByDescending(item => item.State == "review").DistinctBy(item => item.Reference).ToList();
     }
 
-    internal async Task<HashSet<string>> OutstandingReviewsAsync(IEnumerable<string> references, List<string> warnings, CancellationToken ct)
-    {
-        var reviewRepos = references.Select(r => r.Split('#')[0]).Where(repos.Contains).Distinct().ToArray();
-        if (reviewRepos.Length == 0) return [];
-        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        budget.CancelAfter(TimeSpan.FromSeconds(15));
-        var result = await DiscoverGitHubAsync(budget.Token, ct, reviewRepos);
-        warnings.AddRange(result.Warnings);
-        return result.Items.Select(i => i.Reference).ToHashSet(StringComparer.OrdinalIgnoreCase);
-    }
-
-    private async Task<Listing> DiscoverGitHubAsync(CancellationToken budget, CancellationToken caller, string[]? reviewRepos = null)
+    private async Task<Listing> DiscoverGitHubAsync(CancellationToken budget, CancellationToken caller)
     {
         var result = new Listing();
         if (repos.Count == 0 || string.IsNullOrWhiteSpace(config["WORK_GITHUB_TOKEN"])) return result;
-        var groups = (reviewRepos ?? repos.Order(StringComparer.Ordinal).ToArray()).Take(MaxDiscoveryScopes).Chunk(25).ToArray();
-        if (reviewRepos == null && repos.Count > MaxDiscoveryScopes)
+        var groups = repos.Order(StringComparer.Ordinal).Take(MaxDiscoveryScopes).Chunk(25).ToArray();
+        if (repos.Count > MaxDiscoveryScopes)
             result.Warnings.Add($"GitHub discovery covered the first {MaxDiscoveryScopes} configured repositories.");
 
         foreach (var (filter, relation) in new[] {
@@ -60,7 +49,6 @@ internal sealed partial class WorkTrackerLookup
             ("is:issue assignee:@me", "Assigned to you")
         })
         {
-            if (reviewRepos != null && relation != "Review requested") continue;
             var matches = new List<(TrackerItem Item, string Updated)>();
             foreach (var group in groups)
             {

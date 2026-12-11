@@ -102,4 +102,13 @@ public sealed class DirectWorkActionsTests
         Assert.Empty(result.Owe);
         Assert.False(DirectWorkActions.IsIndependent(design));
     }
+
+    [Theory]
+    [InlineData("Design system navigation is broken", false)]
+    [InlineData("Update checkout code to implement the approved design", false)]
+    [InlineData("Deploy and merge the new checkout design", false)]
+    [InlineData("Design the onboarding flow", true)]
+    [InlineData("Create checkout wireframes", true)]
+    public void Design_assignments_require_making_an_artifact(string title, bool expected) =>
+        Assert.Equal(expected, DirectWorkActions.IsDesignDeliverable(title));
 }
