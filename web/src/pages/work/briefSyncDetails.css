@@ -1,0 +1,7 @@
+.wb-sync-details { color: var(--rite-muted); font: 400 13px/1.5 var(--font-body); }
+.wb-sync-details > summary { cursor: pointer; width: fit-content; padding: 8px var(--rite-4); }
+.wb-sync-details[data-issue] > summary { color: var(--rite-accent-light); font-weight: 600; }
+.wb-sync-content { padding: 0 var(--rite-4) var(--rite-2); overflow-wrap: anywhere; }
+.wb-sync-content p, .wb-sync-content ul { margin: 0; }
+.wb-sync-content ul { padding-inline-start: 1.2em; }
+.wb-sync-content ul li { margin-block: 4px; }

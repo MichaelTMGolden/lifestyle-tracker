@@ -11,6 +11,24 @@ namespace PersonalDashboard.Api.Tests;
 public class WorkBriefGenerationTests
 {
     [Fact]
+    public async Task Waiting_keys_survive_rewording_and_change_for_a_later_commitment_in_the_same_thread()
+    {
+        async Task<BriefItem> Wait(string title, string time)
+        {
+            var result = await new Providers { GmailCategory = "waiting", GmailTitle = title,
+                GmailFollowup = "I will send you the drawings.", GmailFollowupTime = time }.Generate([]);
+            return Assert.Single(result.Waiting, i => i.Sources.Any(s => s.Url.Contains("mail.google.com")));
+        }
+        var first = await Wait("Wait for drawings", "3000");
+        var restated = await Wait("Await the drawings", "3000");
+        var next = await Wait("Wait for drawings", "4000");
+        Assert.NotNull(first.WaitingMessage);
+        Assert.Equal(first.Key, restated.Key);
+        Assert.NotEqual(first.Key, next.Key);
+        Assert.Equal(first.WaitingMessage.PreviousKey, next.WaitingMessage!.PreviousKey);
+    }
+
+    [Fact]
     public async Task Reread_reuses_matching_work_evidence_and_resynthesizes_for_feedback_or_new_messages()
     {
         var providers = new Providers();

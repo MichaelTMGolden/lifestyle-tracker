@@ -25,6 +25,29 @@ public sealed class WorkQuestionRefreshTests
     private const string Title = "Choose an intake layout for Maya";
     private const string Owner = "owner@example.test";
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Undo_after_refresh_uses_verified_reply_state(bool replied)
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+            ["OPENAI_API_KEY"] = "test", ["WORK_GMAIL_ACCOUNT"] = Owner
+        }).Build();
+        using var provider = new Provider();
+        await using var db = new AppDbContext(options);
+        var service = new DailyBriefRefresh(db, new WorkBriefGenerator(provider, provider, config), config, provider, provider);
+        var question = (await service.RefreshAsync(false, default)).First!;
+        await WorkQuestionCompletion.MarkItemDoneAsync(question.Key, db, default);
+        provider.Replied = replied;
+        await service.RefreshAsync(false, default);
+        Assert.Null((await WorkBriefEndpoints.ReadLatestAsync(db, provider, config, default))!.First);
+        await using var reopened = new AppDbContext(options);
+        await WorkQuestionCompletion.UndoAsync(question.Key, reopened, default);
+        var visible = await WorkBriefEndpoints.ReadLatestAsync(reopened, provider, config, default);
+        Assert.Equal(replied ? null : question.Key, visible!.First?.Key);
+    }
+
     [Fact]
     public async Task Archived_question_survives_disconnected_day_and_server_restart_then_a_sent_reply_clears_today_and_chat()
     {

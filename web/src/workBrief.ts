@@ -44,7 +44,6 @@ export type WorkFeedback = {
 }
 export type FeedbackInput = Omit<WorkFeedback, 'id' | 'day'> & { day?: string }
 export type FeedbackContext = { item?: BriefItem; day?: string }
-export type OpenFeedback = (context?: FeedbackContext) => void
 
 const base = '/api/work-brief'
 const workRead = { cache: 'no-store' } as const
@@ -65,7 +64,8 @@ export const workBriefApi = {
   latest: (signal?: AbortSignal) => get<WorkBrief | null>(base + '/latest', { ...workRead, signal }),
   agentLogRevision: (signal?: AbortSignal) => get<number>(base + '/agent-log/revision', { ...workRead, signal }),
   generate: () => send<WorkBrief>('POST', base + '/generate', undefined, workWrite),
-  markQuestionDone: (key: string) => send<void>('POST', base + '/questions/' + encodeURIComponent(key) + '/done', undefined, workWrite),
+  markItemDone: (key: string) => send<void>('POST', base + '/items/' + encodeURIComponent(key) + '/done', undefined, workWrite),
+  undoItemDone: (key: string) => send<void>('DELETE', base + '/items/' + encodeURIComponent(key) + '/done', undefined, workWrite),
   feedback: () => get<WorkFeedback[]>(base + '/feedback', workRead),
   saveFeedback: (id: number | null, input: FeedbackInput) => id == null
     ? send<unknown>('POST', base + '/feedback', input, workWrite)

@@ -1,6 +1,7 @@
 namespace PersonalDashboard.Api.WorkBrief;
 
 public sealed record BriefSource(string Label, string Url);
+public sealed record BriefWaitingMessage(string PreviousKey, DateTimeOffset At);
 public sealed record BriefAgentActivity(string Agent, string? Ticket, DateTimeOffset At, string? Note, string? Actor);
 public sealed record BriefItem(string Key, string Title, string Reason, List<BriefSource> Sources)
 {
@@ -11,6 +12,7 @@ public sealed record BriefItem(string Key, string Title, string Reason, List<Bri
     public string? RequestedBy { get; init; }
     public bool IsTrackedQuestion { get; init; }
     public DateTimeOffset? AskedAt { get; init; }
+    public BriefWaitingMessage? WaitingMessage { get; init; }
     public BriefAgentActivity? AgentLog { get; init; }
 }
 public sealed record WorkBriefResult(DateOnly Day, BriefItem? First, List<BriefItem> Owe,

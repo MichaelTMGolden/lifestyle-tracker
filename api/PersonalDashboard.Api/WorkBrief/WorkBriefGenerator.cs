@@ -138,7 +138,7 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
             day, model, SystemPrompt, feedback, sourcesRead = sourcesRead.Order(), warnings = warnings.Order(),
             dayPart = localNow.Hour < 12 ? "morning" : localNow.Hour < 17 ? "afternoon" : "evening",
             evidence = evidence.Where(e => recentKeys.Contains(e.Key) || e.Provider is "GitHub" or "Jira").OrderBy(e => e.Key).Select(e => new { e.Key, e.Excerpt, e.Link, e.TrackerHints, e.Conversation,
-                statementKeys = e.DirectStatements.Select(s => s.Key),
+                statementKeys = e.DirectStatements.Select(s => s.Key), waitingKey = e.Conversation?.WaitingMessageKey,
                 references = trackers.SourceReferences.GetValueOrDefault(e.Key)?.Order() }),
         };
         var fingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(fingerprintInput, Json)));
@@ -260,7 +260,22 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
             }
             if (category == "in_progress" && cited.All(e => e.Provider is "GitHub" or "Jira")) continue;
             var references = trackers.ActionReferences(verified, title, reason, cited);
-            var key = statement?.Key ?? ids.Min(StringComparer.Ordinal)!;
+            var previousKey = ids.Min(StringComparer.Ordinal)!;
+            var key = statement?.Key ?? previousKey;
+            BriefWaitingMessage? waitingMessage = null;
+            if (category == "waiting")
+            {
+                var source = cited.Where(e => e.Conversation?.WaitingMessageKey != null).OrderBy(e => e.Key, StringComparer.Ordinal).FirstOrDefault();
+                if (source?.Conversation is { WaitingMessageKey: { } message } conversation)
+                {
+                    var millis = conversation.WaitingMessageTime * (source.Provider == "Slack" ? 1000 : 1);
+                    if (millis is >= 0 and < 253402300800000)
+                    {
+                        key = BriefEvidence.KeyFor("waiting", message);
+                        waitingMessage = new(previousKey, DateTimeOffset.FromUnixTimeMilliseconds((long)millis));
+                    }
+                }
+            }
             if (handled.Contains(key) || ids.Any(handled.Contains)) continue;
             var pointer = statement is { IsOwner: false, Pointer: not null } &&
                 (kind is "reply" or "decision" || quote.Contains('?')) ? statement.Pointer : null;
@@ -270,7 +285,7 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
                 : [cited.First(e => e.DirectStatements.Any(s => s.Key == key)).Link];
             var item = new BriefItem(key, title, reason, links) {
                 TrackerReferences = references, DirectRequestKind = statement == null ? null : kind, RequestedBy = statement?.Actor,
-                IsTrackedQuestion = pointer != null, AskedAt = pointer?.AskedOn
+                IsTrackedQuestion = pointer != null, AskedAt = pointer?.AskedOn, WaitingMessage = waitingMessage
             };
             bool independent = category == "action" && DirectWorkActions.IsIndependent(item);
             if (category == "action" && references.Length > 0 && verified.Count == 0 && !independent)

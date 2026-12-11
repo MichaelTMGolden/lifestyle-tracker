@@ -5,7 +5,11 @@ using System.Text.RegularExpressions;
 namespace PersonalDashboard.Api.WorkBrief;
 
 internal sealed record BriefConversation(string Audience, string LatestAuthor, bool OwnerReplied, bool LatestAfterOwner,
-    bool AutomatedOnly, bool Partial);
+    bool AutomatedOnly, bool Partial)
+{
+    [JsonIgnore] public string? WaitingMessageKey { get; init; }
+    [JsonIgnore] public decimal WaitingMessageTime { get; init; }
+}
 internal sealed record BriefDirectStatement(string Actor, string Text, bool IsOwner, [property: JsonIgnore] string Key)
 {
     [JsonIgnore] public QuestionPointer? Pointer { get; init; }
@@ -23,10 +27,14 @@ internal sealed partial class WorkBriefSources
         var last = turns[^1];
         var ownerAt = turns.FindLastIndex(t => t.IsOwner && !t.Automated);
         var lastIncoming = turns.LastOrDefault(t => !t.IsOwner && !t.Automated);
+        var waiting = turns.LastOrDefault(t => !t.IsOwner && !t.Automated && DirectRequestEvidence.IsCommitment(t.Text))
+            ?? lastIncoming;
         return new(lastIncoming?.Audience ?? last.Audience,
             last.Automated ? "automated" : last.IsOwner ? "owner" : last.Actor.Length > 0 ? "other" : "unknown",
             ownerAt > 0 && turns.Take(ownerAt).Any(t => !t.IsOwner && !t.Automated),
-            !last.IsOwner && !last.Automated && ownerAt >= 0, turns.All(t => t.Automated), partial);
+            !last.IsOwner && !last.Automated && ownerAt >= 0, turns.All(t => t.Automated), partial) {
+            WaitingMessageKey = waiting?.Key, WaitingMessageTime = waiting?.Time ?? 0
+        };
     }
 
     private static IReadOnlyList<BriefDirectStatement> EligibleStatements(List<MessageTurn> turns)

@@ -18,9 +18,10 @@ export function youOwe(brief?: WorkBrief | null) {
   return [first, ...brief.owe.filter(item => item.key !== first.key)]
 }
 
-export function withoutDoneQuestion(brief: WorkBrief | null | undefined, key: string) {
+export function withoutDoneItem(brief: WorkBrief | null | undefined, key: string) {
   if (!brief) return brief
   const owe = brief.owe.filter(item => item.key !== key)
-  if (brief.first?.key !== key) return { ...brief, owe }
-  return { ...brief, first: owe[0] ?? null, owe: owe.slice(1) }
+  const waiting = brief.waiting.filter(item => item.key !== key)
+  if (brief.first?.key !== key) return { ...brief, owe, waiting }
+  return { ...brief, first: owe[0] ?? null, owe: owe.slice(1), waiting }
 }

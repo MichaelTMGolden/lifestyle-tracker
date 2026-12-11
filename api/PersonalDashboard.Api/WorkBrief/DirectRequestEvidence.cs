@@ -8,6 +8,8 @@ internal static partial class DirectRequestEvidence
     [GeneratedRegex(@"\b(?:I owe you|I['’]m (?:working on|designing|drafting)|(?:I(?:['’]ll| will| shall| intend to| plan to| promise to|['’]m going to)|let me|will)\s+(?:(?:also|personally|definitely)\s+)?" + WorkVerb + @")\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OwnerCommitment();
 
+    internal static bool IsCommitment(string text) => OwnerCommitment().IsMatch(text);
+
     internal static bool Matches(BriefDirectStatement statement, string actor, string quote, string title)
     {
         if (!string.Equals(statement.Actor, actor, StringComparison.OrdinalIgnoreCase)) return false;

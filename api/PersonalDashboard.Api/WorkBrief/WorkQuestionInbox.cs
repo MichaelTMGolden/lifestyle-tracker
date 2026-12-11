@@ -35,7 +35,7 @@ internal sealed class WorkQuestionInbox
 
     internal static async Task<WorkQuestionInbox> LoadAsync(AppDbContext db, DateTimeOffset now, CancellationToken ct)
     {
-        var inbox = new WorkQuestionInbox(now, await WorkQuestionCompletion.DoneAsync(db, ct));
+        var inbox = new WorkQuestionInbox(now, await WorkQuestionCompletion.DoneAsync(db, ct, pruneAt: now));
         foreach (var provider in new[] { "Gmail", "Slack" })
         {
             var row = await db.AppSecrets.FindAsync([StorageKey(provider)], ct);
