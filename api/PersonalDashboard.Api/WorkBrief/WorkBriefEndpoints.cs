@@ -14,8 +14,12 @@ public static class WorkBriefEndpoints
     public static void MapWorkBrief(this RouteGroupBuilder api)
     {
         var brief = api.MapGroup("/work-brief");
-        brief.MapGet("/status", (WorkBriefGenerator generator) => Results.Ok(new {
-            assistantConfigured = generator.Configured
+        brief.MapGet("/status", (WorkBriefGenerator generator, IConfiguration config) => Results.Ok(new {
+            assistantConfigured = generator.Configured,
+            trackerSetup = new {
+                github = WorkTrackerLookup.IsGitHubConfigured(config),
+                jira = WorkTrackerLookup.IsJiraConfigured(config)
+            }
         }));
         brief.MapPost("/generate", Generate);
         brief.MapGet("/feedback", async (AppDbContext db, CancellationToken ct) =>

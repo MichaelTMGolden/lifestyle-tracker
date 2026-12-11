@@ -13,6 +13,8 @@ namespace PersonalDashboard.Api.WorkBrief;
 // Only the key and excerpt go to the model. The server owns every destination shown in the UI.
 internal sealed record BriefEvidence(string Key, string Provider, string Excerpt, [property: JsonIgnore] BriefSource Link)
 {
+    [JsonIgnore] public string TrackerHints { get; init; } = "";
+
     public static BriefEvidence Create(string provider, string sourceId, string excerpt, BriefSource link)
     {
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes($"{provider}:{sourceId}"));
@@ -24,7 +26,16 @@ internal sealed class WorkBriefSources(HttpClient client, IConfiguration config)
 {
     private const int GmailThreads = 20;
     private const int SlackMatches = 20;
+    private const int MaxTrackerHints = 20;
     private const string Gmail = "https://gmail.googleapis.com/gmail/v1/users/me/threads";
+    private const string GitHubRepository = @"[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}";
+    private static readonly Regex GitHubSubject = new(
+        @"^(?:Re:\s*)*\[(?<repo>" + GitHubRepository + @")\]\s+.+\s+\((?<type>PR|Issue) #(?<number>[1-9][0-9]{0,9})\)\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // Keep only the work-item identity. Provider links often carry tracking queries or comment fragments.
+    private static readonly Regex TrackerUrl = new(
+        @"^https://(?:github\.com/" + GitHubRepository + @"/(?:pull|issues)/[1-9][0-9]{0,9}|[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net/browse/[a-z][a-z0-9_]{0,30}-[1-9][0-9]{0,9})/?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public async Task<List<BriefEvidence>> GmailAsync(string token, DateTimeOffset since, List<string> warnings, CancellationToken ct)
     {
@@ -70,23 +81,32 @@ internal sealed class WorkBriefSources(HttpClient client, IConfiguration config)
             .OrderBy(m => ParseLong(m.Str("internalDate"))).TakeLast(6);
         string subject = "";
         var lines = new List<string>();
+        var trackerHints = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var message in messages)
         {
             var headers = message.GetProperty("payload").Array("headers");
             string Header(string name) => headers.FirstOrDefault(h => name.Equals(h.Str("name"), StringComparison.OrdinalIgnoreCase)).Str("value");
-            subject = Clip(Header("Subject"), 160);
+            var rawSubject = Header("Subject");
+            subject = Clip(rawSubject, 160);
+            var notification = GitHubSubject.Match(Clip(rawSubject, 800));
+            if (trackerHints.Count < MaxTrackerHints && notification.Success)
+            {
+                var kind = notification.Groups["type"].Value.Equals("PR", StringComparison.OrdinalIgnoreCase) ? "pull" : "issues";
+                trackerHints.Add($"https://github.com/{notification.Groups["repo"].Value}/{kind}/{notification.Groups["number"].Value}");
+            }
             var mine = message.Array("labelIds").Any(l => l.GetString() == "SENT");
             var from = mine ? "You" : Clip(Header("From"), 130);
             var date = FormatTime(ParseLong(message.Str("internalDate")) / 1000);
-            lines.Add($"{date} · {from}: {GmailExcerpt(message)}");
+            lines.Add($"{date} · {from}: {GmailExcerpt(message, trackerHints)}");
         }
         if (lines.Count == 0) return null;
         var url = $"https://mail.google.com/mail/u/?authuser={Uri.EscapeDataString(account)}#all/{id}";
         return BriefEvidence.Create("Gmail", id, subject + "\n" + string.Join('\n', lines),
-            new BriefSource(subject.Length > 0 ? $"Gmail · {subject}" : "Gmail thread", url));
+            new BriefSource(subject.Length > 0 ? $"Gmail · {subject}" : "Gmail thread", url))
+            with { TrackerHints = string.Join('\n', trackerHints) };
     }
 
-    private static string GmailExcerpt(JsonElement message)
+    private static string GmailExcerpt(JsonElement message, HashSet<string> trackerHints)
     {
         static IEnumerable<JsonElement> TextParts(JsonElement part)
         {
@@ -96,24 +116,69 @@ internal sealed class WorkBriefSources(HttpClient client, IConfiguration config)
             else if (mime.StartsWith("multipart/", StringComparison.OrdinalIgnoreCase))
                 foreach (var child in part.Array("parts").SelectMany(TextParts)) yield return child;
         }
+        var excerpt = "";
+        var readBody = false;
         foreach (var part in TextParts(message.GetProperty("payload")).OrderBy(p => p.Str("mimeType") != "text/plain"))
         {
             if (!part.TryGetProperty("body", out var body) || body.Str("data") is not { Length: > 0 } encoded) continue;
             string text;
             try { text = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(Clip(encoded, 16_384))); }
             catch (FormatException) { continue; }
+            readBody |= !string.IsNullOrWhiteSpace(text);
             if (part.Str("mimeType") == "text/html")
             {
                 text = Regex.Split(text, @"<blockquote\b|<div[^>]*\bclass=[""']gmail_quote", RegexOptions.IgnoreCase)[0];
                 text = Regex.Replace(text, @"<(head|style|script)\b[^>]*>.*?</\1>", " ", RegexOptions.IgnoreCase | RegexOptions.Singleline);
                 text = Regex.Replace(text, @"<br\b[^>]*>|</(?:div|p|li)>", "\n", RegexOptions.IgnoreCase);
-                text = WebUtility.HtmlDecode(Regex.Replace(text, "<[^>]*>", " "));
+                // Plain-text alternatives may omit the destination of "View pull request". Read
+                // anchor destinations from the HTML alternative without adding them to the model excerpt.
+                if (trackerHints.Count < MaxTrackerHints)
+                {
+                    var annotated = Regex.Replace(text, @"<a\s[^>]*>", TrackerAnchor, RegexOptions.IgnoreCase);
+                    CollectTrackerUrls(UnquotedText(HtmlText(annotated)), trackerHints);
+                }
+                text = HtmlText(text);
             }
-            text = Regex.Split(text.Replace("\r", ""), @"\n(?:On [^\n]{1,250} wrote:|From: |-{2,}Original Message|>)", RegexOptions.IgnoreCase)[0];
-            text = Regex.Replace(text, @"\s+", " ").Trim();
-            if (text.Length > 0) return Clip(text, 1300);
+            else CollectTrackerUrls(UnquotedText(text), trackerHints);
+            if (excerpt.Length == 0) excerpt = Clip(UnquotedText(text), 1300);
         }
-        return Clip(WebUtility.HtmlDecode(message.Str("snippet")), 600);
+        return readBody ? excerpt : Clip(UnquotedText(WebUtility.HtmlDecode(message.Str("snippet"))), 600);
+    }
+
+    private static string HtmlText(string html) => WebUtility.HtmlDecode(Regex.Replace(html, "<[^>]*>", " "));
+
+    private static string UnquotedText(string text)
+    {
+        var original = Regex.Split(text.Replace("\r", ""), @"(?:^|\n)[ \t]*(?:On [^\n]{1,250} wrote:|From:\s|(?:-{2,}\s*(?:Original Message|Forwarded message))|Begin forwarded message:|>)", RegexOptions.IgnoreCase)[0];
+        return Regex.Replace(original, @"\s+", " ").Trim();
+    }
+
+    private static string TrackerAnchor(Match tag)
+    {
+        // Tokenize attributes so data-href and text inside another quoted attribute are ignored.
+        foreach (Match attribute in Regex.Matches(tag.Value, """\s+(?<name>[^\s=/>]+)(?:\s*=\s*(?:"(?<value>[^"]*)"|'(?<value>[^']*)'|(?<value>[^\s>]+)))?"""))
+        {
+            if (!attribute.Groups["name"].Value.Equals("href", StringComparison.OrdinalIgnoreCase)) continue;
+            var url = CanonicalTrackerUrl(WebUtility.HtmlDecode(attribute.Groups["value"].Value));
+            return url is null ? " " : $" {url} ";
+        }
+        return " ";
+    }
+
+    private static string? CanonicalTrackerUrl(string value)
+    {
+        var path = value.Split(['?', '#'], 2)[0].TrimEnd('/');
+        return TrackerUrl.IsMatch(path) ? path : null;
+    }
+
+    private static void CollectTrackerUrls(string text, HashSet<string> hints)
+    {
+        foreach (Match candidate in Regex.Matches(text, """(?<![\w/=])https://[^\s<>"'|]+""", RegexOptions.IgnoreCase))
+        {
+            if (hints.Count >= MaxTrackerHints) break;
+            var url = CanonicalTrackerUrl(candidate.Value.TrimEnd('.', ',', ';', ')', ']'));
+            if (url is not null) hints.Add(url);
+        }
     }
 
     public async Task<List<BriefEvidence>> SlackAsync(string token, DateTimeOffset since, List<string> warnings, CancellationToken ct)

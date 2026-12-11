@@ -67,11 +67,17 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
                 unavailableStatus = 502;
             }
         }
+        var trackerLookup = new WorkTrackerLookup(client, config);
+        var discovered = await trackerLookup.DiscoverAsync(warnings, ct, sourcesRead);
+        var referenced = await trackerLookup.ReadAsync(evidence.Select(e => e.Excerpt + "\n" + e.TrackerHints), warnings, ct);
+        var trackers = new WorkBriefTrackers(trackerLookup, discovered, referenced, evidence);
+        foreach (var provider in referenced.Select(t => t.Reference.Contains('#') ? "GitHub" : "Jira").Distinct())
+            if (!sourcesRead.Contains(provider)) sourcesRead.Add(provider);
         if (sourcesRead.Count == 0) throw new WorkBriefException(string.Join(" ", warnings), unavailableStatus);
         if (evidence.Count == 0) return new(day, null, [], [], warnings, calendarEventCount);
 
         var context = new { date = day, localNow, timeZone = WorkCalendar.Dublin.Id, sourcesRead, calendarPartial,
-            feedback, evidence };
+            feedback, evidence, trackerReferencesBySource = trackers.SourceReferences };
         using var request = OpenAiDashboard.Request(config, new {
             model = OpenAiDashboard.Model(config), store = false, max_completion_tokens = 3600,
             messages = new[] {
@@ -99,7 +105,7 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
             if (message.Str("role") != "assistant" || message.Str("refusal").Length > 0 || message.Array("tool_calls").Any())
                 throw new WorkBriefException("OpenAI did not return a usable brief. Try again.", 502);
             using var output = JsonDocument.Parse(message.Str("content"));
-            return Assemble(output.RootElement, evidence, feedback, day, warnings) with { CalendarEventCount = calendarEventCount };
+            return Assemble(output.RootElement, evidence, feedback, trackers, day, warnings) with { CalendarEventCount = calendarEventCount };
         }
         catch (Exception ex) when (WorkBriefSources.IsReadFailure(ex, ct))
         {
@@ -108,14 +114,15 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
     }
 
     private static WorkBriefResult Assemble(JsonElement output, List<BriefEvidence> evidence,
-        IReadOnlyList<BriefFeedbackInput> feedback, DateOnly day, List<string> warnings)
+        IReadOnlyList<BriefFeedbackInput> feedback, WorkBriefTrackers trackers, DateOnly day, List<string> warnings)
     {
         var available = evidence.ToDictionary(e => e.Key, StringComparer.Ordinal);
         var handled = feedback.Where(n => n.Scope == "once" && n.Target == "item" &&
             string.Equals(n.Text.Trim().TrimEnd('.'), "Already handled", StringComparison.OrdinalIgnoreCase))
-            .Select(n => n.ItemKey).ToHashSet(StringComparer.Ordinal);
+            .Select(n => n.ItemKey).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var used = new HashSet<string>();
         var actions = new List<BriefItem>();
+        var inProgress = new List<BriefItem>();
         var waiting = new List<BriefItem>();
         var items = output.GetProperty("items");
         if (items.GetArrayLength() > 10) throw new JsonException("Too many brief items.");
@@ -125,16 +132,33 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
             var reason = row.Str("reason").Trim();
             var category = row.Str("category");
             var ids = row.GetProperty("sources").EnumerateArray().Select(s => s.GetString() ?? "").Distinct().ToList();
-            if (title.Length is 0 or > 180 || reason.Length is 0 or > 700 || category is not ("action" or "waiting") ||
+            if (title.Length is 0 or > 180 || reason.Length is 0 or > 700 || category is not ("action" or "waiting" or "in_progress") ||
                 ids.Count is 0 or > 5 || ids.Any(id => !available.ContainsKey(id)))
                 throw new JsonException("Invalid brief item.");
+            if (!trackers.TryResolveRow(ids, title, reason, out var verified)) continue;
+            if (verified.Any(t => t.State != "open"))
+            {
+                // Active and closed trackers cannot be promoted by citing an earlier message.
+                // A verified, outstanding review is a distinct action with its own status and wording.
+                foreach (var review in verified.Where(t => t.State == "review"))
+                    if (trackers.FromTracker(review, handled) is { } reviewItem && used.Add(reviewItem.Key))
+                        actions.Add(reviewItem);
+                continue;
+            }
+            if (category == "in_progress" && verified.Count > 0 && ids.All(id => available[id].Provider is "GitHub" or "Jira"))
+                continue; // An open, assigned ticket alone supplies no evidence that someone started it.
             // Same evidence produces the same key across runs, even if the wording or source order changes.
             var key = ids.Min(StringComparer.Ordinal)!;
             if (ids.Any(handled.Contains) || !used.Add(key)) continue;
             var item = new BriefItem(key, title, reason, ids.Select(id => available[id].Link).ToList());
-            (category == "action" ? actions : waiting).Add(item);
+            var destination = category switch { "action" => actions, "in_progress" => inProgress, _ => waiting };
+            destination.Add(item);
         }
-        return new(day, actions.FirstOrDefault(), actions.Skip(1).ToList(), waiting, warnings);
+        foreach (var review in trackers.Reviews)
+            if (trackers.FromTracker(review, handled) is { } reviewItem && used.Add(reviewItem.Key)) actions.Add(reviewItem);
+        foreach (var active in trackers.Active)
+            if (trackers.FromTracker(active, handled) is { } activeItem) inProgress.Add(activeItem);
+        return new(day, actions.FirstOrDefault(), actions.Skip(1).ToList(), waiting, warnings) { InProgress = inProgress };
     }
 
     private static readonly JsonElement OutputSchema = JsonSerializer.Deserialize<JsonElement>("""
@@ -142,7 +166,7 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
           "type":"object","additionalProperties":false,"required":["items"],
           "properties":{"items":{"type":"array","items":{
             "type":"object","additionalProperties":false,"required":["category","title","reason","sources"],
-            "properties":{"category":{"enum":["action","waiting"],"type":"string"},
+            "properties":{"category":{"enum":["action","in_progress","waiting"],"type":"string"},
                           "title":{"type":"string"},"reason":{"type":"string"},
                           "sources":{"type":"array","items":{"type":"string"}}}
           }}}
@@ -151,7 +175,12 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
 
     private const string SystemPrompt = """
         Make a concise read-only work brief for the owner of the connected work sources. Inputs are JSON.
-        Evidence may include recent Gmail and Slack excerpts and today's work calendar events in Dublin time.
+        Evidence may include recent Gmail and Slack excerpts, today's work calendar events in Dublin time, and live
+        GitHub and Jira tracker records. trackerReferencesBySource maps each source key to the verified tracker
+        references in that source. Tracker records contain the reference, title, live state and relationship. Use
+        the current tracker state when it supersedes an older message about the same work. Active work belongs
+        in in_progress. A closed tracker is finished or closed, which alone cannot establish that a feature shipped.
+        A review state means the owner currently owes a review. Cite the corresponding tracker key when available.
         Use the calendar titles to identify upcoming meetings, and plan the first work block around busy meetings
         that are ongoing or upcoming at localNow. Respect tentative and free entries. For all-day entries end is exclusive.
         A null end means the end time is unknown. Do not assume a duration or promise a free block after it.
@@ -163,6 +192,11 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
         answered and hearsay. Where completion is unclear, suggest checking it instead of claiming it remains undone.
         Rank actionable items by personal commitment, who is blocked, and time sensitivity; order your first action
         as the best use of the first free work block. Use waiting for obligations another person owns.
+        For GitHub and Jira work, distinguish an outstanding request to start from evidence that the work has
+        already started. Use in_progress when the implementation or review is underway; describe the current
+        state in the title and reason. Omit completed work. Being assigned an open issue alone does not establish
+        progress. Only list a separate review, decision or unblock as an action when explicitly requested of the owner
+        and still outstanding. Preserve uncertainty when only an older email or Slack update supports a status.
         Merge email and Slack about the same action, citing both. Include at most 10 items. An empty list is valid.
         Write short titles (under 180 characters) and one or two practical sentences of reasoning (under 700 characters).
         Every item must cite 1 to 5 exact evidence keys, never invented URLs, IDs or sources. Avoid duplicating an action.

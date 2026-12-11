@@ -1,6 +1,6 @@
 # Work brief setup
 
-On **Today**, choose **Generate** or **Refresh** to plan around today's work meetings. You can start with the work calendar shared to your personal Google account. Connecting work Gmail or Slack adds recent message excerpts to the brief. Each suggested action links back to its source.
+On **Today**, choose **Generate** or **Refresh** to plan your next work block. The brief combines the sources you set up: work calendar, Gmail, Slack, GitHub and Jira. **In progress** shows work already underway. Each item links back to its source.
 
 ## Set up the server
 
@@ -21,6 +21,11 @@ In Render, open the dashboard web service, select **Environment → Edit → Add
 | `WORK_SLACK_CLIENT_ID`, `WORK_SLACK_CLIENT_SECRET` | Credentials for the dashboard's authorized Slack integration. |
 | `WORK_SLACK_TEAM_ID` | Expected Slack workspace ID. |
 | `WORK_SLACK_USER_ID` | Set your Slack member ID to restrict sign-in to your own account within that workspace. |
+| `WORK_GITHUB_REPOS` | Comma-separated list of exact GitHub repositories in `owner/repo` format. |
+| `WORK_GITHUB_TOKEN` | Fine-grained personal access token for the selected repositories with **Issues: Read-only** and **Pull requests: Read-only**. |
+| `WORK_JIRA_SITE`, `WORK_JIRA_CLOUD_ID` | Jira Cloud hostname (for example, `example.atlassian.net`) and its cloud ID (UUID). |
+| `WORK_JIRA_PROJECTS` | Comma-separated list of Jira project keys to check. |
+| `WORK_JIRA_EMAIL`, `WORK_JIRA_TOKEN` | Atlassian account email and scoped API token with `read:jira-work`. |
 | `WORK_BRIEF_ORIGIN` | Canonical dashboard origin, such as `https://dashboard.example.com`. Render supplies `RENDER_EXTERNAL_URL` automatically for the default service domain. Set the override when using a custom domain and open Connect on that domain. |
 | `WORK_BRIEF_ENCRYPTION_KEY` | Optional stable base64-encoded key generated from 32 random bytes. The Render blueprint supplies `GARMIN_ENC_KEY`, from which the app can derive a separate work-credentials key. Changing the active key requires reconnecting both accounts. |
 
@@ -43,6 +48,14 @@ The Gmail grant can read the mailbox. When you generate a brief, the dashboard r
 Slack requires a dashboard-compatible app authorized in the intended workspace. A Slack connection in another AI client belongs to that client. If the workspace has no approved app for the dashboard, leave Slack disconnected. Calendar and Gmail can each supply a brief independently. [Slack Real-time Search](https://docs.slack.dev/apis/web-api/real-time-search-api/)
 
 For an approved integration, configure `https://YOUR-DASHBOARD/api/work-brief/connections/slack/callback` as its redirect URL. Set the client credentials and expected workspace and member IDs on Render. Choose **Slack → Connect** and sign in as the intended member. The integration uses the user scopes `search:read.public`, `search:read.private`, `search:read.im` and `search:read.mpim` to read recent channel mentions and direct messages. Access to private conversations also depends on the member's Slack consent. [Slack app settings](https://api.slack.com/apps) · [Slack search scopes](https://docs.slack.dev/apis/web-api/real-time-search-api/#required-scopes)
+
+## Optional GitHub and Jira
+
+For GitHub, create a fine-grained personal access token under your work GitHub identity, select the repository owner and choose **Only select repositories**. Grant read access to Issues and Pull requests. Add the token and the same exact repository names in Render. For Jira, create a scoped API token for your Atlassian account, then add your site hostname, cloud ID, project keys, email and token in Render. You can find your site's cloud ID by opening `https://YOUR-SITE.atlassian.net/_edge/tenant_info`. The app limits Jira requests to your selected projects. The Jira token's provider permissions can be broader than that list. [GitHub token settings](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) · [Atlassian scoped API tokens](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/)
+
+After you save and deploy in Render, **Settings → Connect → Work brief** shows each tracker’s configuration status. **Generate** and **Refresh** check open GitHub issues assigned to the token owner, their open pull requests, requests for their review, and their assigned Jira issues in To Do or In Progress. The brief also checks references to individual issues and pull requests in its other sources within the selected repositories and projects. Completed work is omitted. If a tracker cannot be read, the brief reports the gap.
+
+OpenAI receives the selected item’s title, reference, state and how the owner is involved. Tracker file contents, diffs, descriptions and comment bodies are excluded from the model input. To stop using a tracker, remove its token from the Render environment and deploy. You can also revoke the token in the provider's account settings.
 
 ## Chat and actions
 

@@ -41,6 +41,16 @@ public class WorkBriefGenerationTests
     }
 
     [Fact]
+    public async Task Work_already_underway_does_not_fill_the_first_work_block()
+    {
+        var brief = await new Providers { GmailCategory = "in_progress" }.Generate([]);
+        Assert.Null(brief.First);
+        Assert.Empty(brief.Owe);
+        Assert.Single(brief.InProgress);
+        Assert.Single(brief.Waiting);
+    }
+
+    [Fact]
     public async Task Unknown_citation_fails_closed()
     {
         var providers = new Providers { InvalidCitation = true };
@@ -162,8 +172,95 @@ public class WorkBriefGenerationTests
         Assert.DoesNotContain("Work Calendar", providers.Context.GetProperty("sourcesRead").GetRawText());
     }
 
+    [Theory]
+    [InlineData("open", 1)]
+    [InlineData("closed", 0)]
+    public async Task Current_PR_state_overrides_a_model_action_citing_only_an_older_email(string state, int expectedActive)
+    {
+        var providers = new Providers { GithubState = state, MailReference = "team/app#5", Disconnected = ["calendar", "slack"] };
+        var result = await providers.Generate([]);
+        Assert.Null(result.First);
+        Assert.Empty(result.Owe);
+        Assert.Equal(expectedActive, result.InProgress.Count);
+        Assert.Single(providers.Context.GetProperty("evidence").EnumerateArray(), e => e.GetProperty("provider").GetString() == "GitHub");
+        Assert.DoesNotContain("private body", providers.Context.GetRawText());
+        if (state == "open")
+        {
+            var item = Assert.Single(result.InProgress);
+            Assert.Contains(item.Sources, s => s.Url == "https://github.com/team/app/pull/5");
+            Assert.Contains(item.Sources, s => s.Url.Contains("mail.google.com"));
+            var corrected = await providers.Generate([new("once", "item", item.Key, "Already handled")]);
+            Assert.Empty(corrected.InProgress);
+            Assert.Null(corrected.First);
+        }
+    }
+
+    [Fact]
+    public async Task Tracker_only_brief_renders_omitted_ongoing_work_and_outstanding_reviews()
+    {
+        var providers = new Providers { GithubState = "open", DiscoverReview = true, Disconnected = ["calendar", "slack", "gmail"] };
+        var result = await providers.Generate([]);
+        Assert.Equal("Review logging changes", result.First?.Title);
+        Assert.Empty(result.Owe);
+        Assert.Equal("Implement feature", Assert.Single(result.InProgress).Title);
+        Assert.Equal(1, providers.OpenAiCalls);
+        Assert.Contains("GitHub", providers.Context.GetProperty("sourcesRead").ToString());
+    }
+
+    [Fact]
+    public async Task An_open_Jira_issue_cited_in_an_active_PR_is_not_suggested_as_new_work()
+    {
+        var providers = new Providers { GithubState = "open", IncludeJira = true, MailReference = "TEST-7", Disconnected = ["calendar", "slack"] };
+        var result = await providers.Generate([]);
+        Assert.Null(result.First);
+        Assert.Empty(result.Owe);
+        Assert.Equal("TEST-7 Implement feature", Assert.Single(result.InProgress).Title);
+    }
+
+    [Fact]
+    public async Task GitHub_failure_reports_partial_coverage_and_keeps_other_sources()
+    {
+        var providers = new Providers { GithubState = "fail", MailReference = "team/app#5" };
+        var result = await providers.Generate([]);
+        Assert.Contains(result.Warnings, warning => warning.Contains("GitHub"));
+        Assert.Equal("Check the supplier response", result.First?.Title);
+        Assert.Empty(result.InProgress);
+    }
+
+    [Theory]
+    [InlineData("open")]
+    [InlineData("closed")]
+    public async Task A_verified_PR_named_by_the_model_cannot_be_promoted_using_an_unrelated_source(string state)
+    {
+        var providers = new Providers { GithubState = state, SlackReference = "team/app#5",
+            GmailTitle = "Start team/app#5 from scratch" };
+        var result = await providers.Generate([]);
+        Assert.Null(result.First);
+        Assert.Empty(result.Owe);
+        Assert.Equal(state == "open" ? 1 : 0, result.InProgress.Count);
+    }
+
+    [Fact]
+    public async Task An_uncited_review_reference_uses_its_own_evidence_and_rank()
+    {
+        var providers = new Providers { GithubState = "open", DiscoverReview = true, GmailTitle = "Start team/app#6", SlackCategory = "action" };
+        var result = await providers.Generate([]);
+        Assert.Equal("Supplier review", result.First?.Title);
+        var review = Assert.Single(result.Owe);
+        Assert.Equal("Review logging changes", review.Title);
+        Assert.Equal("https://github.com/team/app/pull/6", Assert.Single(review.Sources).Url);
+    }
+
     private sealed class Providers : HttpMessageHandler, IHttpClientFactory, IWorkTokenSource
     {
+        public string GmailCategory { get; init; } = "action";
+        public string GmailTitle { get; init; } = "Check the supplier response";
+        public string SlackReference { get; init; } = "";
+        public string SlackCategory { get; init; } = "waiting";
+        public string? GithubState { get; init; }
+        public string MailReference { get; init; } = "";
+        public bool DiscoverReview { get; init; }
+        public bool IncludeJira { get; init; }
         public bool Empty { get; init; }
         public bool InvalidCitation { get; init; }
         public bool FailSlackMentions { get; init; }
@@ -181,8 +278,23 @@ public class WorkBriefGenerationTests
             ["OPENAI_API_KEY"] = "test-only", ["OPENAI_MODEL"] = "test-brief-model"
         }).Build();
 
-        public Task<WorkBriefResult> Generate(List<BriefFeedbackInput> feedback) =>
-            new WorkBriefGenerator(this, this, config).GenerateAsync(feedback, CancellationToken.None);
+        public Task<WorkBriefResult> Generate(List<BriefFeedbackInput> feedback)
+        {
+            if (GithubState != null)
+            {
+                config["WORK_GITHUB_REPOS"] = "team/app";
+                config["WORK_GITHUB_TOKEN"] = "github-test";
+            }
+            if (IncludeJira)
+            {
+                config["WORK_JIRA_SITE"] = "team.atlassian.net";
+                config["WORK_JIRA_CLOUD_ID"] = "b2402791-9145-42ed-85b2-d8c44f3523c8";
+                config["WORK_JIRA_PROJECTS"] = "TEST";
+                config["WORK_JIRA_TOKEN"] = "jira-test";
+                config["WORK_JIRA_EMAIL"] = "a@example.invalid";
+            }
+            return new WorkBriefGenerator(this, this, config).GenerateAsync(feedback, CancellationToken.None);
+        }
         public HttpClient CreateClient(string name) { Assert.Equal("WorkBriefHttp", name); return new(this, disposeHandler: false); }
         public Task<string> GetAccessTokenAsync(string source, CancellationToken ct) =>
             Disconnected.Contains(source) ? throw new WorkConnectionException(409, "Connect the account.") : Task.FromResult("test-" + source);
@@ -190,6 +302,32 @@ public class WorkBriefGenerationTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             var uri = req.RequestUri!;
+            if (uri.Host == "api.github.com")
+            {
+                if (GithubState == "fail") return new(HttpStatusCode.ServiceUnavailable);
+                object Pr(int number, string title, string state) => new {
+                    number, title, state, html_url = $"https://github.com/team/app/pull/{number}",
+                    repository_url = "https://api.github.com/repos/team/app", pull_request = new { }, body = "private body"
+                };
+                string title = IncludeJira ? "TEST-7 Implement feature" : "Implement feature";
+                if (uri.AbsolutePath == "/search/issues")
+                {
+                    var query = Uri.UnescapeDataString(uri.Query);
+                    object[] rows = query.Contains("review-requested:") && DiscoverReview ? [Pr(6, "logging changes", "open")]
+                        : query.Contains("author:") && GithubState == "open" ? [Pr(5, title, "open")] : [];
+                    return Json(new { total_count = rows.Length, incomplete_results = false, items = rows });
+                }
+                Assert.EndsWith("/issues/5", uri.AbsolutePath);
+                return Json(Pr(5, title, GithubState!));
+            }
+            if (uri.Host == "api.atlassian.com")
+            {
+                var ticket = new { key = "TEST-7", fields = new { summary = "Implement feature",
+                    status = new { name = "To Do", statusCategory = new { key = "new" } } } };
+                if (uri.AbsolutePath.EndsWith("/search/jql")) return Json(new { issues = new[] { ticket }, isLast = true });
+                Assert.EndsWith("/issue/TEST-7", uri.AbsolutePath);
+                return Json(ticket);
+            }
             if (uri.Host == "www.googleapis.com")
             {
                 Assert.Equal("/calendar/v3/calendars/primary/events", uri.AbsolutePath);
@@ -216,7 +354,7 @@ public class WorkBriefGenerationTests
                 if (uri.AbsolutePath.EndsWith("/deadbeef")) return new(HttpStatusCode.ServiceUnavailable);
                 Assert.EndsWith("/threads/abc123", uri.AbsolutePath);
                 return Json(new { messages = new object[] {
-                    Message("INBOX", "1000", "Colleague", "Send the supplier request\nOn Monday Alex wrote: EXCLUDED quote"),
+                    Message("INBOX", "1000", "Colleague", "Send the supplier request " + MailReference + "\nOn Monday Alex wrote: EXCLUDED quote"),
                     Message("SENT", "2000", "Work alias", "Sent the request."),
                     Message("DRAFT", "3000", "Work alias", "EXCLUDED draft")
                 } });
@@ -234,7 +372,7 @@ public class WorkBriefGenerationTests
                 var hits = new List<object>();
                 if (!Empty && isDm)
                 {
-                    hits.Add(Hit("D123", "example.slack.com", "I am reviewing your request."));
+                    hits.Add(Hit("D123", "example.slack.com", "I am reviewing your request. " + SlackReference));
                     hits.Add(Hit("D456", "example.slack.com.example.invalid", "EXCLUDED false permalink"));
                     hits.Add(Hit("D789", "other.slack.com", "EXCLUDED other workspace", "TOTHER"));
                 }
@@ -275,7 +413,7 @@ public class WorkBriefGenerationTests
                 var gmail = e.GetProperty("provider").GetString() == "Gmail";
                 if (!gmail && !e.GetProperty("excerpt").GetString()!.Contains("Slack DM")) continue;
                 var key = InvalidCitation ? "invented" : e.GetProperty("key").GetString();
-                items.Add(new { category = gmail ? "action" : "waiting", title = gmail ? "Check the supplier response" : "Supplier review",
+                items.Add(new { category = gmail ? GmailCategory : SlackCategory, title = gmail ? GmailTitle : "Supplier review",
                     reason = "The supplier has the request.", sources = new[] { key } });
             }
             return Json(new { choices = new[] { new { finish_reason = FinishReason, message = new {
