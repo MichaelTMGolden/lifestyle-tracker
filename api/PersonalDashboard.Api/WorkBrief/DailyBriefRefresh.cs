@@ -85,6 +85,7 @@ public sealed class DailyBriefRefresh(AppDbContext db, WorkBriefGenerator genera
             var row = await db.AppSecrets.FindAsync([StorageKey], token);
             if (row == null) db.AppSecrets.Add(new AppSecret { Key = StorageKey, Value = encrypted });
             else row.Value = encrypted;
+            await WorkOweItems.PruneAsync(now, db, token);
             await db.SaveChangesAsync(token);
             if (tx != null) await tx.CommitAsync(token);
             return brief;

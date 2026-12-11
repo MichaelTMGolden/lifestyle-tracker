@@ -4,12 +4,13 @@ import { useOutletContext } from 'react-router-dom'
 import type { ApiError } from '../../api'
 import { Button, Card, Icon, SectionHead, Tabs } from '../../ui'
 import { useToast } from '../../ui/hooks'
-import { workBriefApi, workResultKey, type BriefItem, type WorkBrief } from '../../workBrief'
+import { oweDetailKey, workBriefApi, workResultKey, type BriefItem, type WorkBrief } from '../../workBrief'
 import { briefDate, briefTimestamp, dublinDay, nextBriefRead } from './briefDates'
 import { withoutDoneItem, youOwe } from './briefQuestions'
 import { AgentHandoff, BriefSyncDetails, FinishedAgentWork } from './BriefSyncDetails'
 import { PersonalBriefSection } from './PersonalBriefSection'
 import { UpcomingWorkMeetings } from './UpcomingWorkMeetings'
+import { WorkPromiseList } from './WorkPromiseList'
 import './workBrief.css'
 
 const emptyListText = {
@@ -18,7 +19,7 @@ const emptyListText = {
   waiting: 'No waiting items in this brief.',
 }
 type BriefList = keyof typeof emptyListText
-type TickAction = { item: BriefItem; followingUp: boolean }
+type TickAction = { item: BriefItem; followingUp: boolean; owe?: boolean }
 const tickMutationKey = ['work-brief-completion']
 
 function Sources({ item }: { item: BriefItem }) {
@@ -41,8 +42,8 @@ function requesterLabel(name: string) {
   return name === 'Jira assignment' ? 'Assigned to you in Jira' : `From ${name}`
 }
 
-function FollowUp({ item, onTick, followingUp, pending, disabled }: {
-  item: BriefItem; onTick?: () => void; followingUp: boolean; pending: boolean; disabled: boolean
+function FollowUp({ item, onTick, openItem, followingUp, pending, disabled }: {
+  item: BriefItem; onTick?: () => void; openItem?: (key: string) => void; followingUp: boolean; pending: boolean; disabled: boolean
 }) {
   const labels = item.requestedBy ? [requesterLabel(item.requestedBy)] : item.sources.slice(0, 1).map(s => s.label)
   if (item.askedAt) labels.push('Asked ' + briefTimestamp(item.askedAt))
@@ -54,15 +55,18 @@ function FollowUp({ item, onTick, followingUp, pending, disabled }: {
   }
   return <div className={onTick ? 'wb-row wb-row--action' : 'wb-row'}>
     {onTick && <CompletionTick title={item.title} followingUp={followingUp} pending={pending} disabled={disabled} onTick={onTick}/>}
-    <details className="wb-item">
+    {openItem ? <button type="button" className="wb-item-chat" aria-haspopup="dialog"
+      aria-label={`Open item chat: ${item.title}`} onClick={() => openItem(item.key)}>
+      <span><b>{item.title}</b><small>{labels.join(' · ')}</small></span><Icon name="chat" size={17} />
+    </button> : <details className="wb-item">
       <summary>{!onTick && <Icon name="review" size={17} />}<span><b>{item.title}</b><small>{labels.join(' · ')}</small></span><Icon name="chevron" size={16}/></summary>
       <div className="wb-item-body"><p>{item.reason}</p><AgentHandoff item={item}/>{item.sources.length > 0 && <Sources item={item}/>}</div>
-    </details>
+    </details>}
   </div>
 }
 
 export function WorkBriefSection() {
-  const { feedbackRevision } = useOutletContext<{ feedbackRevision: number }>()
+  const { feedbackRevision, openOweChat } = useOutletContext<{ feedbackRevision: number; openOweChat: (key: string) => void }>()
   const cache = useQueryClient()
   const toast = useToast()
   const [expanded, setExpanded] = useState(true)
@@ -91,16 +95,20 @@ export function WorkBriefSection() {
   const undo = useMutation({
     mutationFn: workBriefApi.undoItemDone,
     retry: false, networkMode: 'always',
-    onSuccess: () => cache.invalidateQueries({ queryKey: workResultKey }),
+    onSuccess: (_result, key) => Promise.all([
+      cache.invalidateQueries({ queryKey: workResultKey }),
+      cache.invalidateQueries({ queryKey: oweDetailKey(key) }),
+    ]),
     onError: () => toast.show({ message: 'Couldn’t undo that tick. Refresh the brief to check its status.', tone: 'error' }),
   })
   const completion = useMutation({
     mutationKey: tickMutationKey,
-    mutationFn: ({ item }: TickAction) => workBriefApi.markItemDone(item.key),
+    mutationFn: ({ item, owe }: TickAction) => owe ? workBriefApi.markHandled(item.key) : workBriefApi.markItemDone(item.key),
     retry: false, networkMode: 'always',
     onSuccess: async (_result, { item, followingUp }) => {
       await cache.cancelQueries({ queryKey: workResultKey })
       cache.setQueryData<WorkBrief | null>(workResultKey, old => withoutDoneItem(old, item.key))
+      void cache.invalidateQueries({ queryKey: oweDetailKey(item.key) })
       toast.show({ message: `${followingUp ? 'Followed up' : 'Done'} · ${item.title}`,
         action: { label: 'Undo', onClick: () => undo.mutate(item.key) } })
     },
@@ -140,12 +148,14 @@ export function WorkBriefSection() {
                 <span className="wb-kicker"><Icon name="plan" size={15}/>First work block</span>
                 <div className="wb-lead-title">
                   {first && <CompletionTick title={first.title} pending={pending.includes(first.key)} disabled={refresh.isPending}
-                    onTick={() => completion.mutate({ item: first, followingUp: false })}/>}
+                    onTick={() => completion.mutate({ item: first, followingUp: false, owe: owed.some(o => o.key === first.key) })}/>}
                   <h3>{first?.title ?? 'No new work block suggested'}</h3>
                 </div>
                 {data.first?.requestedBy && <p className="wb-hint wb-requester">{requesterLabel(data.first.requestedBy)}</p>}
                 {data.first && <><p className="wb-note">{data.first.reason}</p><div className="wb-actions">
                   <details className="wb-evidence"><summary>View sources</summary><Sources item={data.first}/></details>
+                  {first && owed.some(item => item.key === first.key) && <Button size="sm" variant="quiet" aria-haspopup="dialog"
+                    onClick={() => openOweChat(first.key)}><Icon name="chat" size={15} />Ask about this</Button>}
                 </div></>}
               </div>
               <UpcomingWorkMeetings calendar={data.workCalendar} day={data.day}/>
@@ -156,11 +166,13 @@ export function WorkBriefSection() {
                   { value: 'waiting', label: 'Waiting on · ' + data.waiting.length },
                 ]}/>
                 {visibleItems.length ? visibleItems.map(item => <FollowUp key={item.key} item={item}
+                  openItem={list === 'owe' ? openOweChat : undefined}
                   followingUp={list === 'waiting'} pending={pending.includes(item.key)} disabled={refresh.isPending}
-                  onTick={list !== 'inProgress' && !item.agentLog ? () => completion.mutate({ item, followingUp: list === 'waiting' }) : undefined}/>) :
+                  onTick={list !== 'inProgress' && !item.agentLog ? () => completion.mutate({ item, followingUp: list === 'waiting', owe: list === 'owe' }) : undefined}/>) :
                   <p className="td-hint wb-empty">{emptyListText[list]}</p>}
                 {list === 'inProgress' && <FinishedAgentWork items={data.agentFinished}/>}
               </div>
+              <WorkPromiseList promises={data.promises ?? []} openItem={openOweChat} />
               {data.personal && <PersonalBriefSection data={data.personal} day={data.day}/>}
               <BriefSyncDetails warnings={data.warnings} questionScan={data.questionScan}/>
               {appliedFeedback !== feedbackRevision && <p className="wb-revision" role="status">Feedback changed. Refresh this brief to apply it.</p>}

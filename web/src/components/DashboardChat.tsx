@@ -4,13 +4,15 @@ import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { get, send } from '../api'
 import { useTimer } from '../timer/useTimer'
-import { workFeedbackKey } from '../workBrief'
+import { oweDetailKey, workBriefApi, workFeedbackKey, workResultKey, type BriefItem } from '../workBrief'
 import { Button, Icon, Sheet } from '../ui'
-import { slackCitations } from './slackCitations'
+import { workCitations } from './workCitations'
+import { OweItemContext, SuggestedPromise } from './OweItemContext'
+import { acceptsSuggestedPromise, trackedSuggestion } from './promiseSuggestion'
 import './DashboardChat.css'
 
 type Preview = { kind: string; token: string; title: string; details: string[]; confirmLabel: string }
-type Message = { role: 'user' | 'assistant'; content: string; action?: Preview; outcome?: string }
+type Message = { role: 'user' | 'assistant'; content: string; action?: Preview; outcome?: string; suggestedPromise?: string }
 const historyText = (message: Message) => message.outcome ? `${message.content}\n${message.outcome}` : message.content
 type Status = { configured: boolean; capabilities: string[] }
 
@@ -26,7 +28,9 @@ export function AssistantLauncher({ onOpen }: { onOpen: () => void }) {
   </button>
 }
 
-export function DashboardChat({ open, onClose, onFeedbackSaved }: { open: boolean; onClose: () => void; onFeedbackSaved: () => void }) {
+export function DashboardChat({ open, oweItemKey, onClose, onFeedbackSaved }: {
+  open: boolean; oweItemKey?: string; onClose: () => void; onFeedbackSaved: () => void
+}) {
   const queryClient = useQueryClient()
   const { notifyChange } = useTimer()
   const [history, setHistory] = useState<Message[]>([])
@@ -37,6 +41,7 @@ export function DashboardChat({ open, onClose, onFeedbackSaved }: { open: boolea
   const [actionError, setActionError] = useState('')
   const actionInFlight = useRef(false)
   const activeRequest = useRef<AbortController | null>(null)
+  const submitted = useRef<{ content: string; id: string } | null>(null)
   const log = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const status = useQuery({
@@ -44,6 +49,8 @@ export function DashboardChat({ open, onClose, onFeedbackSaved }: { open: boolea
     queryFn: ({ signal }) => get<Status>(endpoint + '/status', { cache: 'no-store', signal }),
   })
   const ready = !status.isError && status.data?.configured && status.data.capabilities.includes('chat')
+  const detail = useQuery({ queryKey: oweDetailKey(oweItemKey ?? ''), enabled: !!oweItemKey && open, staleTime: 0, retry: false,
+    networkMode: 'always', queryFn: ({ signal }) => workBriefApi.oweDetail(oweItemKey!, signal) })
   const content = draft.trim()
   const total = history.reduce((length, message) => length + historyText(message).length, content.length)
   const chatFull = history.length + 1 > messageLimit || total > historyLimit
@@ -54,27 +61,56 @@ export function DashboardChat({ open, onClose, onFeedbackSaved }: { open: boolea
     if (open && ready && window.matchMedia('(pointer: fine)').matches) input.current?.focus({ preventScroll: true })
   }, [open, ready])
   useEffect(() => {
-    if (open && log.current) log.current.scrollTop = log.current.scrollHeight
-  }, [open, history, pending, error])
+    if (open && log.current) log.current.scrollTop = oweItemKey && history.length === 0 && !pending ? 0 : log.current.scrollHeight
+  }, [open, history, pending, error, oweItemKey])
+
+  function reflectChange(kind: string) {
+    void queryClient.invalidateQueries({ queryKey: ['work-brief-agent-log-revision'] })
+    if (kind === 'propose_log_minutes') notifyChange()
+    if (kind === 'propose_remember_feedback') {
+      onFeedbackSaved()
+      void queryClient.invalidateQueries({ queryKey: workFeedbackKey })
+    }
+    if (kind === 'propose_lighten_today') window.dispatchEvent(new Event('dashboard-routine-changed'))
+    if (kind === 'propose_add_todo' || kind === 'propose_lighten_today')
+      for (const key of ['todos', 'today-bundle']) void queryClient.invalidateQueries({ queryKey: [key] })
+    if (kind === 'owe_handled' || kind === 'owe_promise') {
+      void queryClient.invalidateQueries({ queryKey: workResultKey })
+      if (oweItemKey) void queryClient.invalidateQueries({ queryKey: oweDetailKey(oweItemKey) })
+    }
+  }
 
   async function submit() {
     if (!canSend || activeRequest.current || actionInFlight.current) return
+    const message: Message = { role: 'user', content }
+    const suggestion = oweItemKey && detail.isSuccess && acceptsSuggestedPromise(content) ? history.at(-1)?.suggestedPromise : null
+    const saved = suggestion && detail.data ? trackedSuggestion(suggestion, detail.data.promises) : null
+    if (saved) {
+      const state = saved.completedAt ? 'complete' : 'tracked'
+      setHistory(previous => [...previous, message, { role: 'assistant', content: `“${saved.title}” is already ${state}.` }])
+      setDraft(''); setError(''); submitted.current = null
+      return
+    }
     const request = new AbortController()
     activeRequest.current = request
-    const message: Message = { role: 'user', content }
-    const messages = [...history, message].map(m => ({
-      role: m.role, content: historyText(m),
-    }))
+    const messages = [...history.map(m => ({ role: m.role, content: historyText(m) })),
+      { role: message.role, content: suggestion ? 'Track my promise to ' + suggestion : content }]
     setPending(message)
     setError('')
     setActionError('')
     try {
-      const { reply, action } = await send<{ reply: string; action?: Preview }>('POST', endpoint + '/chat', { messages }, {
+      if (submitted.current?.content !== content) submitted.current = { content, id: crypto.randomUUID() }
+      const { reply, action, appliedKind, suggestedPromise } = await send<{
+        reply: string; action?: Preview; appliedKind?: string; suggestedPromise?: string
+      }>(
+        'POST', endpoint + '/chat', { messages, requestId: submitted.current.id, oweItemKey }, {
         cache: 'no-store', headers: { 'X-Dashboard-Action': '1' }, signal: request.signal,
       })
       if (typeof reply !== 'string' || !reply.trim()) throw new Error('The assistant returned an empty reply.')
+      submitted.current = null
+      if (appliedKind) reflectChange(appliedKind)
       setHistory(previous => [...previous.map(m => m.action && !m.outcome ? { ...m, outcome: 'Superseded.' } : m),
-        message, { role: 'assistant', content: reply, action }])
+        message, { role: 'assistant', content: reply, action, suggestedPromise }])
       setDraft('')
     } catch (e) {
       if (!request.signal.aborted) setError(e instanceof Error ? e.message : 'Please try again.')
@@ -98,15 +134,7 @@ export function DashboardChat({ open, onClose, onFeedbackSaved }: { open: boolea
         cache: 'no-store', headers: { 'X-Dashboard-Action': '1' },
       })
       resolveAction(action.token, saved.message)
-      void queryClient.invalidateQueries({ queryKey: ['work-brief-agent-log-revision'] })
-      if (action.kind === 'propose_log_minutes') notifyChange()
-      if (action.kind === 'propose_remember_feedback') {
-        onFeedbackSaved()
-        void queryClient.invalidateQueries({ queryKey: workFeedbackKey })
-      }
-      if (action.kind === 'propose_lighten_today') window.dispatchEvent(new Event('dashboard-routine-changed'))
-      if (action.kind === 'propose_add_todo' || action.kind === 'propose_lighten_today')
-        for (const key of ['todos', 'today-bundle']) void queryClient.invalidateQueries({ queryKey: [key] })
+      reflectChange(action.kind)
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Couldn’t save. Try again.')
     } finally {
@@ -117,6 +145,7 @@ export function DashboardChat({ open, onClose, onFeedbackSaved }: { open: boolea
 
   function newChat() {
     if (activeRequest.current || actionInFlight.current) return
+    submitted.current = null
     setHistory([])
     setError('')
     setActionError('')
@@ -125,13 +154,16 @@ export function DashboardChat({ open, onClose, onFeedbackSaved }: { open: boolea
 
   // Focus mode makes the app root inert. Its launcher opens this same dialog in the top layer.
   return createPortal(<Sheet open={open} onClose={onClose} title="Dashboard assistant"
-    labelledBy="assistant-chat-title" className="assistant-panel">
+    labelledBy={oweItemKey ? 'assistant-item-chat-title' : 'assistant-chat-title'} className={'assistant-panel' + (oweItemKey ? ' assistant-panel--item' : '')}>
     <div ref={log} className="assistant-log" role="log" aria-label="Conversation">
-      {ready && !history.length && !pending && <p className="assistant-intro">
+      {oweItemKey && <OweItemContext itemKey={oweItemKey} detail={detail} />}
+      {!oweItemKey && ready && !history.length && !pending && <p className="assistant-intro">
         Ask “What should I do next?”, check your practice time, or see what your agents are working on.
       </p>}
       {history.map((message, index) => <div key={index}>
-        <ChatMessage message={message} />
+        <ChatMessage message={message} sources={detail.data?.sources} />
+        {oweItemKey && detail.isSuccess && message.suggestedPromise &&
+          <SuggestedPromise item={detail.data} title={message.suggestedPromise} />}
         {message.action && <section className="assistant-preview" aria-label="Proposed change">
           <strong>{message.action.title}</strong>
           <ul>{message.action.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul>
@@ -173,17 +205,17 @@ export function DashboardChat({ open, onClose, onFeedbackSaved }: { open: boolea
           }
         }} />
       <div className="assistant-actions">
-        <Button variant="quiet" disabled={!history.length || !!pending || savingAction} onClick={newChat}>New chat</Button>
+        <Button variant="quiet" disabled={!history.length || !!pending || savingAction} onClick={newChat}>{oweItemKey ? 'Clear chat' : 'New chat'}</Button>
         <Button type="submit" variant="primary" disabled={!canSend}>{error ? 'Try again' : 'Send'}</Button>
       </div>
     </form>
   </Sheet>, document.body)
 }
 
-function ChatMessage({ message }: { message: Message }) {
+function ChatMessage({ message, sources }: { message: Message; sources?: BriefItem['sources'] }) {
   return <div className={'assistant-message assistant-message--' + message.role}>
     <span>{message.role === 'user' ? 'You' : 'Assistant'}</span>
-    <p>{message.role === 'assistant' ? slackCitations(message.content).map((part, index) =>
+    <p>{message.role === 'assistant' ? workCitations(message.content, sources).map((part, index) =>
       typeof part === 'string' ? part : <a key={index} href={part.href} target="_blank" rel="noopener noreferrer">{part.label}</a>
     ) : message.content}</p>
   </div>

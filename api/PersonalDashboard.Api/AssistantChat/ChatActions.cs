@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -59,11 +60,11 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
         int HabitId = 0, int Minutes = 0, int? GoalId = null, TaskChoice[]? Tasks = null, BlockChoice[]? Blocks = null,
         AgentChange? AgentChange = null);
 
-    public async Task<ChatActionPreview> ProposeAsync(string tool, JsonElement input, ClientClock clock, CancellationToken ct)
+    public async Task<ChatActionPreview> ProposeAsync(string tool, JsonElement input, ClientClock clock, CancellationToken ct, Guid? requestId = null)
     {
         if (input.ValueKind != JsonValueKind.Object || !Supports(tool))
             throw new ChatException("This chat action is unavailable.", 422);
-        var proposal = new Proposal(Guid.NewGuid(), tool, clock.Today, clock.UtcNow);
+        var proposal = new Proposal(requestId ?? Guid.NewGuid(), tool, clock.Today, clock.UtcNow);
         switch (tool)
         {
             case AgentActivity:
@@ -79,12 +80,26 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
                 if (!input.TryGetProperty("minutes", out var value) || value.ValueKind != JsonValueKind.Number ||
                     !value.TryGetInt32(out int minutes) || minutes is < 1 or > 1440)
                     throw new ChatException("Choose 1 to 1,440 minutes to log.", 422);
-                var matches = (await db.Habits.AsNoTracking().Where(h => !h.Archived)
-                    .Select(h => new { h.Id, h.Name }).ToListAsync(ct))
-                    .Where(h => string.Equals(h.Name.Trim(), name, StringComparison.OrdinalIgnoreCase)).ToList();
-                if (matches.Count != 1)
-                    throw new ChatException(matches.Count == 0 ? $"There’s no active habit named “{name}”. Check its name in Habits."
-                        : $"More than one habit is named “{name}”. Give them distinct names before logging from chat.", 422);
+                var active = await db.Habits.AsNoTracking().Where(h => !h.Archived)
+                    .OrderBy(h => h.Name).Select(h => new { h.Id, h.Name }).ToListAsync(ct);
+                var matches = active.Where(h => string.Equals(h.Name.Trim(), name, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (matches.Count == 0)
+                {
+                    // "Guitar" can identify a habit named "Play guitar" or "Guitar practice".
+                    // General terms must still resolve to exactly one recorded name.
+                    var alias = HabitAlias(name);
+                    var aliases = active.Where(h => alias.Length != 0 && HabitAlias(h.Name) == alias).ToList();
+                    if (aliases.Count == 1) matches = aliases;
+                }
+                if (matches.Count == 0)
+                {
+                    var near = active.Where(h => h.Name.Contains(name, StringComparison.OrdinalIgnoreCase)).Take(5).Select(h => $"“{h.Name}”").ToArray();
+                    throw new ChatException(near.Length > 0
+                        ? $"Which habit did you mean? {string.Join(", ", near)}. Use its full name with the minutes to log."
+                        : $"There’s no active habit named “{name}”. Which habit should I log the minutes against?", 422);
+                }
+                if (matches.Count > 1)
+                    throw new ChatException($"More than one habit is named “{name}”. Give them distinct names before logging from chat.", 422);
                 var habit = matches[0];
                 if (await db.HabitTimers.AnyAsync(t => t.HabitId == habit.Id, ct))
                     throw new ChatException("Stop the running timer for this habit before logging minutes.", 409);
@@ -109,6 +124,12 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
 
     ChatActionPreview Preview(Proposal proposal, string title, string[] details, string confirmLabel) =>
         new(tokens.Protect(JsonSerializer.Serialize(proposal)), title, details, confirmLabel, proposal.Tool);
+
+    static string HabitAlias(string name)
+    {
+        var plain = Regex.Replace(name.ToLowerInvariant(), @"[^\p{L}\p{Nd}]+", " ").Trim();
+        return Regex.Replace(plain, @"^(?:play|playing|practice|practise) | (?:practice|practise)$", "").Trim();
+    }
 
     static string ReadText(JsonElement input, string field, int max)
     {

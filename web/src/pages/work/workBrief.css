@@ -57,6 +57,18 @@
 .wb-item summary b { font-size:14px; font-weight:500; }
 .wb-item summary span { overflow-wrap:anywhere; }
 .wb-item summary svg { color: var(--rite-muted); }
+.wb-item-chat { display:grid; grid-template-columns:minmax(0, 1fr) auto; align-items:center; gap:10px; width:100%; min-height:54px; padding:6px 5px 6px 0; border:0; background:transparent; color:var(--rite-text); font:inherit; text-align:start; cursor:pointer; }
+.wb-item-chat b { font-size:14px; font-weight:500; overflow-wrap:anywhere; }
+.wb-item-chat small { display:block; margin-top:3px; font-size:12px; color:var(--rite-muted); overflow-wrap:anywhere; }
+.wb-item-chat > svg { color:var(--rite-accent-light); }
+.wb-item-chat:hover b, .wb-promise-origin:hover { text-decoration:underline; text-underline-offset:3px; }
+.wb-card > .wb-promises { border-top:1px solid var(--rite-border); padding:var(--rite-3) var(--rite-4); }
+.wb-promises h3 { margin:0; font:600 15px/1.35 var(--font-body); }
+.wb-promises ul { margin:0; padding:0; list-style:none; }
+.wb-promises li { display:grid; grid-template-columns:var(--rite-tap) minmax(0,1fr); align-items:center; font-size:14px; overflow-wrap:anywhere; }
+.wb-promises li > div { padding:5px 0; }
+.wb-promise-origin { display:block; border:0; background:transparent; padding:2px 0; color:var(--rite-muted); font:inherit; font-size:12px; text-align:start; cursor:pointer; }
+.wb-promise-done { text-decoration:line-through; color:var(--rite-muted); }
 .wb-item[open] summary > svg:last-child { transform:rotate(90deg); }
 .wb-item-body { padding:0 12px 10px 29px; }
 .wb-hint { margin:0; color:var(--rite-muted); font-size:13px; overflow-wrap:anywhere; }

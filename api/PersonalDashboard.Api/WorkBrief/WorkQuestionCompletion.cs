@@ -27,11 +27,11 @@ internal static class WorkQuestionCompletion
             ? DateTimeOffset.FromUnixTimeMilliseconds(millis) : DateTimeOffset.MinValue;
     }
 
-    private static Task LockAsync(AppDbContext db, CancellationToken ct) =>
+    internal static Task LockAsync(AppDbContext db, CancellationToken ct) =>
         db.Database.IsNpgsql() ? db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(71520914)", ct)
             : Task.CompletedTask;
 
-    private static bool ValidKey(string key) => key.Length == 27 && key.StartsWith("wb_", StringComparison.Ordinal) &&
+    internal static bool ValidKey(string key) => key.Length == 27 && key.StartsWith("wb_", StringComparison.Ordinal) &&
         key.Skip(3).All(char.IsAsciiHexDigitLower);
 
     internal static Task<IResult> MarkDoneAsync(string key, AppDbContext db, CancellationToken ct) =>
@@ -40,7 +40,14 @@ internal static class WorkQuestionCompletion
     internal static Task<IResult> MarkItemDoneAsync(string key, AppDbContext db, CancellationToken ct) =>
         SaveAsync(key, db, questionsOnly: false, ct);
 
-    private static async Task<IResult> SaveAsync(string key, AppDbContext db, bool questionsOnly, CancellationToken ct)
+    internal static Task<bool> IsDoneAsync(string key, AppDbContext db, CancellationToken ct) =>
+        db.AppSecrets.AnyAsync(s => s.Key == Prefix + key, ct);
+
+    internal static Task<IResult> HandleOweAsync(string key, AppDbContext db, CancellationToken ct) =>
+        SaveAsync(key, db, questionsOnly: false, ct, fromOwe: true);
+
+    private static async Task<IResult> SaveAsync(string key, AppDbContext db, bool questionsOnly, CancellationToken ct,
+        bool fromOwe = false)
     {
         if (!ValidKey(key)) return Results.BadRequest(new { error = "Choose an item from the brief." });
 
@@ -55,7 +62,7 @@ internal static class WorkQuestionCompletion
         var visible = await AgentBriefOverlay.ReadAsync(saved.Brief, db, ct);
         if (visible == null) return Missing();
         var item = visible.First?.Key == key ? visible.First : visible.Owe.FirstOrDefault(i => i.Key == key);
-        var waiting = item == null && !questionsOnly ? visible.Waiting.FirstOrDefault(i => i.Key == key) : null;
+        var waiting = item == null && !questionsOnly && !fromOwe ? visible.Waiting.FirstOrDefault(i => i.Key == key) : null;
         item ??= waiting;
         if (item == null || item.AgentLog != null || questionsOnly && !item.IsTrackedQuestion) return Missing();
         var markers = item.Sources.Select(s => SourceProvider(s.Url)).OfType<string>().Distinct().Order().ToArray();
@@ -65,6 +72,8 @@ internal static class WorkQuestionCompletion
         if (waiting is { WaitingMessage: null })
             value += "|" + (saved.Brief.WorkRefreshedAt ?? saved.Brief.RefreshedAt ?? now).ToUnixTimeMilliseconds();
         db.AppSecrets.Add(new AppSecret { Key = Prefix + key, Value = value });
+        if (waiting == null)
+            await WorkOweItems.RememberHandledAsync(item, saved.Brief, db, ct);
         await db.SaveChangesAsync(ct);
         if (tx != null) await tx.CommitAsync(ct);
         return Results.NoContent();
@@ -72,9 +81,10 @@ internal static class WorkQuestionCompletion
 
     private static IResult Missing() => Results.NotFound(new { error = "That item is no longer open in the saved brief." });
 
-    private static string? SourceProvider(string value)
+    internal static string? SourceProvider(string value)
     {
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme != "https") return null;
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
+            !uri.IsDefaultPort || uri.UserInfo.Length != 0) return null;
         if (uri.Host == "mail.google.com") return "gmail";
         if (uri.Host.EndsWith(".slack.com", StringComparison.OrdinalIgnoreCase)) return "slack";
         if (uri.Host.EndsWith(".atlassian.net", StringComparison.OrdinalIgnoreCase)) return "jira";
