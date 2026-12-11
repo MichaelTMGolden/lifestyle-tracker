@@ -8,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 using PersonalDashboard.Api.AssistantChat;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Domain;
+using PersonalDashboard.Api.Integrations;
 using PersonalDashboard.Api.WorkBrief;
 using Xunit;
 
@@ -136,6 +137,63 @@ public sealed class AssistantChatTests : IDisposable
         Assert.Equal(503, error.StatusCode);
         Assert.Contains("OpenAI API key", error.Message);
         Assert.Equal(0, provider.Calls);
+    }
+
+    [Theory]
+    [InlineData("Did I reply to Avery’s November 25 question about sending notes or joining a call? When did I reply, and can you link to my Slack reply?", true)]
+    [InlineData("Look up answered work-brief items for Avery. Which question about notes did I answer, and when? Give me the saved reply link.", true)]
+    [InlineData("Did I respond to Rowan about filing taxes?", false)]
+    [InlineData("Did I reply to Rowan about sending notes or joining?", false)]
+    [InlineData("Did I respond to Avery’s December 25 question?", false)]
+    public async Task Past_reply_questions_receive_saved_evidence_before_a_model_can_decline_to_read_it(string prompt, bool found)
+    {
+        var saved = new VerifiedSlackFollowUp("Choose whether to send notes or join", "Avery Mason",
+            new DateTimeOffset(2026, 11, 25, 9, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero),
+            "https://example.slack.com/archives/CTEST/p111", "https://example.slack.com/archives/CTEST/p222");
+        var brief = new WorkBriefResult(WorkBriefGenerator.Today, null, [], [], []) { VerifiedSlackFollowUps = [saved] };
+        db.AppSecrets.Add(new() { Key = DailyBriefRefresh.StorageKey,
+            Value = SecretCrypto.Encrypt(JsonSerializer.Serialize(new DailyBriefRefresh.Snapshot(brief, null))) });
+        await db.SaveChangesAsync();
+        provider.Respond = () => {
+            var payload = provider.Payload;
+            Assert.Equal("none", payload.Str("tool_choice"));
+            var turns = payload.GetProperty("messages");
+            Assert.Equal("tool", turns[turns.GetArrayLength() - 1].Str("role"));
+            using var evidence = JsonDocument.Parse(turns[turns.GetArrayLength() - 1].Str("content"));
+            Assert.Equal(found ? 1 : 0, evidence.RootElement.GetProperty("totalMatches").GetInt32());
+            if (!found) return Reply(false, "I couldn't find that follow-up in the saved brief.");
+            var record = Assert.Single(evidence.RootElement.GetProperty("items").EnumerateArray()).GetProperty("item");
+            Assert.Equal(saved.QuestionUrl, record.Str("questionUrl"));
+            Assert.Equal(saved.RepliedAt, record.GetProperty("repliedAt").GetDateTimeOffset());
+            Assert.Equal(saved.ReplyUrl, record.Str("replyUrl"));
+            return Reply(false, $"You replied on 1 December. {record.Str("replyUrl")}");
+        };
+        var result = await Chat().ReplyAsync(new([new("user", prompt)]), new ClientClock(0), default);
+        Assert.Equal(found, result.Reply.Contains(saved.ReplyUrl));
+        Assert.Equal(1, provider.Calls);
+        Assert.Equal(0, tokens.Calls);
+    }
+
+    [Theory]
+    [InlineData("Avery notes", 1)]
+    [InlineData("notes Avery Mason Nov 25th", 1)]
+    [InlineData("2026-12-01", 1)]
+    [InlineData("unknown", 0)]
+    [InlineData("Avery December 25", 0)]
+    [InlineData("Avery weather", 0)]
+    [InlineData("", 1)]
+    [InlineData(null, 1)]
+    public async Task Answered_tool_searches_requester_dates_and_topic_together(string? query, int expected)
+    {
+        var brief = new WorkBriefResult(WorkBriefGenerator.Today, null, [], [], []) { VerifiedSlackFollowUps = [
+            new("Choose whether to send notes or join", "Avery Mason", DateTimeOffset.Parse("2026-11-25T12:00:00Z"),
+                DateTimeOffset.Parse("2026-12-01T10:00:00Z"), "https://example.slack.com/q", "https://example.slack.com/r")] };
+        db.AppSecrets.Add(new() { Key = DailyBriefRefresh.StorageKey,
+            Value = SecretCrypto.Encrypt(JsonSerializer.Serialize(new DailyBriefRefresh.Snapshot(brief, null))) });
+        await db.SaveChangesAsync();
+        var args = JsonSerializer.SerializeToElement(new { section = "answered", query, offset = 0 });
+        var lookup = await ChatWorkItems.ReadAsync(db, provider, new ConfigurationBuilder().Build(), args, default);
+        Assert.Equal(expected, JsonSerializer.SerializeToElement(lookup).GetProperty("totalMatches").GetInt32());
     }
 
     public static IEnumerable<object[]> InvalidRequests()

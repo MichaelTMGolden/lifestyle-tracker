@@ -6,7 +6,7 @@ namespace PersonalDashboard.Api.WorkBrief;
 
 internal sealed partial class WorkBriefSources
 {
-    private sealed record ContextPair(MessageTurn Ask, MessageTurn Reply, bool Adjacent, bool Threaded, bool Conversation)
+    private sealed record ContextPair(MessageTurn Ask, MessageTurn Reply, bool Adjacent, bool Threaded, bool Conversation, bool Precedes)
     {
         public string Id => Ask.Key + "-" + Reply.Key;
         public SlackFollowUpPair ForReview => new(Id, Ask.Text, Reply.Text, Adjacent, Threaded);
@@ -25,7 +25,11 @@ internal sealed partial class WorkBriefSources
             {
                 var adjacent = earlier.Length == 1 && ask.Key == turns[index - 1].Key;
                 var directThread = earlier.Length == 1 && ParseSlackTime(pointer.ConversationId.Split(':').Last()) == ask.Time;
-                yield return new(ask, answer, adjacent, directThread, !hit.ChannelPost || directThread);
+                var previous = turns[index - 1];
+                var immediatelyPriorAsk = earlier.Any(t => t.Pointer != null && t.Key == previous.Key) &&
+                    AnchorsSlackReply(previous.Text, answer.Text, answer.Time - previous.Time);
+                if (immediatelyPriorAsk && ask.Key != previous.Key) continue;
+                yield return new(ask, answer, adjacent, directThread, !hit.ChannelPost || directThread, immediatelyPriorAsk);
             }
         }
     }
@@ -48,7 +52,9 @@ internal sealed partial class WorkBriefSources
         var byReply = hits.SelectMany(ContextPairs).GroupBy(p => p.Reply.Key).OrderByDescending(g => g.First().Reply.Time);
         foreach (var witnessed in byReply)
         {
-            var pairs = witnessed.GroupBy(p => p.Id).Select(g => g.First() with {
+            var nearestAsk = witnessed.Where(p => p.Precedes).Select(p => p.Ask.Time).DefaultIfEmpty().Max();
+            var pairs = witnessed.Where(p => p.Ask.Time >= nearestAsk && AvailableSlackReply(p.Ask.Key, p.Reply.SlackReplyPointer!))
+                .GroupBy(p => p.Id).Select(g => g.First() with {
                 Adjacent = g.All(p => p.Adjacent), Threaded = g.All(p => p.Threaded)
             }).OrderBy(p => p.Id, StringComparer.Ordinal).ToArray();
             if (pairs is [var pair] && SlackFollowUpMatcher.Decide(pair.Ask.Text, pair.Reply.Text, pair.Adjacent, pair.Threaded))

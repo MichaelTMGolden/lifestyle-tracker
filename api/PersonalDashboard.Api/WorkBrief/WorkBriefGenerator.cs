@@ -76,7 +76,7 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
                 {
                     if (inbox != null)
                     {
-                        var history = inbox.Request(label);
+                        var history = inbox.Request(label, source == "slack" ? config["WORK_SLACK_TEAM_ID"]?.Trim() : null);
                         try
                         {
                             var read = source == "gmail" ? await sources.GmailQuestionsAsync(token, history, ct)

@@ -9,7 +9,10 @@ internal sealed record QuestionPointer(string Provider, string ConversationId, s
         (long)(Provider == "Gmail" ? AskedAt : AskedAt * 1000));
 }
 internal sealed record QuestionWatch(string Key, QuestionPointer Pointer, string Topic = "", string? RequestedBy = null);
-internal sealed record QuestionHistoryRequest(DateTimeOffset Now, DateTimeOffset Oldest, string? Cursor, IReadOnlyList<QuestionWatch> Open);
+internal sealed record QuestionHistoryRequest(DateTimeOffset Now, DateTimeOffset Oldest, string? Cursor, IReadOnlyList<QuestionWatch> Open)
+{
+    public Dictionary<string, string> ReservedReplies { get; init; } = [];
+}
 internal sealed record QuestionHistoryRead(List<BriefEvidence> Evidence, List<string> AnsweredKeys, string? Cursor, List<string> Warnings)
 {
     public int? Scanned { get; init; }

@@ -32,7 +32,7 @@ internal static partial class SlackFollowUpReview
     internal static async Task<HashSet<string>> MatchAsync(HttpClient client, IConfiguration config,
         IReadOnlyList<SlackFollowUpPair> pairs, CancellationToken ct)
     {
-        if (pairs.Count > MaxPairs || pairs.Select(p => p.Id).Distinct().Count() != pairs.Count) throw Retry();
+        if (pairs.Count > MaxPairs || pairs.Select(p => p.Id).Distinct().Count() != pairs.Count) throw Retry("input-limit");
         var matches = new List<SlackFollowUpPair>();
         var review = new List<SlackFollowUpPair>();
         foreach (var pair in pairs)
@@ -46,11 +46,15 @@ internal static partial class SlackFollowUpReview
         try
         {
             foreach (var batch in review.Chunk(BatchSize))
-                matches.AddRange(await ReviewBatchAsync(client, config, batch, ct));
+                matches.AddRange(await ReviewBatchAsync(client, config, batch, ct, correcting: false));
+        }
+        catch (BriefModelVerificationFailure ex)
+        {
+            throw Retry(ex.Category);
         }
         catch (Exception ex) when (WorkBriefSources.IsReadFailure(ex, ct))
         {
-            throw Retry();
+            throw Retry("response-unreadable");
         }
         // A single owner message can be near multiple open questions. With no unique attribution,
         // retain them rather than clearing each one on the strength of the same words.
@@ -58,10 +62,14 @@ internal static partial class SlackFollowUpReview
             .Select(g => g.Single().Id).ToHashSet(StringComparer.Ordinal);
     }
 
-    private static HttpRequestException Retry() => new("Slack follow-up evidence could not be verified.");
+    private static HttpRequestException Retry(string category)
+    {
+        Console.Error.WriteLine($"Daily brief Slack follow-up verification deferred ({category}).");
+        return new("Slack follow-up evidence could not be verified.");
+    }
 
     private static async Task<List<SlackFollowUpPair>> ReviewBatchAsync(HttpClient client, IConfiguration config,
-        SlackFollowUpPair[] batch, CancellationToken ct)
+        SlackFollowUpPair[] batch, CancellationToken ct, bool correcting)
     {
         var candidates = batch.Select((pair, i) => (Key: $"p{i + 1}", Pair: pair)).ToDictionary(x => x.Key, x => x.Pair);
         var input = candidates.Select(kv => new { id = kv.Key, question = kv.Value.Ask, laterOwnerMessage = kv.Value.Reply,
@@ -72,35 +80,52 @@ internal static partial class SlackFollowUpReview
         var schema = new { type = "object", additionalProperties = false,
             properties = candidates.Keys.ToDictionary(key => key, _ => decision), required = candidates.Keys };
         using var request = OpenAiDashboard.Request(config, new {
-            model = OpenAiDashboard.Model(config), store = false, max_completion_tokens = 500 + batch.Length * 210,
-            messages = new[] { new { role = "developer", content = Prompt }, new { role = "user", content = JsonSerializer.Serialize(input, Json) } },
+            model = OpenAiDashboard.Model(config), store = false, max_completion_tokens = 2400 + batch.Length * 320,
+            messages = new[] { new { role = "developer", content = correcting ? Prompt + Correction : Prompt }, new { role = "user", content = JsonSerializer.Serialize(input, Json) } },
             response_format = new { type = "json_schema", json_schema = new { name = "slack_answer_evidence", strict = true, schema } }
         });
         using var response = await client.SendAsync(request, ct);
-        if (!response.IsSuccessStatusCode) throw Retry();
+        if (!response.IsSuccessStatusCode) throw new BriefModelVerificationFailure($"http-{(int)response.StatusCode}");
         using var envelope = await WorkBriefSources.ReadDocumentAsync(response, ct);
-        if (envelope.RootElement.Array("choices").ToArray() is not [var choice] || choice.Str("finish_reason") != "stop") throw Retry();
+        if (envelope.RootElement.Array("choices").ToArray() is not [var choice]) throw new BriefModelVerificationFailure("response-shape");
+        if (choice.Str("finish_reason") != "stop") throw new BriefModelVerificationFailure(choice.Str("finish_reason") == "length" ? "completion-limit" : "incomplete");
         var message = choice.GetProperty("message");
-        if (message.Str("role") != "assistant" || message.Str("refusal").Length > 0 || message.Array("tool_calls").Any()) throw Retry();
+        if (message.Str("role") != "assistant" || message.Str("refusal").Length > 0 || message.Array("tool_calls").Any())
+            throw new BriefModelVerificationFailure("no-assessment");
         using var output = JsonDocument.Parse(message.Str("content"));
         var seen = new HashSet<string>();
         var matched = new List<SlackFollowUpPair>();
+        var unresolved = new HashSet<string>();
         foreach (var row in output.RootElement.EnumerateObject())
         {
-            if (!candidates.TryGetValue(row.Name, out var pair) || !seen.Add(row.Name)) throw Retry();
+            if (!candidates.TryGetValue(row.Name, out var pair) || !seen.Add(row.Name)) throw new BriefModelVerificationFailure("unexpected-row");
             var result = row.Value;
-            if (result.EnumerateObject().Count() != 3) throw Retry();
-            var ask = result.GetProperty("askQuote").GetString();
-            var reply = result.GetProperty("replyQuote").GetString();
-            if (!result.GetProperty("answered").GetBoolean())
+            if (result.ValueKind != JsonValueKind.Object || result.EnumerateObject().Count() != 3 ||
+                !result.TryGetProperty("answered", out var answered) || answered.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+                !result.TryGetProperty("askQuote", out var askValue) || askValue.ValueKind != JsonValueKind.String ||
+                !result.TryGetProperty("replyQuote", out var replyValue) || replyValue.ValueKind != JsonValueKind.String)
             {
-                if (ask != "" || reply != "") throw Retry();
+                unresolved.Add(pair.Reply);
                 continue;
             }
-            if (!Quoted(pair.Ask, ask) || !Quoted(pair.Reply, reply)) throw Retry();
-            if (Substantive(ask!) && Substantive(reply!)) matched.Add(pair);
+            // Negative rows never close anything. A provider may explain a negative in its
+            // quote fields; do not throw away grounded matches elsewhere for that reason.
+            if (!answered.GetBoolean()) continue;
+            var ask = askValue.GetString();
+            var reply = replyValue.GetString();
+            if (Quoted(pair.Ask, ask) && Quoted(pair.Reply, reply) && Substantive(ask!) && Substantive(reply!))
+                matched.Add(pair);
+            else unresolved.Add(pair.Reply);
         }
-        if (seen.Count != candidates.Count) throw Retry();
+        foreach (var missing in candidates.Where(kv => !seen.Contains(kv.Key))) unresolved.Add(missing.Value.Reply);
+        if (unresolved.Count != 0)
+        {
+            if (correcting) throw new BriefModelVerificationFailure("unverified-row");
+            // Re-evaluate only unresolved owner messages and all their competing questions.
+            // Never attribute a reply on the strength of a malformed first attempt.
+            matched.RemoveAll(pair => unresolved.Contains(pair.Reply));
+            matched.AddRange(await ReviewBatchAsync(client, config, batch.Where(p => unresolved.Contains(p.Reply)).ToArray(), ct, correcting: true));
+        }
         return matched;
     }
 
@@ -123,4 +148,11 @@ internal static partial class SlackFollowUpReview
         For a match, copy short verbatim excerpts of up to 350 characters from the question and reply that
         establish the link; include the distinguishing detail. For every other pair return empty quotes.
         """;
+    private const string Correction = "\nSome previous rows lacked verifiable evidence. Reassess the supplied pairs. For a true result copy short, exact, contiguous phrases from both respective input fields, preserving punctuation and casing. If the link cannot be established, return false.";
+}
+
+// Only known categories and numeric HTTP statuses reach the server log. No source or model text.
+internal sealed class BriefModelVerificationFailure(string category) : Exception
+{
+    internal string Category => category;
 }

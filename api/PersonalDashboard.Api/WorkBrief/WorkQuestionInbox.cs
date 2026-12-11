@@ -55,20 +55,34 @@ internal sealed class WorkQuestionInbox
         return inbox;
     }
 
-    internal QuestionHistoryRequest Request(string provider)
+    internal QuestionHistoryRequest Request(string provider, string? slackTeam = null)
     {
         var state = states[provider];
+        if (provider == "Slack" && !string.IsNullOrEmpty(slackTeam))
+        {
+            var conflicts = state.Replies.GroupBy(kv => kv.Value.ReplyUrl).Where(g => g.Count() > 1).SelectMany(g => g).ToList();
+            foreach (var (key, proof) in conflicts)
+            {
+                if (proof.Reopen(key, slackTeam) is not { } entry) continue;
+                state.Replies.Remove(key);
+                state.Answered.Remove(key);
+                if (!done.Contains(key) && state.Open.All(e => e.Item.Key != key)) state.Open.Add(entry);
+            }
+        }
         var watches = state.Open.OrderBy(e => e.LastAttempt).ThenBy(e => e.Item.Key, StringComparer.Ordinal)
             .Take(provider == "Slack" ? 6 : 12).Select(e => new QuestionWatch(e.Item.Key, e.Pointer, RequestedBy: e.Item.RequestedBy)).ToList();
-        return new(Now, Now.AddDays(-90), state.Cursor, watches);
+        return new(Now, Now.AddDays(-90), state.Cursor, watches) {
+            ReservedReplies = state.Replies.GroupBy(kv => new Uri(kv.Value.ReplyUrl).AbsolutePath)
+                .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single().Key)
+        };
     }
 
     internal void Received(string provider, QuestionHistoryRequest request, QuestionHistoryRead read)
     {
         var state = states[provider];
         var attempted = request.Open.Select(w => w.Key).ToHashSet();
-        if (provider == "Slack") RememberSlackReplies(read.ReplyPointers);
-        foreach (var key in read.AnsweredKeys)
+        var rejected = provider == "Slack" ? RememberSlackReplies(read.ReplyPointers) : [];
+        foreach (var key in read.AnsweredKeys.Where(key => !rejected.Contains(key)))
             state.Answered[key] = Now;
         state.Open.RemoveAll(e => state.Answered.ContainsKey(e.Item.Key));
         for (int i = 0; i < state.Open.Count; i++)
@@ -92,18 +106,26 @@ internal sealed class WorkQuestionInbox
         }
     }
 
-    private void RememberSlackReplies(IReadOnlyDictionary<string, QuestionPointer> replies)
+    private HashSet<string> RememberSlackReplies(IReadOnlyDictionary<string, QuestionPointer> replies)
     {
-        if (replies.Count == 0) return;
+        var rejected = new HashSet<string>();
+        if (replies.Count == 0) return rejected;
         var state = states["Slack"];
+        var reused = replies.GroupBy(kv => kv.Value).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
         foreach (var entry in state.Open.Where(e => replies.ContainsKey(e.Item.Key)).ToList())
         {
-            var proof = VerifiedSlackFollowUp.From(entry, replies[entry.Item.Key]);
-            if (proof == null) continue;
+            var pointer = replies[entry.Item.Key];
+            var proof = VerifiedSlackFollowUp.From(entry, pointer);
+            if (proof == null || reused.Contains(pointer) || state.Replies.Any(kv => kv.Key != entry.Item.Key && kv.Value.ReplyUrl == proof.ReplyUrl))
+            {
+                rejected.Add(entry.Item.Key);
+                continue;
+            }
             state.Replies[entry.Item.Key] = proof;
             state.Answered[entry.Item.Key] = Now;
             state.Open.Remove(entry);
         }
+        return rejected;
     }
 
     internal async Task ClassifyHistoryAsync(HttpClient client, IConfiguration config, IEnumerable<BriefEvidence> history,
