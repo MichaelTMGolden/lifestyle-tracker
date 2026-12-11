@@ -61,6 +61,11 @@ export function WorkConnectionsCard() {
             <a className="wb-link" href="https://github.com/MichaelTMGolden/lifestyle-tracker/blob/main/docs/work-brief.md" target="_blank" rel="noopener noreferrer">Work brief setup guide ↗</a>}
         </>}
       {error && <p className="cn-error" role="alert">{error}</p>}
+      <nav className="work-brief-info-links" aria-label="Work brief information">
+        <a href="/work-brief/overview.html">About Work Brief</a>
+        <a href="/work-brief/privacy.html">Privacy policy</a>
+        <a href="/work-brief/terms.html">Terms</a>
+      </nav>
     </Card>
   </section>
 }

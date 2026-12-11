@@ -170,6 +170,9 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--c
   padding: 0.7rem 0.8rem; font-family: var(--font-body); font-size: 1rem; }
 .login-card input:focus { outline: none; border-color: var(--crimson); }
 .login-err { color: var(--bad); font-size: 0.85rem; margin: 0; }
+.work-brief-info-links { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: center; font-size: 0.8125rem; }
+.work-brief-info-links a { display: inline-flex; align-items: center; min-height: 2rem; color: var(--text-dim); text-underline-offset: 3px; }
+.work-brief-info-links a:hover, .work-brief-info-links a:focus-visible { color: var(--text); }
 
 /* ---------- bingo board ---------- */
 @keyframes bingo-pop { from { opacity: 0; transform: translateX(-50%) translateY(12px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }

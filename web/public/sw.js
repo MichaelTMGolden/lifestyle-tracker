@@ -105,6 +105,8 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET') return
   const url = new URL(req.url)
   const sameOrigin = url.origin === self.location.origin
+  // These public documents and their stylesheet are served independently of the dashboard shell.
+  if (sameOrigin && url.pathname.startsWith('/work-brief/')) return
   if (sameOrigin && (url.pathname.startsWith('/api/') || url.pathname === '/healthz' || url.pathname === '/asset-list.json')) return
 
   if (req.mode === 'navigate' && sameOrigin) {
