@@ -68,7 +68,7 @@ public sealed partial class ChatActions
         // Keep the content of private to-dos, preferences and health or habit details out of the shared note.
         var title = p.Tool switch {
             Todo => "Add a to-do to the dashboard inbox", Log => "Record a dashboard practice session",
-            Remember => "Save a dashboard assistant preference", Lighten => "Adjust today’s dashboard plan",
+            Remember => "Save a dashboard assistant preference", Lighten => "Adjust the dashboard schedule",
             _ => throw new InvalidOperationException("Unknown dashboard action.")
         };
         await WriteLogAsync(new(Guid.NewGuid(), p.Id, title, DashboardAgent, "started", null,

@@ -11,6 +11,7 @@ import { AgentHandoff, BriefSyncDetails, FinishedAgentWork } from './BriefSyncDe
 import { PersonalBriefSection } from './PersonalBriefSection'
 import { UpcomingWorkMeetings } from './UpcomingWorkMeetings'
 import { WorkPromiseList } from './WorkPromiseList'
+import { TrackedLinks } from './TrackedLinks'
 import './workBrief.css'
 
 const emptyListText = {
@@ -173,6 +174,7 @@ export function WorkBriefSection() {
                 {list === 'inProgress' && <FinishedAgentWork items={data.agentFinished}/>}
               </div>
               <WorkPromiseList promises={data.promises ?? []} openItem={openOweChat} />
+              <TrackedLinks links={data.trackedLinks ?? []} />
               {data.personal && <PersonalBriefSection data={data.personal} day={data.day}/>}
               <BriefSyncDetails warnings={data.warnings} questionScan={data.questionScan}/>
               {appliedFeedback !== feedbackRevision && <p className="wb-revision" role="status">Feedback changed. Refresh this brief to apply it.</p>}

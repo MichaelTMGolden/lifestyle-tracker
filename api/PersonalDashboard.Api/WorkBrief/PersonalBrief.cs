@@ -49,6 +49,14 @@ internal static class PersonalBrief
         return new(calendar, todos, goals, activity, lastSync, notice, truncated);
     }
 
+    internal static async Task<PersonalBriefData> RefreshTodosAsync(AppDbContext db, PersonalBriefData saved, DateOnly day, CancellationToken ct)
+    {
+        var current = await TodosAsync(db, day, ct);
+        var truncated = saved.Truncated.Where(section => section != "todos").ToList();
+        if (current.Count > TodoLimit) truncated.Add("todos");
+        return saved with { Todos = current.Take(TodoLimit).ToList(), Truncated = truncated };
+    }
+
     private static async Task<List<PersonalBriefTodo>> TodosAsync(AppDbContext db, DateOnly day, CancellationToken ct)
     {
         // Plan stores due dates as UTC midnight, even during summer time.

@@ -529,7 +529,7 @@ export interface FoodEntryInput {
 
 // Send the device's current UTC offset so the API resolves "today/now" in the
 // user's local timezone — correct even while travelling.
-const tzHeaders = () => ({ 'X-Tz-Offset': String(new Date().getTimezoneOffset()) })
+const tzHeaders = () => ({ 'X-Tz-Offset': String(new Date().getTimezoneOffset()), 'X-Tz-Zone': Intl.DateTimeFormat().resolvedOptions().timeZone || '' })
 
 /** An error the API answered with; `status` is the HTTP status code. */
 export type ApiError = Error & { status: number }
@@ -587,6 +587,7 @@ export interface HabitLogChange { habitId: number; date: string; completed: bool
 /** Everything the Today page shows, in one request (GET /api/today/bundle). */
 export interface TodayBundle {
   today: Today
+  lightDayMode?: 'sick' | 'travel' | 'light' | null
   schedule: ScheduleToday
   habits: Habit[]
   heatmap: HabitHeatmap[]

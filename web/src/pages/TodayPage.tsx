@@ -142,7 +142,9 @@ export default function TodayPage() {
   return <div className="td-page">
     <header className="td-head">
       <div className="td-head__text">
-        <span className="td-head__day">{date.toLocaleDateString(undefined, { weekday: 'long' })}</span>
+        <span className="td-head__day">{date.toLocaleDateString(undefined, { weekday: 'long' })}
+          {data.lightDayMode && <> · {{ sick: 'Sick day', travel: 'Travel day', light: 'Lighter day' }[data.lightDayMode]}</>}
+        </span>
         <h1>{date.toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}</h1>
         <span className="td-head__next">
           {today.current ? <>Now · <b>{today.current.activity}</b></>

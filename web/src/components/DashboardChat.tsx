@@ -79,6 +79,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
       void queryClient.invalidateQueries({ queryKey: workFeedbackKey })
     }
     if (kind === 'propose_lighten_today') window.dispatchEvent(new Event('dashboard-routine-changed'))
+    if (kind === 'tracked_link' || kind === 'propose_lighten_today') void queryClient.invalidateQueries({ queryKey: workResultKey })
     if (kind === 'propose_add_todo' || kind === 'propose_lighten_today')
       for (const key of ['todos', 'today-bundle']) void queryClient.invalidateQueries({ queryKey: [key] })
     if (kind === 'owe_handled' || kind === 'owe_promise') {
@@ -175,7 +176,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
       {oweItemKey && <OweItemContext itemKey={oweItemKey} detail={detail} />}
       {goalHabitId != null && <FocusGoalContext details={goalDetail} chatBusy={!!pending || savingAction} />}
       {!oweItemKey && !goalHabitId && ready && !history.length && !pending && <p className="assistant-intro">
-        Ask “What should I do next?”, check your practice time, or see what your agents are working on.
+        Ask “What should I do next?”, lighten a sick or travel day, or paste a link to track.
       </p>}
       {history.map((message, index) => <div key={index}>
         <ChatMessage message={message} sources={detail.data?.sources} />

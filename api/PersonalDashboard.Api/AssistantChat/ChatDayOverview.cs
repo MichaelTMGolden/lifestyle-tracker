@@ -29,6 +29,8 @@ internal static class ChatDayOverview
             youOwe = Limit(YouOwe(work), 14, "workBrief.youOwe").Select(WorkItem).ToArray(),
             openWorkPromises = Limit(work.Promises, 16, "workBrief.openWorkPromises")
                 .Select(p => new { title = Clip(p.Title), fromItem = Clip(p.SourceTitle), p.CreatedAt }).ToArray(),
+            trackedLinks = Limit(work.TrackedLinks, 16, "workBrief.trackedLinks")
+                .Select(l => new { title = Clip(l.Title), l.CreatedAt }).ToArray(),
             waitingOn = Limit(work.Waiting, 10, "workBrief.waitingOn").Select(WorkItem).ToArray(),
             verifiedSlackFollowUps = Limit(work.VerifiedSlackFollowUps, 12, "workBrief.verifiedSlackFollowUps").ToArray(),
             inProgress = Limit(work.InProgress, 18, "workBrief.inProgress").Select(WorkItem).ToArray(),
@@ -116,7 +118,8 @@ internal static class ChatDayOverview
                 title = Clip(e.Title), e.StartsAt, e.EndsAt, e.AllDay
             }).ToArray() };
 
-        var overview = new { dashboardDate = day, localTime = TimeOnly.FromDateTime(clock.LocalNow),
+        var lightDayMode = await LightDayPlan.ReadModeAsync(db, day, ct);
+        var overview = new { dashboardDate = day, lightDayMode, localTime = TimeOnly.FromDateTime(clock.LocalNow),
             utcOffsetMinutes = -clock.OffsetMinutes, readAt = clock.UtcNow, workBrief, habitsToday, routine,
             openTodos, checklist, pendingCarryForward, focusedGoals, personalCalendar, truncatedSections };
         if (readWorkDay == null) return overview;

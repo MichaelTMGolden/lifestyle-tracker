@@ -1,6 +1,7 @@
 using PersonalDashboard.Api.Alerts;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Reviews;
+using PersonalDashboard.Api.Schedule;
 
 namespace PersonalDashboard.Api.Endpoints;
 
@@ -33,6 +34,7 @@ public static class TodayBundleEndpoints
         var todos = await ApiEndpoints.TodosAsync(db);
         var dailyTodos = await ApiEndpoints.DailyTodosAsync(db, clock.Today);
         var pending = await DailyPlanningEndpoints.PendingAsync(db, clock.Today);
+        var lightDayMode = await LightDayPlan.ReadModeAsync(db, clock.Today, req.HttpContext.RequestAborted);
 
         // Alerts and the review are extras: the page used to load without them
         // when they failed, and it still should.
@@ -52,6 +54,6 @@ public static class TodayBundleEndpoints
             review = new { enabled = false, review = (object?)null };
         }
 
-        return Results.Ok(new { today, schedule, habits, heatmap, todos, dailyTodos, pending, alerts = alertList, review });
+        return Results.Ok(new { today, schedule, habits, heatmap, todos, dailyTodos, pending, lightDayMode, alerts = alertList, review });
     }
 }

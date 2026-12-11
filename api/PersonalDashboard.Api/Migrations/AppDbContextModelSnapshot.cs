@@ -1681,6 +1681,21 @@ namespace PersonalDashboard.Api.Migrations
                     b.ToTable("WorkoutSets");
                 });
 
+            modelBuilder.Entity("PersonalDashboard.Api.Schedule.LightDay", b =>
+                {
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.HasKey("Date");
+
+                    b.ToTable("LightDays");
+                });
+
             modelBuilder.Entity("PersonalDashboard.Api.Domain.AgentLogEvent", b =>
                 {
                     b.HasOne("PersonalDashboard.Api.Domain.AgentLogTask", "Task")

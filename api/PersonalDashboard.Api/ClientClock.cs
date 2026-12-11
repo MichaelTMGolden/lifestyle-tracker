@@ -12,10 +12,15 @@ public readonly record struct ClientClock(int OffsetMinutes)
     /// <summary>UTC instant treated as "now" — overridable in tests; defaults to wall clock.</summary>
     public DateTime UtcNow { get; init; } = DateTime.UtcNow;
 
+    public TimeZoneInfo? DeviceZone { get; init; }
+
     public static ClientClock From(HttpRequest req)
     {
         var raw = req.Headers["X-Tz-Offset"].FirstOrDefault();
-        return new ClientClock(int.TryParse(raw, out var m) ? m : 0);
+        var zoneId = req.Headers["X-Tz-Zone"].FirstOrDefault();
+        TimeZoneInfo? zone = null;
+        if (zoneId is { Length: > 0 and <= 128 }) TimeZoneInfo.TryFindSystemTimeZoneById(zoneId, out zone);
+        return new ClientClock(int.TryParse(raw, out var m) && Math.Abs((long)m) <= 840 ? m : 0) { DeviceZone = zone };
     }
 
     /// <summary>Wall-clock "now" in the client's timezone.</summary>
@@ -28,4 +33,20 @@ public readonly record struct ClientClock(int OffsetMinutes)
     public DateTimeOffset TodayStartUtc =>
         new DateTimeOffset(Today.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero).AddMinutes(OffsetMinutes);
     public DateTimeOffset TodayEndUtc => TodayStartUtc.AddDays(1);
+
+    // Device offset suffices for today, but future travel dates can span a daylight-saving change.
+    // Cover both copies of a repeated hour when testing whether a fixed calendar event overlaps.
+    public DateTimeOffset ScheduleInstant(DateOnly day, int minutes, bool end = false)
+    {
+        var wall = day.ToDateTime(TimeOnly.MinValue).AddMinutes(minutes);
+        if (DeviceZone == null) return new DateTimeOffset(wall, TimeSpan.FromMinutes(-OffsetMinutes)).ToUniversalTime();
+        while (DeviceZone.IsInvalidTime(wall)) wall = wall.AddMinutes(1);
+        var offset = DeviceZone.GetUtcOffset(wall);
+        if (DeviceZone.IsAmbiguousTime(wall))
+        {
+            var offsets = DeviceZone.GetAmbiguousTimeOffsets(wall);
+            offset = end ? offsets.Min() : offsets.Max();
+        }
+        return new DateTimeOffset(wall, offset).ToUniversalTime();
+    }
 }

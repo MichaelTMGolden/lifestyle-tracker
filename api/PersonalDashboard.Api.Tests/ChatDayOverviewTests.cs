@@ -31,6 +31,31 @@ public sealed class ChatDayOverviewTests
         Key = DailyBriefRefresh.StorageKey, Value = SecretCrypto.Encrypt(JsonSerializer.Serialize(new DailyBriefRefresh.Snapshot(brief, null)))
     });
 
+    [Fact]
+    public async Task Lighter_plan_and_saved_links_are_visible_after_a_new_chat_without_regenerating_the_brief()
+    {
+        await using var db = Database();
+        var day = WorkBriefGenerator.Today;
+        var clock = new ClientClock(0) { UtcNow = day.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc) };
+        SaveBrief(db, new WorkBriefResult(day, null, [], [], []) {
+            Personal = new([], [new("Sort receipts", day, "planned")], [], [], null, null, ["todos"])
+        });
+        db.LightDays.Add(new() { Date = day, Mode = "sick" });
+        db.TodoItems.Add(new() { Title = "Sort receipts", PlannedFor = day.AddDays(1) });
+        await db.SaveChangesAsync();
+        var location = WorkTrackedLinks.Location("https://team.slack.com/archives/C123/p1760000000000000")!;
+        await WorkTrackedLinks.SaveAsync(location, "Design decision", Guid.NewGuid(), db, default);
+
+        var overview = Json(await Read(db, clock));
+        Assert.Equal("sick", overview.GetProperty("lightDayMode").GetString());
+        var link = Assert.Single(overview.GetProperty("workBrief").GetProperty("trackedLinks").EnumerateArray());
+        Assert.Equal("Design decision", link.GetProperty("title").GetString());
+        var visible = await WorkBriefEndpoints.ReadLatestAsync(db, new NoNetwork(), new ConfigurationBuilder().Build(), default);
+        Assert.Empty(visible!.Personal!.Todos);
+        Assert.DoesNotContain("todos", visible.Personal.Truncated);
+        Assert.Null(visible.First);
+    }
+
     private sealed class SlowTracker : HttpMessageHandler, IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new(this, false);
