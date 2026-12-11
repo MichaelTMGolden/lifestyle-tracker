@@ -123,13 +123,21 @@ public static class PractiseHubEndpoints
             if (sessions.Count > MaxSessions)
                 return Results.Json(new { message = $"Too many sessions in one upload (over {MaxSessions})." }, statusCode: StatusCodes.Status413PayloadTooLarge);
 
-            var result = await IngestAsync(db, sessions, ClientClock.From(req).Today, DateTimeOffset.UtcNow);
+            // The uploader's own "today" when it says its time zone; otherwise each session's own clock.
+            DateOnly? clientToday = int.TryParse(req.Headers["X-Tz-Offset"].FirstOrDefault(), out _) ? ClientClock.From(req).Today : null;
+            var result = await IngestAsync(db, sessions, clientToday, DateTimeOffset.UtcNow);
             return Results.Ok(result);
         });
     }
 
-    /// <summary>Store sessions (insert or refresh by external id); add minutes to the habit once, for new ones.</summary>
-    public static async Task<PractiseIngestResult> IngestAsync(AppDbContext db, IReadOnlyList<PractiseSessionInput> sessions, DateOnly today, DateTimeOffset now)
+    /// <summary>
+    /// Store sessions (insert or refresh by external id) and add each one's minutes to its
+    /// habit exactly once. A session whose minutes didn't land yet (its day looked like
+    /// tomorrow, or the save failed after the minutes went in) is tried again on resend;
+    /// the per-session request id makes that safe.
+    /// </summary>
+    /// <param name="clientToday">The uploader's local today, when it sent its time zone; else each session's own offset decides.</param>
+    public static async Task<PractiseIngestResult> IngestAsync(AppDbContext db, IReadOnlyList<PractiseSessionInput> sessions, DateOnly? clientToday, DateTimeOffset now)
     {
         var rejected = new List<PractiseRejected>();
         int created = 0, updated = 0, minutes = 0, notAdded = 0;
@@ -156,31 +164,43 @@ public static class PractiseHubEndpoints
             row.Display = Clip(s.Display, 40);
             row.MetricsJson = s.Metrics is { ValueKind: JsonValueKind.Object } m ? m.GetRawText() : null;
             row.DurationMinutes = s.DurationMinutes ?? 0;
-            row.RecordedAt = recordedAt;
+            // The local day comes from the timestamp as sent; Postgres stores the moment in UTC.
             row.RecordedOn = s.RecordedOn ?? WorkoutStore.OwnDay(recordedAt);
+            row.RecordedAt = recordedAt.ToUniversalTime();
             row.ReceivedAt = now;
 
-            if (isNew)
-            {
-                db.PractiseSessions.Add(row);
-                created++;
-                var habitId = instrument == "voice" ? habits.Voice : habits.Guitar;
-                if (row.DurationMinutes > 0)
-                {
-                    var outcome = habitId is int id
-                        ? await HabitWrites.AddMinutesAsync(db, id, row.RecordedOn, row.DurationMinutes, WorkoutStore.RequestId(SourceKind.PractiseHub, row.ExternalId), today)
-                        : HabitWrites.Outcome.NotFound;
-                    if (outcome == HabitWrites.Outcome.Applied) { row.HabitId = habitId; minutes += row.DurationMinutes; }
-                    else notAdded++;
-                }
-            }
+            if (isNew) { db.PractiseSessions.Add(row); created++; }
             else updated++;
+
+            var habitId = instrument == "voice" ? habits.Voice : habits.Guitar;
+            if (row.HabitId is null && row.DurationMinutes > 0)
+            {
+                var today = clientToday ?? SessionToday(recordedAt, row.RecordedOn, now);
+                var outcome = habitId is int id
+                    ? await HabitWrites.AddMinutesAsync(db, id, row.RecordedOn, row.DurationMinutes, WorkoutStore.RequestId(SourceKind.PractiseHub, row.ExternalId), today)
+                    : HabitWrites.Outcome.NotFound;
+                if (outcome == HabitWrites.Outcome.Applied) { row.HabitId = habitId; minutes += row.DurationMinutes; }
+                // Added by an earlier upload whose session save didn't finish: just link it.
+                else if (outcome == HabitWrites.Outcome.Duplicate) row.HabitId = habitId;
+                else notAdded++;
+            }
             await db.SaveChangesAsync();
         }
 
         source.LastSyncedAt = now;
         await db.SaveChangesAsync();
         return new PractiseIngestResult(created, updated, minutes, notAdded, rejected);
+    }
+
+    /// <summary>
+    /// "Today" for a session when the uploader didn't say its time zone: by the timestamp's
+    /// own offset, and never earlier than the session's stated day when that's at most one day
+    /// ahead (a UTC timestamp from a zone east of UTC can already be on the next local day).
+    /// </summary>
+    internal static DateOnly SessionToday(DateTimeOffset recordedAt, DateOnly recordedOn, DateTimeOffset now)
+    {
+        var byOffset = WorkoutStore.OwnDay(now.ToOffset(recordedAt.Offset));
+        return recordedOn > byOffset && recordedOn <= byOffset.AddDays(1) ? recordedOn : byOffset;
     }
 
     static string? Validate(PractiseSessionInput s)

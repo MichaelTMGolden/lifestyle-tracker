@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Domain;
 using PersonalDashboard.Api.Endpoints;
+using PersonalDashboard.Api.Integrations;
 using Xunit;
 
 namespace PersonalDashboard.Api.Tests;
@@ -88,5 +89,58 @@ public class PractiseHubTests
         db.AppSecrets.Add(new AppSecret { Key = "practisehub.habits", Value = JsonSerializer.Serialize(new PractiseHabits(guitar, null)) });
         await db.SaveChangesAsync();
         Assert.Equal(new PractiseHabits(guitar, guitar), await PractiseHubEndpoints.ResolvedHabitsAsync(db));
+    }
+
+    [Fact]
+    public async Task A_timestamp_with_an_offset_is_stored_in_utc_on_its_local_day()
+    {
+        var (db, _, _) = await Database();
+        var local = new DateTimeOffset(2026, 12, 11, 0, 30, 0, TimeSpan.FromHours(1));
+        await PractiseHubEndpoints.IngestAsync(db, [Session("tz") with { RecordedOn = null, RecordedAt = local }], Today, Now);
+        var row = await db.PractiseSessions.SingleAsync();
+        Assert.Equal(TimeSpan.Zero, row.RecordedAt.Offset);
+        Assert.Equal(local.UtcDateTime, row.RecordedAt.UtcDateTime);
+        Assert.Equal(new DateOnly(2026, 12, 11), row.RecordedOn);
+    }
+
+    [Fact]
+    public async Task Minutes_that_could_not_land_are_added_on_a_later_resend_once()
+    {
+        var (db, _, guitar) = await Database();
+        var tomorrow = Today.AddDays(1);
+        var first = await PractiseHubEndpoints.IngestAsync(db, [Session("early", on: tomorrow)], Today, Now);
+        Assert.Equal((1, 0, 1), (first.Created, first.MinutesAdded, first.NotAddedToHabit));
+        var later = await PractiseHubEndpoints.IngestAsync(db, [Session("early", on: tomorrow)], tomorrow, Now.AddDays(1));
+        Assert.Equal((1, 5), (later.Updated, later.MinutesAdded));
+        var again = await PractiseHubEndpoints.IngestAsync(db, [Session("early", on: tomorrow)], tomorrow, Now.AddDays(1));
+        Assert.Equal(0, again.MinutesAdded);
+        Assert.Equal(5, (await Log(db, guitar, tomorrow))!.Minutes);
+        Assert.Equal(guitar, (await db.PractiseSessions.SingleAsync()).HabitId);
+    }
+
+    [Fact]
+    public async Task Without_a_time_zone_a_session_east_of_utc_still_counts_today()
+    {
+        var (db, _, guitar) = await Database();
+        // 23:50 UTC on the 10th is already the 11th in UTC+1; the app says the 11th.
+        var now = new DateTimeOffset(2026, 12, 10, 23, 55, 0, TimeSpan.Zero);
+        var s = Session("east", on: Today) with { RecordedAt = new DateTimeOffset(2026, 12, 10, 23, 50, 0, TimeSpan.Zero) };
+        var r = await PractiseHubEndpoints.IngestAsync(db, [s], null, now);
+        Assert.Equal(5, r.MinutesAdded);
+        Assert.Equal(5, (await Log(db, guitar, Today))!.Minutes);
+        // But not two days ahead.
+        var far = await PractiseHubEndpoints.IngestAsync(db, [Session("far", on: Today.AddDays(2)) with { RecordedAt = now }], null, now);
+        Assert.Equal(1, far.NotAddedToHabit);
+    }
+
+    [Fact]
+    public async Task Minutes_already_added_by_an_unfinished_upload_are_linked_not_added_again()
+    {
+        var (db, _, guitar) = await Database();
+        await HabitWrites.AddMinutesAsync(db, guitar, Today, 5, WorkoutStore.RequestId(SourceKind.PractiseHub, "half"), Today);
+        var r = await PractiseHubEndpoints.IngestAsync(db, [Session("half")], Today, Now);
+        Assert.Equal((1, 0, 0), (r.Created, r.MinutesAdded, r.NotAddedToHabit));
+        Assert.Equal(guitar, (await db.PractiseSessions.SingleAsync()).HabitId);
+        Assert.Equal(5, (await Log(db, guitar, Today))!.Minutes);
     }
 }
