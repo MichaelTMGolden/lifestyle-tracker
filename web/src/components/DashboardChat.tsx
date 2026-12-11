@@ -127,7 +127,7 @@ export function DashboardChat({ open, onClose, onFeedbackSaved }: { open: boolea
     labelledBy="assistant-chat-title" className="assistant-panel">
     <div ref={log} className="assistant-log" role="log" aria-label="Conversation">
       {ready && !history.length && !pending && <p className="assistant-intro">
-        Ask about today’s meetings or agent handoffs, add a to-do, log practice, or lighten your day.
+        Ask what to do first today, how much practice you’ve logged, or what your agents are working on.
       </p>}
       {history.map((message, index) => <div key={index}>
         <ChatMessage message={message} />

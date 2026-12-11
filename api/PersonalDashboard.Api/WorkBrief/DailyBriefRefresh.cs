@@ -15,7 +15,9 @@ public sealed class DailyBriefRefresh(AppDbContext db, WorkBriefGenerator genera
     private static readonly SemaphoreSlim Generation = new(1, 1);
     internal sealed record Snapshot(WorkBriefResult Brief, string? Fingerprint);
 
-    internal async Task<Snapshot?> LatestAsync(CancellationToken ct)
+    internal Task<Snapshot?> LatestAsync(CancellationToken ct) => ReadSnapshotAsync(db, ct);
+
+    internal static async Task<Snapshot?> ReadSnapshotAsync(AppDbContext db, CancellationToken ct)
     {
         var stored = await db.AppSecrets.AsNoTracking().Where(s => s.Key == StorageKey)
             .Select(s => s.Value).SingleOrDefaultAsync(ct);

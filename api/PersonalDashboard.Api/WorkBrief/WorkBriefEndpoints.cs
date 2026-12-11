@@ -21,14 +21,10 @@ public static class WorkBriefEndpoints
         brief.MapPost("/generate", Generate);
         brief.MapGet("/agent-log/revision", async (AppDbContext db, CancellationToken ct) =>
             Results.Ok(await AgentLogStore.RevisionAsync(db, ct)));
-        brief.MapGet("/latest", async (DailyBriefRefresh refresh, IHttpClientFactory clients,
+        brief.MapGet("/latest", async (IHttpClientFactory clients,
             AppDbContext db, IConfiguration config, CancellationToken ct) =>
         {
-            var saved = await refresh.LatestAsync(ct);
-            var result = saved?.Brief;
-            if (result?.Day == WorkBriefGenerator.Today)
-                result = await BriefActionStatus.RecheckAsync(result, clients, config, ct);
-            result = await AgentBriefOverlay.ReadAsync(result, db, ct);
+            var result = await ReadLatestAsync(db, clients, config, ct);
             return result == null ? Results.NoContent() : Results.Ok(result);
         });
         brief.MapGet("/feedback", async (AppDbContext db, CancellationToken ct) =>
@@ -43,6 +39,16 @@ public static class WorkBriefEndpoints
             var deleted = await db.WorkBriefNotes.Where(n => n.Id == id).ExecuteDeleteAsync(ct);
             return deleted == 0 ? Results.NotFound() : Results.NoContent();
         });
+    }
+
+    internal static async Task<WorkBriefResult?> ReadLatestAsync(AppDbContext db, IHttpClientFactory clients,
+        IConfiguration config, CancellationToken ct, TimeSpan? trackerTimeout = null)
+    {
+        var saved = await DailyBriefRefresh.ReadSnapshotAsync(db, ct);
+        var result = saved?.Brief;
+        if (result?.Day == WorkBriefGenerator.Today)
+            result = await BriefActionStatus.RecheckAsync(result, clients, config, ct, trackerTimeout);
+        return await AgentBriefOverlay.ReadAsync(result, db, ct);
     }
 
     private static async Task<IResult> Generate(DailyBriefRefresh refresh, AppDbContext db, CancellationToken ct)

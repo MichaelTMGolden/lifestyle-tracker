@@ -45,7 +45,7 @@ public sealed class AssistantChatTests : IDisposable
         Assert.Equal("json_schema", payload.GetProperty("response_format").GetProperty("type").GetString());
         Assert.True(payload.GetProperty("response_format").GetProperty("json_schema").GetProperty("strict").GetBoolean());
         Assert.False(payload.GetProperty("store").GetBoolean());
-        Assert.False(payload.GetProperty("parallel_tool_calls").GetBoolean());
+        Assert.True(payload.GetProperty("parallel_tool_calls").GetBoolean());
         Assert.Equal("auto", payload.GetProperty("tool_choice").GetString());
         Assert.Equal("developer", payload.GetProperty("messages")[0].GetProperty("role").GetString());
         Assert.All(payload.GetProperty("tools").EnumerateArray(), tool => {
@@ -58,6 +58,9 @@ public sealed class AssistantChatTests : IDisposable
                 m.GetProperty("role").GetString()!, m.GetProperty("content").GetString()!)));
         var toolNames = payload.GetProperty("tools").EnumerateArray().Select(tool => tool.GetProperty("function").GetProperty("name").GetString()).ToArray();
         Assert.Contains("get_todays_work_meetings", toolNames);
+        Assert.Contains("get_day_overview", toolNames);
+        Assert.Contains("get_dashboard_details", toolNames);
+        Assert.Contains("find_work_brief_items", toolNames);
         Assert.Contains("propose_add_todo", toolNames);
         Assert.Contains("propose_log_minutes", toolNames);
         Assert.Contains("propose_lighten_today", toolNames);
@@ -230,8 +233,8 @@ public sealed class AssistantChatTests : IDisposable
         Content = JsonContent.Create(new { choices = new[] { new { finish_reason = reason, message } } })
     };
 
-    private static object MeetingToolCall(string name = "get_todays_work_meetings", object? input = null) =>
-        new { type = "function", id = "call_123", function = new { name,
+    private static object MeetingToolCall(string name = "get_todays_work_meetings", object? input = null, string id = "call_123") =>
+        new { type = "function", id, function = new { name,
             arguments = JsonSerializer.Serialize(input ?? new Dictionary<string, object>()) } };
 
     private static HttpResponseMessage ToolResponse(params object[] calls) =>
@@ -279,6 +282,70 @@ public sealed class AssistantChatTests : IDisposable
         Assert.Equal("none", provider.Payload.GetProperty("tool_choice").GetString());
         Assert.Equal(0, tokens.Calls);
         Assert.Single(db.AgentLogEvents);
+    }
+
+    [Fact]
+    public async Task Combines_live_sources_in_one_answer_and_keeps_health_out_of_ordinary_planning()
+    {
+        var clock = new ClientClock(0);
+        var writing = new Habit { Name = "Writing", TracksTime = true };
+        db.Habits.Add(writing);
+        db.HabitLogs.Add(new HabitLog { Habit = writing, Date = clock.Today, Minutes = 17 });
+        db.Alerts.Add(new Alert { Kind = "MetricSpike", Severity = "Watch", SubjectType = "Metric", SubjectKey = "heart",
+            Title = "private-health-marker", Detail = "private health observation", DedupeKey = "test", ForDate = clock.Today });
+        await db.SaveChangesAsync();
+        provider.Respond = () => provider.Calls == 1
+            ? ToolResponse(MeetingToolCall("get_day_overview"), MeetingToolCall(id: "call_calendar"))
+            : Reply(false, "You have logged 17 minutes of Writing.");
+        await Chat().ReplyAsync(new([new("user", "Plan my day around meetings and tell me my Writing minutes.")]), clock, default);
+        var messages = provider.Payload.GetProperty("messages");
+        var day = JsonSerializer.Deserialize<JsonElement>(messages[3].GetProperty("content").GetString()!);
+        Assert.Equal(17, day.GetProperty("habitsToday").EnumerateArray().Single(h => h.GetProperty("name").GetString() == "Writing")
+            .GetProperty("loggedMinutes").GetInt32());
+        Assert.Contains("Stand-up", messages[4].GetProperty("content").GetString());
+        Assert.DoesNotContain("private-health-marker", messages.GetRawText());
+        Assert.Equal("none", provider.Payload.GetProperty("tool_choice").GetString());
+        Assert.Equal(2, provider.Calls);
+    }
+
+    [Fact]
+    public async Task Retrieval_cannot_be_chained_into_a_proposal_or_an_additional_sensitive_read()
+    {
+        provider.Respond = () => provider.Calls == 1 ? ToolResponse(MeetingToolCall("get_daily_agent_log"))
+            : ToolResponse(MeetingToolCall("get_dashboard_details", new { area = "health" }));
+        var error = await Assert.ThrowsAsync<ChatException>(() => Chat().ReplyAsync(Question, new ClientClock(0), default));
+        Assert.Equal(502, error.StatusCode);
+        Assert.Equal(2, provider.Calls);
+        Assert.Equal("none", provider.Payload.GetProperty("tool_choice").GetString());
+    }
+
+    [Fact]
+    public async Task A_mixed_proposal_and_read_batch_cannot_create_a_change()
+    {
+        provider.Respond = () => ToolResponse(MeetingToolCall(), MeetingToolCall("propose_add_todo", new { title = "Unexpected" }, "call_write"));
+        var error = await Assert.ThrowsAsync<ChatException>(() => Chat().ReplyAsync(Question, new ClientClock(0), default));
+        Assert.Equal(422, error.StatusCode);
+        Assert.Equal(0, tokens.Calls);
+        Assert.False(await db.TodoItems.AnyAsync());
+    }
+
+    [Fact]
+    public async Task Can_find_a_specific_agent_handoff_beyond_the_overview_limit()
+    {
+        var now = DateTimeOffset.UtcNow;
+        for (int i = 0; i < 27; i++)
+            await AgentLogStore.RecordAsync(db, new(Guid.NewGuid(), Guid.NewGuid(), $"Check task {i}", "Local agent",
+                "started", $"BAE-{100 + i}", now.AddMinutes(-i), "Awaiting review."), default);
+        provider.Respond = () => provider.Calls == 1
+            ? ToolResponse(MeetingToolCall("find_work_brief_items", new { section = "in_progress", query = "BAE-126", offset = 0 }))
+            : Reply(false, "BAE-126 is awaiting review.");
+        await Chat().ReplyAsync(new([new("user", "Who has BAE-126?")]), new ClientClock(0), default);
+        var data = JsonSerializer.Deserialize<JsonElement>(provider.Payload.GetProperty("messages")[3].GetProperty("content").GetString()!);
+        Assert.Equal(1, data.GetProperty("totalMatches").GetInt32());
+        var item = data.GetProperty("items")[0].GetProperty("item");
+        Assert.Equal("BAE-126", item.GetProperty("ticket").GetString());
+        Assert.Equal("Awaiting review.", item.GetProperty("handoff").GetString());
+        Assert.Equal("Local agent", item.GetProperty("agent").GetString());
     }
 
     [Fact]
