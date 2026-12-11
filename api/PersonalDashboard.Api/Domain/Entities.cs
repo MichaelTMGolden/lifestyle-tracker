@@ -18,6 +18,8 @@ public enum SourceKind
     SpotifyArtist = 7, // manual Spotify-for-Artists KPIs (no public artist API)
     Hevy = 8,          // lifting workouts via Hevy's API (Hevy Pro key)
     AppleHealth = 9,   // workouts pushed from the phone (Health Auto Export or a Shortcut)
+    // 10 and 11 are taken on the pillars branch (Strava, StudioRig).
+    PractiseHub = 12,  // voice/guitar practice sessions pushed from the Practise Hub desktop app
 }
 
 public class DataSource
@@ -666,4 +668,41 @@ public class BingoSquare
     public string? Note { get; set; }
     public bool Completed { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
+}
+
+/// <summary>
+/// One practice session or test pushed from the Practise Hub desktop app, kept
+/// as Practise Hub reported it: its own score, unit and direction. Nothing reads
+/// the score into other dashboard numbers yet; the minutes go to the habit.
+/// </summary>
+public class PractiseSession
+{
+    public long Id { get; set; }
+    /// <summary>Practise Hub's id for the entry; the upsert key, so re-sending is harmless.</summary>
+    public required string ExternalId { get; set; }
+    /// <summary>"voice" or "guitar".</summary>
+    public required string Instrument { get; set; }
+    /// <summary>Skill area, e.g. "pitch_ear", "technique_speed".</summary>
+    public required string Area { get; set; }
+    /// <summary>Practise Hub's test id, e.g. "games:echo", "scales:major.linear", "voice-match".</summary>
+    public required string Activity { get; set; }
+    /// <summary>"session" (ordinary practice) or "bench" (a standard test run the same way every time).</summary>
+    public string Kind { get; set; } = "session";
+    public string? Name { get; set; }
+    public string? Label { get; set; }
+    /// <summary>The headline score in Practise Hub's own unit; null when the session has none.</summary>
+    public double? Value { get; set; }
+    public string? Unit { get; set; }
+    /// <summary>True when a higher value is better, false when lower is (e.g. cents of error).</summary>
+    public bool? HigherIsBetter { get; set; }
+    /// <summary>The score as Practise Hub shows it, e.g. "120 bpm" or "±8¢".</summary>
+    public string? Display { get; set; }
+    public string? MetricsJson { get; set; }
+    public int DurationMinutes { get; set; }
+    /// <summary>The local day the session was on, and the moment it finished.</summary>
+    public DateOnly RecordedOn { get; set; }
+    public DateTimeOffset RecordedAt { get; set; }
+    public DateTimeOffset ReceivedAt { get; set; }
+    /// <summary>The habit its minutes were added to (null when none was, e.g. too old to backfill).</summary>
+    public int? HabitId { get; set; }
 }

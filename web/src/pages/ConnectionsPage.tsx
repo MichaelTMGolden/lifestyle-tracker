@@ -6,6 +6,7 @@ import { api, type Connection } from '../api'
 import { Button, Card, Icon, Pill } from '../ui'
 import { useToast } from '../ui/hooks'
 import { HealthCard, HevyCard, WorkoutHabitsCard } from './connect/WorkoutCards'
+import { PractiseHubCard } from './connect/PractiseHubCard'
 import { WorkConnectionsCard } from './work/WorkConnectionsCard'
 import './connect/connect.css'
 
@@ -52,6 +53,7 @@ export default function ConnectionsPage() {
     <HevyCard />
     <HealthCard />
     <WorkoutHabitsCard />
+    <PractiseHubCard />
     <GarminCard />
     <GoogleCard />
     {error && <p className="cn-error" role="alert">Couldn't load the other sources ({error}).</p>}

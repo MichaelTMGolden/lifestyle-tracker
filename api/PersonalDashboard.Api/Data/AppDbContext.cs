@@ -45,10 +45,22 @@ public class AppDbContext : DbContext
     public DbSet<DashboardSettings> DashboardSettings => Set<DashboardSettings>();
     public DbSet<SkillBenchmark> SkillBenchmarks => Set<SkillBenchmark>();
     public DbSet<SkillAssessment> SkillAssessments => Set<SkillAssessment>();
+    public DbSet<PractiseSession> PractiseSessions => Set<PractiseSession>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
         b.Entity<DataSource>().HasIndex(x => new { x.Kind, x.Name }).IsUnique();
+        b.Entity<PractiseSession>().HasIndex(x => x.ExternalId).IsUnique();
+        b.Entity<PractiseSession>().HasIndex(x => x.RecordedOn);
+        b.Entity<PractiseSession>().Property(x => x.ExternalId).HasMaxLength(80);
+        b.Entity<PractiseSession>().Property(x => x.Instrument).HasMaxLength(16);
+        b.Entity<PractiseSession>().Property(x => x.Area).HasMaxLength(40);
+        b.Entity<PractiseSession>().Property(x => x.Activity).HasMaxLength(80);
+        b.Entity<PractiseSession>().Property(x => x.Kind).HasMaxLength(16);
+        b.Entity<PractiseSession>().Property(x => x.Name).HasMaxLength(120);
+        b.Entity<PractiseSession>().Property(x => x.Label).HasMaxLength(160);
+        b.Entity<PractiseSession>().Property(x => x.Unit).HasMaxLength(40);
+        b.Entity<PractiseSession>().Property(x => x.Display).HasMaxLength(40);
         // Client-chosen ids (see AppliedRequest); never generated here.
         b.Entity<AppliedRequest>().Property(x => x.Id).ValueGeneratedNever();
         b.Entity<PushSubscription>().HasIndex(x => x.Endpoint).IsUnique();

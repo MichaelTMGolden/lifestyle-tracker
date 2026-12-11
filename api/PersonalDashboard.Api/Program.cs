@@ -239,6 +239,7 @@ app.MapPost("/api/auth/logout", (HttpContext ctx) =>
 app.MapGet("/healthz", () => Results.Ok(new { status = "ok", service = "personal-dashboard-api" }));
 app.MapApiEndpoints();
 PersonalDashboard.Api.Endpoints.WorkoutEndpoints.MapIngest(app);
+PersonalDashboard.Api.Endpoints.PractiseHubEndpoints.MapIngest(app);
 app.MapGroup("/api").MapTodayBundleEndpoints();
 var dashboardApi = app.MapGroup("/api");
 dashboardApi.MapWorkBrief();

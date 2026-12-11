@@ -55,6 +55,7 @@ public static partial class ApiEndpoints
         MapHabits(api);
         Seasons.Map(api);
         WorkoutEndpoints.Map(api);
+        PractiseHubEndpoints.Map(api);
         DayNotes.Map(api);
         SkillGoals.Map(api);
         MapGoals(api);

@@ -1,0 +1,221 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using PersonalDashboard.Api.Data;
+using PersonalDashboard.Api.Domain;
+using PersonalDashboard.Api.Integrations;
+
+namespace PersonalDashboard.Api.Endpoints;
+
+public record PractiseSessionInput(
+    string? ExternalId,
+    string? Instrument,
+    string? Area,
+    string? Activity,
+    string? Kind,
+    string? Name,
+    string? Label,
+    double? Value,
+    string? Unit,
+    bool? HigherIsBetter,
+    string? Display,
+    JsonElement? Metrics,
+    int? DurationMinutes,
+    DateOnly? RecordedOn,
+    DateTimeOffset? RecordedAt);
+public record PractiseIngestInput(List<PractiseSessionInput>? Sessions);
+public record PractiseHabits(int? Voice, int? Guitar);
+public record PractiseRejected(string? ExternalId, string Reason);
+public record PractiseIngestResult(int Created, int Updated, int MinutesAdded, int NotAddedToHabit, List<PractiseRejected> Rejected);
+
+/// <summary>
+/// Practice sessions pushed from the Practise Hub desktop app (voice and guitar).
+/// Each one is stored with its own score; its minutes go to the Singing or Guitar
+/// habit. The scores aren't used by any other dashboard number yet.
+/// </summary>
+public static class PractiseHubEndpoints
+{
+    public const string IngestPath = "/api/ingest/practise-hub";
+    const string IngestKeySecret = "practisehub.ingest";
+    const string HabitsKey = "practisehub.habits";
+    const string SourceName = "Practise Hub";
+    public const int MaxSessions = 500;
+    const long MaxIngestBytes = 2 * 1024 * 1024;
+    const int MaxMetricsChars = 4000;
+
+    static readonly Regex IdPattern = new("^[A-Za-z0-9._:-]{1,80}$", RegexOptions.Compiled);
+    static readonly Regex AreaPattern = new("^[a-z_]{1,40}$", RegexOptions.Compiled);
+
+    internal static void Map(RouteGroupBuilder api)
+    {
+        api.MapGet("/connections/practise-hub", async (AppDbContext db) =>
+        {
+            var src = await db.DataSources.AsNoTracking().FirstOrDefaultAsync(s => s.Kind == SourceKind.PractiseHub);
+            return new
+            {
+                hasKey = await db.AppSecrets.AnyAsync(s => s.Key == IngestKeySecret),
+                lastReceivedAt = src?.LastSyncedAt,
+                sessions = await db.PractiseSessions.CountAsync(),
+                path = IngestPath,
+                habits = await ResolvedHabitsAsync(db),
+            };
+        });
+
+        // A new key, shown this once; only its hash is kept. Replaces any old key.
+        api.MapPost("/connections/practise-hub/key", async (AppDbContext db) =>
+        {
+            var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            await SetSecretAsync(db, IngestKeySecret, Hash(key));
+            return Results.Ok(new { key, path = IngestPath });
+        });
+
+        api.MapDelete("/connections/practise-hub/key", async (AppDbContext db) =>
+        {
+            var row = await db.AppSecrets.FirstOrDefaultAsync(s => s.Key == IngestKeySecret);
+            if (row is not null) { db.AppSecrets.Remove(row); await db.SaveChangesAsync(); }
+            return Results.NoContent();
+        });
+
+        // Which habit voice / guitar minutes go to (null = pick by name: "Sing…"/"Voice…", "Guitar…").
+        api.MapPut("/connections/practise-hub/habits", async (PractiseHabits body, AppDbContext db) =>
+        {
+            var ids = new[] { body.Voice, body.Guitar }.OfType<int>().Distinct().ToList();
+            var known = await db.Habits.Where(h => ids.Contains(h.Id) && !h.Archived).Select(h => h.Id).ToListAsync();
+            if (known.Count != ids.Count) return Results.BadRequest(new { message = "unknown habit" });
+            await SetSecretAsync(db, HabitsKey, JsonSerializer.Serialize(body));
+            return Results.Ok(await ResolvedHabitsAsync(db));
+        });
+
+        // Recent sessions, newest first (for the screens that will use them).
+        api.MapGet("/practise-hub/sessions", async (AppDbContext db, HttpRequest req, int days = 30) =>
+        {
+            var since = ClientClock.From(req).Today.AddDays(-Math.Clamp(days, 1, 400) + 1);
+            return await db.PractiseSessions.AsNoTracking().Where(s => s.RecordedOn >= since)
+                .OrderByDescending(s => s.RecordedAt)
+                .Select(s => new
+                {
+                    s.ExternalId, s.Instrument, s.Area, s.Activity, s.Kind, s.Name, s.Label, s.Value, s.Unit,
+                    s.HigherIsBetter, s.Display, s.DurationMinutes, s.RecordedOn, s.RecordedAt, s.HabitId,
+                })
+                .ToListAsync();
+        });
+    }
+
+    /// <summary>Uploads from the desktop app. Mapped on the app (outside the password gate) and checks its own key.</summary>
+    internal static void MapIngest(WebApplication app)
+    {
+        app.MapPost(IngestPath, async (HttpRequest req, AppDbContext db) =>
+        {
+            var stored = await db.AppSecrets.AsNoTracking().Where(s => s.Key == IngestKeySecret).Select(s => s.Value).FirstOrDefaultAsync();
+            var auth = req.Headers.Authorization.ToString();
+            var given = auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? auth[7..].Trim() : req.Headers["X-Ingest-Key"].ToString();
+            if (stored is null || given.Length == 0
+                || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Hash(given)), Encoding.ASCII.GetBytes(stored)))
+                return Results.Json(new { error = "unauthorized" }, statusCode: StatusCodes.Status401Unauthorized);
+            if (req.ContentLength is > MaxIngestBytes) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+
+            PractiseIngestInput? body;
+            try { body = await req.ReadFromJsonAsync<PractiseIngestInput>(); }
+            catch (JsonException) { return Results.BadRequest(new { message = "Send JSON: {\"sessions\": [...]}." }); }
+            if (body?.Sessions is not { } sessions) return Results.BadRequest(new { message = "Send JSON: {\"sessions\": [...]}." });
+            if (sessions.Count > MaxSessions)
+                return Results.Json(new { message = $"Too many sessions in one upload (over {MaxSessions})." }, statusCode: StatusCodes.Status413PayloadTooLarge);
+
+            var result = await IngestAsync(db, sessions, ClientClock.From(req).Today, DateTimeOffset.UtcNow);
+            return Results.Ok(result);
+        });
+    }
+
+    /// <summary>Store sessions (insert or refresh by external id); add minutes to the habit once, for new ones.</summary>
+    public static async Task<PractiseIngestResult> IngestAsync(AppDbContext db, IReadOnlyList<PractiseSessionInput> sessions, DateOnly today, DateTimeOffset now)
+    {
+        var rejected = new List<PractiseRejected>();
+        int created = 0, updated = 0, minutes = 0, notAdded = 0;
+        var habits = await ResolvedHabitsAsync(db);
+        var source = await WorkoutStore.SourceAsync(db, SourceKind.PractiseHub, SourceName);
+
+        foreach (var s in sessions)
+        {
+            if (Validate(s) is string problem) { rejected.Add(new(s.ExternalId, problem)); continue; }
+            var instrument = s.Instrument!.Trim().ToLowerInvariant();
+            var recordedAt = s.RecordedAt!.Value;
+            var row = await db.PractiseSessions.FirstOrDefaultAsync(x => x.ExternalId == s.ExternalId);
+            var isNew = row is null;
+            row ??= new PractiseSession { ExternalId = s.ExternalId!, Instrument = instrument, Area = s.Area!, Activity = s.Activity! };
+            row.Instrument = instrument;
+            row.Area = s.Area!;
+            row.Activity = s.Activity!.Trim();
+            row.Kind = s.Kind is "bench" ? "bench" : "session";
+            row.Name = Clip(s.Name, 120);
+            row.Label = Clip(s.Label, 160);
+            row.Value = s.Value is double v && double.IsFinite(v) ? v : null;
+            row.Unit = Clip(s.Unit, 40);
+            row.HigherIsBetter = s.HigherIsBetter;
+            row.Display = Clip(s.Display, 40);
+            row.MetricsJson = s.Metrics is { ValueKind: JsonValueKind.Object } m ? m.GetRawText() : null;
+            row.DurationMinutes = s.DurationMinutes ?? 0;
+            row.RecordedAt = recordedAt;
+            row.RecordedOn = s.RecordedOn ?? WorkoutStore.OwnDay(recordedAt);
+            row.ReceivedAt = now;
+
+            if (isNew)
+            {
+                db.PractiseSessions.Add(row);
+                created++;
+                var habitId = instrument == "voice" ? habits.Voice : habits.Guitar;
+                if (row.DurationMinutes > 0)
+                {
+                    var outcome = habitId is int id
+                        ? await HabitWrites.AddMinutesAsync(db, id, row.RecordedOn, row.DurationMinutes, WorkoutStore.RequestId(SourceKind.PractiseHub, row.ExternalId), today)
+                        : HabitWrites.Outcome.NotFound;
+                    if (outcome == HabitWrites.Outcome.Applied) { row.HabitId = habitId; minutes += row.DurationMinutes; }
+                    else notAdded++;
+                }
+            }
+            else updated++;
+            await db.SaveChangesAsync();
+        }
+
+        source.LastSyncedAt = now;
+        await db.SaveChangesAsync();
+        return new PractiseIngestResult(created, updated, minutes, notAdded, rejected);
+    }
+
+    static string? Validate(PractiseSessionInput s)
+    {
+        if (s.ExternalId is null || !IdPattern.IsMatch(s.ExternalId)) return "externalId: 1-80 letters, digits or . _ : -";
+        if (s.Instrument?.Trim().ToLowerInvariant() is not ("voice" or "guitar")) return "instrument: voice or guitar";
+        if (s.Area is null || !AreaPattern.IsMatch(s.Area)) return "area: 1-40 lowercase letters or _";
+        if (string.IsNullOrWhiteSpace(s.Activity) || s.Activity.Trim().Length > 80) return "activity: 1-80 characters";
+        if (s.RecordedAt is null) return "recordedAt is required";
+        if (s.DurationMinutes is < 0 or > 600) return "durationMinutes: 0-600";
+        if (s.Metrics is { ValueKind: JsonValueKind.Object } m && m.GetRawText().Length > MaxMetricsChars) return $"metrics: at most {MaxMetricsChars} characters";
+        return null;
+    }
+
+    static string? Clip(string? s, int max) => string.IsNullOrWhiteSpace(s) ? null : s.Trim().Length <= max ? s.Trim() : s.Trim()[..max];
+
+    /// <summary>The chosen habits, or ones picked by name when not chosen (or archived since).</summary>
+    public static async Task<PractiseHabits> ResolvedHabitsAsync(AppDbContext db)
+    {
+        PractiseHabits chosen = new(null, null);
+        var raw = await db.AppSecrets.AsNoTracking().Where(s => s.Key == HabitsKey).Select(s => s.Value).FirstOrDefaultAsync();
+        if (raw is not null) try { chosen = JsonSerializer.Deserialize<PractiseHabits>(raw) ?? chosen; } catch (JsonException) { }
+        var active = await db.Habits.AsNoTracking().Where(h => !h.Archived).OrderBy(h => h.Id).Select(h => new { h.Id, h.Name }).ToListAsync();
+        int? Pick(int? id, params string[] names) =>
+            id is int i && active.Any(h => h.Id == i) ? i
+            : active.FirstOrDefault(h => names.Any(n => h.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))?.Id;
+        return new PractiseHabits(Pick(chosen.Voice, "sing", "voice", "vocal"), Pick(chosen.Guitar, "guitar"));
+    }
+
+    static string Hash(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("pd-practise-hub::" + key)));
+
+    static async Task SetSecretAsync(AppDbContext db, string key, string value)
+    {
+        var row = await db.AppSecrets.FirstOrDefaultAsync(s => s.Key == key);
+        if (row is null) db.AppSecrets.Add(new AppSecret { Key = key, Value = value }); else row.Value = value;
+        await db.SaveChangesAsync();
+    }
+}
