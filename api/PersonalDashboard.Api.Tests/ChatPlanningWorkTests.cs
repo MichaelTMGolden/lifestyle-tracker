@@ -13,7 +13,7 @@ public sealed class ChatPlanningWorkTests
         .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
 
     [Fact]
-    public async Task Excludes_pre_PR_and_unticketed_work_without_a_saved_brief_and_preserves_a_distinct_owner_review()
+    public async Task Excludes_agent_work_and_PR_reviews_but_preserves_a_distinct_owner_decision()
     {
         await using var db = Database();
         var clock = new ClientClock(0);
@@ -27,9 +27,9 @@ public sealed class ChatPlanningWorkTests
         var work = await AgentBriefOverlay.ReadAsync(null, db, default);
         var result = await ChatPlanningWork.ReadAsync(db, clock, work, [
             "Continue work on Assemble photos for the album", "Implement BAE-31", "Update draft itinerary",
-            "Review PR for BAE-31", "Implement next stage for BAE-45", "Practice guitar"
+            "Review PR for BAE-31", "Decide BAE-31 design direction", "Implement next stage for BAE-45", "Practice guitar"
         ], default);
-        Assert.Equal(["Continue work on Assemble photos for the album", "Implement BAE-31", "Update draft itinerary"],
+        Assert.Equal(["Continue work on Assemble photos for the album", "Implement BAE-31", "Update draft itinerary", "Review PR for BAE-31"],
             result.AgentCoveredCandidates);
     }
 

@@ -22,7 +22,7 @@ internal static partial class AgentBriefOverlay
         // Read revision first so a racing upload is either included now or picked up by
         // the next change check. Never claim a newer revision than the data we read.
         var revision = await AgentLogStore.RevisionAsync(db, ct);
-        if (revision == 0) return saved;
+        if (revision == 0) return saved == null ? null : DirectWorkActions.Filter(saved);
         var today = WorkBriefGenerator.Today;
         var relevant = saved == null ? [] : Actions(saved).Concat(saved.InProgress).SelectMany(Tickets)
             .Select(t => t.ToUpperInvariant()).Distinct().ToArray();
@@ -54,15 +54,18 @@ internal static partial class AgentBriefOverlay
             since = RecentSince(today);
         }
 
-        internal bool Covers(BriefItem item) => !item.IsRequestedReview && Covers(item.Title, Tickets(item));
+        internal bool Covers(BriefItem item) => Covers(item.Title, Tickets(item), DirectWorkActions.IsIndependent(item));
 
-        internal bool Covers(string title) => Covers(title, TicketSet(title));
+        // A personal to-do is already an explicit owner instruction. Recognize distinct
+        // replies and decisions, while any code review on the agent's ticket stays covered.
+        internal bool Covers(string title) => Covers(title, TicketSet(title),
+            SeparateObligation().IsMatch(title.Trim()) && !DirectWorkActions.IsExcludedTask(title, ""));
 
-        private bool Covers(string title, HashSet<string> tickets)
+        private bool Covers(string title, HashSet<string> tickets, bool independent)
         {
             if (MatchesTitle(TaskTitle(title), tickets)) return true;
             // Replies, decisions and approvals can remain due while implementation is in progress.
-            return tickets.Count == 1 && activeTickets.Contains(tickets.Single()) && !SeparateObligation().IsMatch(title.Trim());
+            return tickets.Overlaps(activeTickets) && !independent;
         }
 
         internal bool MatchesTitle(string title, HashSet<string> tickets, bool finishedOnly = false) =>
@@ -74,7 +77,7 @@ internal static partial class AgentBriefOverlay
     // synthetic in-progress item immediately without writing over the model's source data.
     internal static WorkBriefResult Apply(WorkBriefResult? saved, IReadOnlyList<AgentLogEntry> tasks, DateOnly today)
     {
-        var brief = saved ?? new WorkBriefResult(today, null, [], [], []);
+        var brief = saved == null ? new WorkBriefResult(today, null, [], [], []) : DirectWorkActions.Filter(saved);
         if (tasks.Count == 0) return brief;
         var since = RecentSince(today);
         var active = tasks.Where(t => t.Status == "started").ToList();

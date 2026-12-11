@@ -7,22 +7,26 @@ public class AgentBriefOverlayTests
 {
     private static readonly DateOnly Day = new(2026, 12, 12);
     private static readonly DateTimeOffset Now = new(2026, 12, 12, 9, 0, 0, TimeSpan.Zero);
+    private static readonly BriefSource Mail = new("Gmail · Request", "https://mail.google.com/mail/#all/abc");
+    private static BriefItem Ask(string key, string title, string kind = "deliverable") =>
+        new(key, title, "Requested in the message", [Mail]) { DirectRequestKind = kind };
     private static AgentLogEntry TaskRecord(string title, string? ticket, string status = "started", int daysAgo = 0) =>
         new(TaskId: Guid.NewGuid(), Title: title, Agent: "Codex", Status: status,
             Ticket: ticket, OccurredAt: Now.AddDays(-daysAgo));
 
     [Fact]
-    public void Start_moves_ticket_out_of_recommendations_before_a_PR_and_preserves_reviews_and_replies()
+    public void Start_withholds_implementation_and_code_reviews_but_preserves_a_direct_reply_and_design_handoff()
     {
-        var first = new BriefItem("work", "Implement logging", "ticket is open", []) { TrackerReferences = ["BAE-12"] };
-        var review = new BriefItem("review", "Review PR on BAE-12", "your review is requested", []) { IsRequestedReview = true };
-        var reply = new BriefItem("mail", "Reply to the BAE-12 requester", "they need an answer", []);
-        var twoTickets = new BriefItem("multiple", "Investigate BAE-12 and BAE-14", "separate scope", []);
-        var saved = new WorkBriefResult(Day, first, [review, reply, twoTickets], [], []);
+        var first = Ask("work", "Implement logging") with { TrackerReferences = ["BAE-12"] };
+        var review = Ask("review", "Review PR on BAE-12", "reply") with { IsRequestedReview = true };
+        var reply = Ask("mail", "Reply to the BAE-12 requester", "reply");
+        var design = Ask("design", "Send the onboarding mockup for BAE-12");
+        var twoTickets = Ask("multiple", "Investigate BAE-12 and BAE-14");
+        var saved = new WorkBriefResult(Day, first, [review, reply, design, twoTickets], [], []);
         var claim = TaskRecord("Add structured logger", "BAE-12") with { Note = "Tests are next.", Actor = "Dashboard assistant" };
         var result = AgentBriefOverlay.Apply(saved, [claim], Day);
-        Assert.Equal(review, result.First);
-        Assert.Equal(new[] { reply, twoTickets }, result.Owe);
+        Assert.Equal(reply, result.First);
+        Assert.Equal([design], result.Owe);
         var log = Assert.Single(result.InProgress);
         Assert.Equal("Add structured logger", log.Title);
         Assert.Equal("BAE-12", log.AgentLog?.Ticket);
@@ -36,8 +40,8 @@ public class AgentBriefOverlayTests
     [Fact]
     public void Finish_withholds_only_the_same_task_and_preserves_independent_tracker_state()
     {
-        var first = new BriefItem("work", "Start BAE-12: Add structured logger", "old email", []);
-        var other = new BriefItem("other", "Implement retry logic on BAE-12", "confirmed", []);
+        var first = Ask("work", "Start BAE-12: Add structured logger");
+        var other = Ask("other", "Implement retry logic on BAE-12");
         var tracker = new BriefItem("pr", "Add structured logger", "open PR", [new("GitHub PR · team/app#5", "https://github.com/team/app/pull/5")]);
         var saved = new WorkBriefResult(Day, first, [other], [], []) { InProgress = [first, tracker] };
         var result = AgentBriefOverlay.Apply(saved, [TaskRecord("Add structured logger", "BAE-12", "finished")], Day);
@@ -49,8 +53,8 @@ public class AgentBriefOverlayTests
     [Fact]
     public void Ticketless_finishes_match_recent_exact_titles_without_hiding_future_occurrences()
     {
-        var first = new BriefItem("work", "Start drafting Q3 outline", "requested", []);
-        var other = new BriefItem("mail", "Update the Q3 outline with final numbers", "requested", []);
+        var first = Ask("work", "Start drafting Q3 outline");
+        var other = Ask("mail", "Update the Q3 outline with final numbers");
         var saved = new WorkBriefResult(Day, first, [other], [], []);
         var result = AgentBriefOverlay.Apply(saved, [TaskRecord("Drafting Q3 outline", null, "finished", 3)], Day);
         Assert.Equal(other, result.First);
@@ -70,7 +74,7 @@ public class AgentBriefOverlayTests
     {
         var link = new BriefSource("Jira · BAE-12 · In Progress", "https://example.atlassian.net/browse/BAE-12");
         var tracker = new BriefItem("jira", "Write test cases", "Jira places the issue in progress.", [link]);
-        var other = new BriefItem("other", "Write test cases", "different ticket", []) { TrackerReferences = ["BAE-120"] };
+        var other = Ask("other", "Write test cases") with { TrackerReferences = ["BAE-120"] };
         var saved = new WorkBriefResult(Day, other, [], [], []) { InProgress = [tracker] };
         var result = AgentBriefOverlay.Apply(saved, [TaskRecord("Write test cases", "BAE-12")], Day);
         Assert.Equal(other, result.First);

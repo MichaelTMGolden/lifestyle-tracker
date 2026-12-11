@@ -9,6 +9,7 @@ internal static class BriefActionStatus
     internal static async Task<WorkBriefResult> RecheckAsync(WorkBriefResult brief, IHttpClientFactory clients,
         IConfiguration config, CancellationToken ct, TimeSpan? trackerTimeout = null)
     {
+        brief = DirectWorkActions.Filter(brief);
         if (brief.Day != WorkBriefGenerator.Today) return brief;
         using var client = clients.CreateClient("WorkBriefHttp");
         var lookup = new WorkTrackerLookup(client, config);
@@ -23,19 +24,17 @@ internal static class BriefActionStatus
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (trackerTimeout.HasValue) timeout.CancelAfter(trackerTimeout.Value);
         Dictionary<string, TrackerItem> states;
-        HashSet<string> reviews;
         try
         {
-            states = (await lookup.ReadAsync(actions.Where(a => !a.Item.IsRequestedReview).SelectMany(a => a.References),
+            states = (await lookup.ReadAsync(actions.SelectMany(a => a.References),
                 warnings, timeout.Token)).ToDictionary(t => t.Reference);
-            reviews = await lookup.OutstandingReviewsAsync(actions.Where(a => a.Item.IsRequestedReview).SelectMany(a => a.References),
-                warnings, timeout.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && timeout.IsCancellationRequested)
         {
             // A previously open ticket may already be finished or claimed. Keep independently actionable saved items.
-            var untracked = actions.Where(a => a.References.Length == 0 && !a.Item.IsRequestedReview).Select(a => a.Item).ToList();
-            return brief with { First = untracked.FirstOrDefault(), Owe = untracked.Skip(1).ToList(),
+            var independent = actions.Where(a => a.References.Length == 0 || DirectWorkActions.IsIndependent(a.Item))
+                .Select(a => a.Item).ToList();
+            return brief with { First = independent.FirstOrDefault(), Owe = independent.Skip(1).ToList(),
                 Warnings = [.. warnings, "Tracker checks timed out. Tracked work suggestions were held back."] };
         }
         var eligible = new List<BriefItem>();
@@ -44,18 +43,11 @@ internal static class BriefActionStatus
         var unverified = false;
         foreach (var action in actions)
         {
-            if (action.Item.IsRequestedReview)
-            {
-                if (action.References.Any(reviews.Contains)) eligible.Add(action.Item);
-                continue;
-            }
             var matches = action.References.Select(r => states.GetValueOrDefault(r)).ToList();
-            if (matches.Any(t => t == null)) unverified = true;
-            if (matches.All(t => t?.State == "open"))
-            {
+            bool independent = DirectWorkActions.IsIndependent(action.Item);
+            if (!independent && matches.Any(t => t == null)) unverified = true;
+            if (independent || matches.All(t => t?.State == "open"))
                 eligible.Add(action.Item);
-                continue;
-            }
             foreach (var item in matches.OfType<TrackerItem>().Where(t => t.State == "active"))
             {
                 if (!seen.Add(item.Link.Url)) continue;

@@ -46,7 +46,7 @@ public static class WorkBriefEndpoints
     {
         var saved = await DailyBriefRefresh.ReadSnapshotAsync(db, ct);
         var result = saved?.Brief;
-        if (result?.Day == WorkBriefGenerator.Today)
+        if (result != null)
             result = await BriefActionStatus.RecheckAsync(result, clients, config, ct, trackerTimeout);
         return await AgentBriefOverlay.ReadAsync(result, db, ct);
     }

@@ -89,7 +89,18 @@ internal sealed class WorkBriefTrackers
     }
 
     internal IEnumerable<TrackerItem> Active => items.Values.Where(item => item.State == "active");
-    internal IEnumerable<TrackerItem> Reviews => items.Values.Where(item => item.State == "review");
+    internal IEnumerable<BriefItem> AssignedDesigns(HashSet<string> handled)
+    {
+        foreach (var tracker in items.Values.Where(t => t.State == "open" && !t.Reference.Contains('#') &&
+            t.Link.Label.EndsWith(" · Assigned to you", StringComparison.Ordinal) &&
+            DirectWorkActions.IsDesignDeliverable(t.Title) && !activePrsByTicket.ContainsKey(t.Reference)))
+        {
+            var evidence = trackerEvidence[tracker.Reference];
+            if (handled.Contains(evidence.Key) || (messages.GetValueOrDefault(tracker.Reference) ?? []).Any(s => handled.Contains(s.Key))) continue;
+            yield return new(evidence.Key, tracker.Title, $"Jira lists {tracker.Reference} in To Do and assigned to you.", [evidence.Link])
+                { DirectRequestKind = "deliverable", RequestedBy = "Jira assignment", TrackerReferences = [tracker.Reference] };
+        }
+    }
 
     internal BriefItem? FromTracker(TrackerItem item, HashSet<string> handled)
     {
@@ -97,9 +108,6 @@ internal sealed class WorkBriefTrackers
         var related = messages.GetValueOrDefault(item.Reference) ?? [];
         if (handled.Contains(source.Key) || related.Any(s => handled.Contains(s.Key))) return null;
         var links = new[] { source.Link }.Concat(related.Select(s => s.Link)).DistinctBy(l => l.Url).Take(5).ToList();
-        if (item.State == "review")
-            return new(source.Key, $"Review {item.Title}", $"GitHub lists you as a requested reviewer on {item.Reference}.", links)
-                { TrackerReferences = [item.Reference], IsRequestedReview = true };
         var reason = item.Reference.Contains('#')
             ? $"GitHub shows work underway on {item.Reference}."
             : $"Jira places {item.Reference} in an active status.";
