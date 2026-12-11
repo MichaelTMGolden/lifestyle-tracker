@@ -9,7 +9,8 @@ namespace PersonalDashboard.Api.AssistantChat;
 internal static class ChatDayOverview
 {
     internal static async Task<object> ReadAsync(AppDbContext db, ClientClock clock,
-        IHttpClientFactory clients, IConfiguration config, CancellationToken ct)
+        IHttpClientFactory clients, IConfiguration config, CancellationToken ct,
+        Func<DateOnly, CancellationToken, Task<WorkCalendarDay>>? readWorkDay = null)
     {
         var day = clock.Today;
         var truncatedSections = new List<string>();
@@ -35,10 +36,13 @@ internal static class ChatDayOverview
         // These are saved minutes, including an explicit zero for an unlogged active habit.
         // An open timer is separate until its session is stopped and credited.
         var habits = await ApiEndpoints.HabitRowsAsync(db, day);
-        var timers = await db.HabitTimers.AsNoTracking().ToDictionaryAsync(t => t.HabitId, t => (DateTimeOffset?)t.StartedAt, ct);
-        var habitsToday = Limit(habits, 50, "habitsToday").Select(h => new {
+        var timers = await db.HabitTimers.AsNoTracking().Select(t => new { t.HabitId, t.StartedAt, t.GoalTitle })
+            .ToDictionaryAsync(t => t.HabitId, ct);
+        // A running session takes precedence even if this owner has many active habits.
+        var habitsToday = Limit(habits.OrderByDescending(h => timers.ContainsKey(h.Id)).ToList(), 50, "habitsToday").Select(h => new {
             name = Clip(h.Name), loggedMinutes = h.MinutesToday, done = h.DoneToday, h.TracksTime,
-            runningSince = timers.GetValueOrDefault(h.Id), h.CurrentStreak
+            runningSince = timers.GetValueOrDefault(h.Id)?.StartedAt,
+            runningGoal = Clip(timers.GetValueOrDefault(h.Id)?.GoalTitle), h.CurrentStreak
         }).ToArray();
 
         var routineBlocks = await ApiEndpoints.ReadDayRoutineAsync(db, day);
@@ -53,8 +57,10 @@ internal static class ChatDayOverview
 
         // Plan stores due dates as UTC-anchored dates. PlannedFor and checklist dates are device-local dates.
         var tomorrow = new DateTimeOffset(day.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        var choosingNext = readWorkDay != null;
         var taskRows = await db.TodoItems.AsNoTracking()
-            .Where(t => t.CompletedAt == null && (t.PlannedFor <= day || t.DueAt < tomorrow || t.IsPriority))
+            .Where(t => t.CompletedAt == null && (t.PlannedFor <= day || t.DueAt < tomorrow ||
+                (t.IsPriority && (!choosingNext || t.PlannedFor == null))))
             .OrderByDescending(t => t.IsPriority).ThenByDescending(t => t.PlannedFor == day)
             .ThenBy(t => t.Priority).ThenBy(t => t.SortOrder).ThenBy(t => t.Id)
             .Select(t => new { t.Title, t.PlannedFor, t.DueAt, t.IsPriority })
@@ -69,15 +75,22 @@ internal static class ChatDayOverview
         var pendingCarryForward = Limit(pendingRows, 8, "pendingCarryForward")
             .Select(t => new { title = Clip(t.Title), originalDate = t.Date }).ToArray();
 
+        var practiceFrom = clock.TodayStartUtc.AddDays(-6);
+        var goalSessions = db.FocusSessions.AsNoTracking().Where(s => s.EndedAt <= clock.UtcNow);
         var focus = await db.SkillGoals.AsNoTracking().Where(g => g.Placement == "focus" && g.DoneOn == null && !g.Habit!.Archived)
             .OrderBy(g => g.Habit!.Name).ThenBy(g => g.Id)
             .Select(g => new { g.Title, Habit = g.Habit!.Name, g.Horizon, g.CountValue, g.CountTarget, g.CountUnit,
-                g.InvestedMinutes, NextStep = g.Steps.Where(s => s.DoneOn == null).OrderBy(s => s.Position)
+                g.InvestedMinutes, g.CreatedOn,
+                GoalMinutesLast7 = goalSessions.Where(s => s.SkillGoalId == g.Id && s.EndedAt >= practiceFrom)
+                    .Sum(s => (int?)s.Minutes) ?? 0,
+                LastGoalSession = goalSessions.Where(s => s.SkillGoalId == g.Id).Max(s => (DateTimeOffset?)s.EndedAt),
+                NextStep = g.Steps.Where(s => s.DoneOn == null).OrderBy(s => s.Position)
                     .ThenBy(s => s.Id).Select(s => s.Title).FirstOrDefault() })
             .Take(21).ToListAsync(ct);
         var focusedGoals = Limit(focus, 20, "focusedGoals").Select(g => new {
             title = Clip(g.Title), habit = Clip(g.Habit), g.Horizon, g.CountValue, g.CountTarget,
-            countUnit = Clip(g.CountUnit), g.InvestedMinutes, nextStep = Clip(g.NextStep)
+            countUnit = Clip(g.CountUnit), g.InvestedMinutes, g.CreatedOn, g.GoalMinutesLast7,
+            g.LastGoalSession, nextStep = Clip(g.NextStep)
         }).ToArray();
 
         var (events, syncedAt, notice) = await PersonalBrief.CalendarAsync(db, config, day, ct, null, clock);
@@ -100,9 +113,22 @@ internal static class ChatDayOverview
                 title = Clip(e.Title), e.StartsAt, e.EndsAt, e.AllDay
             }).ToArray() };
 
-        return new { dashboardDate = day, localTime = TimeOnly.FromDateTime(clock.LocalNow),
+        var overview = new { dashboardDate = day, localTime = TimeOnly.FromDateTime(clock.LocalNow),
             utcOffsetMinutes = -clock.OffsetMinutes, readAt = clock.UtcNow, workBrief, habitsToday, routine,
             openTodos, checklist, pendingCarryForward, focusedGoals, personalCalendar, truncatedSections };
+        if (readWorkDay == null) return overview;
+
+        var liveMeetings = await ChatPlanningWindow.ReadWorkAsync(clock, readWorkDay, ct);
+        var planningWindow = ChatPlanningWindow.Build(clock, routineBlocks, events, syncedAt, notice,
+            truncatedSections.Contains("personalCalendar.events"), liveMeetings);
+        var habitBalance = await ChatHabitBalance.ReadAsync(db, day, ct);
+        var candidateTitles = taskRows.Take(openTodos.Length).Select(t => t.Title)
+            .Concat(checklistRows.Take(checklist.Length).Where(t => !t.Done).Select(t => t.Title))
+            .Concat(pendingRows.Take(pendingCarryForward.Length).Select(t => t.Title))
+            .Concat(focus.Select(g => g.Title)).Concat(focus.Select(g => g.NextStep).OfType<string>())
+            .Concat(routineBlocks.Select(b => b.Activity)).Concat(habits.Select(h => h.Name));
+        var workCoverage = await ChatPlanningWork.ReadAsync(db, clock, work, candidateTitles, ct);
+        return new { day = overview, planningWindow, habitBalance, workCoverage };
     }
 
     internal static object? WorkItem(BriefItem? item) => item == null ? null : new {

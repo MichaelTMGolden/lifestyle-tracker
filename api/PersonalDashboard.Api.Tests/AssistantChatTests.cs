@@ -59,6 +59,7 @@ public sealed class AssistantChatTests : IDisposable
         var toolNames = payload.GetProperty("tools").EnumerateArray().Select(tool => tool.GetProperty("function").GetProperty("name").GetString()).ToArray();
         Assert.Contains("get_todays_work_meetings", toolNames);
         Assert.Contains("get_day_overview", toolNames);
+        Assert.Contains("get_next_activity_context", toolNames);
         Assert.Contains("get_dashboard_details", toolNames);
         Assert.Contains("find_work_brief_items", toolNames);
         Assert.Contains("propose_add_todo", toolNames);
@@ -282,6 +283,71 @@ public sealed class AssistantChatTests : IDisposable
         Assert.Equal("none", provider.Payload.GetProperty("tool_choice").GetString());
         Assert.Equal(0, tokens.Calls);
         Assert.Single(db.AgentLogEvents);
+    }
+
+    [Fact]
+    public async Task Standalone_next_question_reads_the_whole_day_before_the_first_model_reply()
+    {
+        var clock = new ClientClock(0);
+        var habit = new Habit { Name = "Drawing", TracksTime = true };
+        db.HabitLogs.Add(new() { Habit = habit, Date = clock.Today.AddDays(-4), Minutes = 18, Completed = true });
+        var goal = new SkillGoal { Habit = habit, Placement = "focus", Title = "Finish a sketch",
+            Steps = [new() { Title = "Sketch the outline" }] };
+        db.SkillGoals.Add(goal);
+        db.TodoItems.AddRange(new() { Title = "Renew card", CompletedAt = clock.UtcNow },
+            new() { Title = "Next week's priority", PlannedFor = clock.Today.AddDays(7), IsPriority = true });
+        db.DailyTodos.Add(new() { Title = "Draft newsletter", Date = clock.Today });
+        await db.SaveChangesAsync();
+        db.FocusSessions.AddRange(new() { HabitId = habit.Id, SkillGoalId = goal.Id, Minutes = 10, EndedAt = clock.UtcNow.AddDays(-4) },
+            new() { HabitId = habit.Id, Minutes = 8, EndedAt = clock.UtcNow.AddDays(-4) });
+        await db.SaveChangesAsync();
+        await AgentLogStore.RecordAsync(db, new(Guid.NewGuid(), Guid.NewGuid(), "Draft newsletter",
+            "Editing agent", "started", null, clock.UtcNow, null), default);
+
+        provider.Respond = () => Reply(false, "Your work meeting is in progress.");
+        var result = await Chat().ReplyAsync(new([new("user", "What should I do next?")]), clock, default);
+        Assert.Equal("Your work meeting is in progress.", result.Reply);
+        Assert.Null(result.Action);
+        Assert.Equal(1, provider.Calls);
+        Assert.Equal(1, provider.CalendarReads);
+        Assert.Equal("none", provider.Payload.GetProperty("tool_choice").GetString());
+        var messages = provider.Payload.GetProperty("messages");
+        var tool = messages[2].GetProperty("tool_calls")[0];
+        Assert.Equal("get_next_activity_context", tool.GetProperty("function").GetProperty("name").GetString());
+        Assert.Equal(tool.GetProperty("id").GetString(), messages[3].GetProperty("tool_call_id").GetString());
+        var data = JsonDocument.Parse(messages[3].GetProperty("content").GetString()!).RootElement;
+        var drawing = Assert.Single(data.GetProperty("habitBalance").GetProperty("habits").EnumerateArray());
+        Assert.Equal("Sketch the outline", drawing.GetProperty("focusedGoal").GetProperty("nextStep").GetString());
+        Assert.Equal(18, drawing.GetProperty("minutesLast7").GetInt32());
+        var focusedGoal = Assert.Single(data.GetProperty("day").GetProperty("focusedGoals").EnumerateArray());
+        Assert.Equal(10, focusedGoal.GetProperty("goalMinutesLast7").GetInt32());
+        Assert.Contains("Stand-up", data.GetProperty("planningWindow").GetRawText());
+        Assert.Contains("Renew card", data.GetProperty("workCoverage").GetProperty("completedTodosToday").GetRawText());
+        Assert.Contains("Draft newsletter", data.GetProperty("workCoverage").GetProperty("agentCoveredCandidates").GetRawText());
+        Assert.Empty(data.GetProperty("day").GetProperty("openTodos").EnumerateArray());
+        Assert.DoesNotContain("calendar-token", data.GetRawText());
+    }
+
+    [Fact]
+    public async Task Conversational_next_question_can_still_choose_a_habit_with_work_calendar_disconnected()
+    {
+        tokens.Connected = false;
+        var clock = new ClientClock(0);
+        db.Habits.Add(new() { Name = "Writing" });
+        await db.SaveChangesAsync();
+        provider.Respond = () => provider.Calls == 1
+            ? ToolResponse(MeetingToolCall("get_next_activity_context"))
+            : Reply(false, "If you have time, try a short Writing session.");
+        var result = await Chat().ReplyAsync(new([new("user", "I’d like to make time for personal goals."),
+            new("assistant", "I’ll take those into account."), new("user", "What would fit right now?")]), clock, default);
+        Assert.Contains("Writing", result.Reply);
+        var last = provider.Payload.GetProperty("messages").EnumerateArray().Last();
+        var data = JsonDocument.Parse(last.GetProperty("content").GetString()!).RootElement;
+        Assert.Contains("Writing", data.GetProperty("habitBalance").GetRawText());
+        Assert.Contains("Work calendar unavailable", data.GetProperty("planningWindow").GetProperty("limitations").GetRawText());
+        Assert.Equal(JsonValueKind.Null, data.GetProperty("planningWindow").GetProperty("unallocatedMinutesOnCalendarsAndRoutine").ValueKind);
+        Assert.Equal(1, tokens.Calls);
+        Assert.Equal(2, provider.Calls);
     }
 
     [Fact]
