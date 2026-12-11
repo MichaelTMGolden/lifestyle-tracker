@@ -1,6 +1,12 @@
-# Work brief setup
+# Daily brief setup
 
-On **Today**, choose **Generate** or **Refresh** to plan your next work block. The brief combines the sources you set up: work calendar, Gmail, Slack, GitHub and Jira. **In progress** shows work already underway. Each item links back to its source.
+Open **Today** to see your daily brief. The dashboard prepares it at **8 am Europe/Dublin every day**, including weekends, and follows Dublin daylight saving time. Opening Today shows the saved result. Use **Refresh brief** when you want the dashboard to check again.
+
+The personal section includes today's personal calendar, due or planned to-dos, open checklist entries, focused goals, and habit activity over the past seven Dublin dates. On each refresh the dashboard checks connected personal iCal feeds. A warning identifies when it uses previously synced events because a feed could not be read. Personal items are prepared directly on the dashboard server. The work section uses your connected work calendar, Gmail, Slack, GitHub and Jira. **In progress** shows work already underway. Use the source links to open the original items.
+
+Opening today's saved brief also checks the current status of tickets and pull requests linked to suggested actions. This check can move work into **In progress** or remove a finished item without a full refresh or OpenAI call. For this to catch an agent starting a task, have the agent mark its ticket **In Progress** when it starts.
+
+**Refresh brief** checks the connected sources again. The dashboard reuses the work suggestions when the same day's evidence, saved feedback and relevant time context still match. If the work refresh fails and an earlier work brief is available from today, a warning shows when that work section was last checked.
 
 ## Set up the server
 
@@ -41,7 +47,7 @@ The iCal subscriptions on Today and Plan have their own permissions. To use the 
 
 The Gmail connection can use a web client in a personally owned Google Cloud project. Enable the Gmail API, register the same callback above, and set `WORK_GOOGLE_CLIENT_ID`, `WORK_GOOGLE_CLIENT_SECRET` and `WORK_GMAIL_ACCOUNT` on Render. Choose **Work Gmail → Connect** and authorize the **work mailbox**. Workspace app-access policies apply to that sign-in. Calendar sharing grants no mailbox access. [Gmail API scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)
 
-The Gmail grant can read the mailbox. When you generate a brief, the dashboard requests up to 20 recent threads from the last seven days in Inbox and Sent, excludes spam, trash, drafts, promotions and social messages, and sends short excerpts to OpenAI.
+The Gmail grant can read the mailbox. On a scheduled or manual refresh, the dashboard requests up to 20 recent threads from the last seven days in Inbox and Sent, excludes spam, trash, drafts, promotions and social messages, and selects short excerpts for the work brief.
 
 ## Optional Slack
 
@@ -53,7 +59,7 @@ For an approved integration, configure `https://YOUR-DASHBOARD/api/work-brief/co
 
 For GitHub, create a fine-grained personal access token under your work GitHub identity, select the repository owner and choose **Only select repositories**. Grant read access to Issues and Pull requests. Add the token and the same exact repository names in Render. For Jira, create a scoped API token for your Atlassian account, then add your site hostname, cloud ID, project keys, email and token in Render. You can find your site's cloud ID by opening `https://YOUR-SITE.atlassian.net/_edge/tenant_info`. The app limits Jira requests to your selected projects. The Jira token's provider permissions can be broader than that list. [GitHub token settings](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) · [Atlassian scoped API tokens](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/)
 
-After you save and deploy in Render, **Settings → Connect → Work brief** shows each tracker’s configuration status. **Generate** and **Refresh** search within the selected repositories and projects, taking the most recently updated items in each group.
+After you save and deploy in Render, **Settings → Connect → Work brief** shows each tracker’s configuration status. Scheduled and manual refreshes search within the selected repositories and projects, taking the most recently updated items in each group.
 
 | Source | Active work checked per refresh |
 | --- | --- |
@@ -82,4 +88,4 @@ Confirm the preview to save the change.
 
 Open **Give feedback** in the sidebar, **More** on mobile, or **Feedback** on a brief item. Choose **This brief only** for a correction that should apply to regenerations on the same Dublin calendar day. Choose **Remember for future suggestions** for a standing preference. Open **Saved feedback** to edit or forget a note. Changes take effect the next time you generate.
 
-The dashboard database stores your written feedback and encrypted OAuth grants. The dashboard keeps retrieved messages and generated briefs in memory. The signed-in JSON export includes feedback and omits OAuth grants. Disconnecting an account removes the grant from the dashboard. Use the provider’s connected-app settings to revoke access there as well.
+The dashboard database keeps an encrypted copy of the latest brief so you can reopen it after leaving Today or restarting the service. Saved work items include titles, summaries and source links. The dashboard processes raw message excerpts in memory. It also stores your written feedback and encrypted OAuth grants. The signed-in JSON export includes feedback and omits the saved brief and OAuth grants. Disconnecting a Work brief account clears the saved brief and removes that account’s grant. Use the provider’s connected-app settings to revoke access there as well.

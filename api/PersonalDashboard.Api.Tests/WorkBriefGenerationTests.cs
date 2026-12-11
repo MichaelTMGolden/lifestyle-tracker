@@ -11,6 +11,57 @@ namespace PersonalDashboard.Api.Tests;
 public class WorkBriefGenerationTests
 {
     [Fact]
+    public async Task Reread_reuses_matching_work_evidence_and_resynthesizes_for_feedback_or_new_messages()
+    {
+        var providers = new Providers();
+        var first = await providers.Reread([], null, null);
+        Assert.NotNull(first.Fingerprint);
+        var repeat = await providers.Reread([], first.Result, first.Fingerprint);
+        Assert.Equal(1, providers.OpenAiCalls);
+        Assert.Equal(first.Fingerprint, repeat.Fingerprint);
+
+        List<BriefFeedbackInput> feedback = [new("ongoing", "brief", null, "Put the supplier reply first.")];
+        var corrected = await providers.Reread(feedback, repeat.Result, repeat.Fingerprint);
+        Assert.Equal(2, providers.OpenAiCalls);
+        providers.MailReference = "New delivery update";
+        await providers.Reread(feedback, corrected.Result, corrected.Fingerprint);
+        Assert.Equal(3, providers.OpenAiCalls);
+    }
+
+    [Theory]
+    [InlineData("indeterminate", 1, false)]
+    [InlineData("done", 0, false)]
+    [InlineData("unavailable", 0, true)]
+    public async Task Opening_saved_brief_removes_claimed_closed_or_unverified_work_without_running_model(
+        string state, int expectedActive, bool warning)
+    {
+        var providers = new Providers { IncludeJira = true, JiraExactState = state };
+        var candidate = new BriefItem("candidate", "Start TEST-7", "Assigned", []) { TrackerReferences = ["TEST-7"] };
+        var other = new BriefItem("followup", "Reply to supplier", "Reply owed", []);
+        var saved = new WorkBriefResult(WorkBriefGenerator.Today, candidate, [other], [], []);
+        var checkedBrief = await providers.Recheck(saved);
+        Assert.Equal(other, checkedBrief.First);
+        Assert.Empty(checkedBrief.Owe);
+        Assert.Equal(expectedActive, checkedBrief.InProgress.Count);
+        Assert.Equal(warning, checkedBrief.Warnings.Any(w => w.Contains("held back")));
+        Assert.Equal(0, providers.OpenAiCalls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Only_still_requested_reviews_survive_opening_saved_brief(bool requested)
+    {
+        var providers = new Providers { GithubState = "open", DiscoverReview = requested };
+        var review = new BriefItem("review", "Review PR", "Review requested", [])
+            { IsRequestedReview = true, TrackerReferences = ["team/app#6"] };
+        var saved = new WorkBriefResult(WorkBriefGenerator.Today, review, [], [], []);
+        var result = await providers.Recheck(saved);
+        Assert.Equal(requested ? review : null, result.First);
+        Assert.Equal(0, providers.OpenAiCalls);
+    }
+
+    [Fact]
     public async Task Generates_from_recent_threads_and_direct_messages_with_server_verified_links()
     {
         var providers = new Providers();
@@ -221,11 +272,13 @@ public class WorkBriefGenerationTests
     [Fact]
     public async Task GitHub_failure_reports_partial_coverage_and_keeps_other_sources()
     {
-        var providers = new Providers { GithubState = "fail", MailReference = "team/app#5" };
+        var providers = new Providers { GithubState = "fail", MailReference = "team/app#5", SlackCategory = "action" };
         var result = await providers.Generate([]);
         Assert.Contains(result.Warnings, warning => warning.Contains("GitHub"));
-        Assert.Equal("Check the supplier response", result.First?.Title);
+        Assert.Equal("Supplier review", result.First?.Title);
         Assert.Empty(result.InProgress);
+        Assert.Contains(BriefActionStatus.Unverified, result.Warnings);
+        Assert.DoesNotContain(result.Owe, item => item.Title == "Check the supplier response");
     }
 
     [Theory]
@@ -309,9 +362,10 @@ public class WorkBriefGenerationTests
         public string SlackReference { get; init; } = "";
         public string SlackCategory { get; init; } = "waiting";
         public string? GithubState { get; init; }
-        public string MailReference { get; init; } = "";
+        public string MailReference { get; set; } = "";
         public bool DiscoverReview { get; init; }
         public bool IncludeJira { get; init; }
+        public string JiraExactState { get; init; } = "new";
         public int JiraCount { get; init; } = 1;
         public string? InvalidOutput { get; init; }
         public JsonElement Schema { get; private set; }
@@ -332,7 +386,7 @@ public class WorkBriefGenerationTests
             ["OPENAI_API_KEY"] = "test-only", ["OPENAI_MODEL"] = "test-brief-model"
         }).Build();
 
-        public Task<WorkBriefResult> Generate(List<BriefFeedbackInput> feedback)
+        private IConfiguration Configuration()
         {
             if (GithubState != null)
             {
@@ -347,8 +401,14 @@ public class WorkBriefGenerationTests
                 config["WORK_JIRA_TOKEN"] = "jira-test";
                 config["WORK_JIRA_EMAIL"] = "a@example.invalid";
             }
-            return new WorkBriefGenerator(this, this, config).GenerateAsync(feedback, CancellationToken.None);
+            return config;
         }
+        public Task<WorkBriefResult> Generate(List<BriefFeedbackInput> feedback) =>
+            new WorkBriefGenerator(this, this, Configuration()).GenerateAsync(feedback, CancellationToken.None);
+        public Task<(WorkBriefResult Result, string? Fingerprint)> Reread(List<BriefFeedbackInput> feedback, WorkBriefResult? previous, string? fingerprint) =>
+            new WorkBriefGenerator(this, this, Configuration()).GenerateOrReuseAsync(feedback, previous, fingerprint, CancellationToken.None);
+        public Task<WorkBriefResult> Recheck(WorkBriefResult saved) =>
+            BriefActionStatus.RecheckAsync(saved, this, Configuration(), CancellationToken.None);
         public HttpClient CreateClient(string name) { Assert.Equal("WorkBriefHttp", name); return new(this, disposeHandler: false); }
         public Task<string> GetAccessTokenAsync(string source, CancellationToken ct) =>
             Disconnected.Contains(source) ? throw new WorkConnectionException(409, "Connect the account.") : Task.FromResult("test-" + source);
@@ -390,7 +450,9 @@ public class WorkBriefGenerationTests
                     return Json(new { issues, isLast = true });
                 }
                 Assert.EndsWith("/issue/TEST-7", uri.AbsolutePath);
-                return Json(ticket);
+                if (JiraExactState == "unavailable") return new(HttpStatusCode.ServiceUnavailable);
+                return Json(new { key = "TEST-7", fields = new { summary = "Implement feature",
+                    status = new { name = JiraExactState == "new" ? "To Do" : JiraExactState, statusCategory = new { key = JiraExactState } } } });
             }
             if (uri.Host == "www.googleapis.com")
             {

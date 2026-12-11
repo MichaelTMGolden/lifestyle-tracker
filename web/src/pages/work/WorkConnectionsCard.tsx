@@ -37,7 +37,7 @@ export function WorkConnectionsCard() {
   }
   return <section id="work-brief" aria-labelledby="wb-connect-title">
     <Card title={<span id="wb-connect-title">Work brief</span>} as="div">
-      <p className="cn-muted">When you generate a brief, the dashboard sends OpenAI selected message excerpts, meeting details and work-item titles and statuses from your configured sources.</p>
+      <p className="cn-muted">The daily brief checks connected work sources at 8 am Dublin time every day and when you refresh. OpenAI receives selected work message excerpts, work meeting details, work-item titles and statuses, and relevant saved feedback. The dashboard builds the personal section directly from your records.</p>
       {returned && returnResult && Object.hasOwn(returnMessages,returnResult) && <p className="cn-p" role="status">{workSourceNames[returned]} · {returnMessages[returnResult]}</p>}
       {setup.isPending ? <p className="cn-muted" role="status">Checking setup…</p> :
         setup.isError ? <><p className="cn-error" role="alert">{setup.error.message}</p><Button size="sm" onClick={() => void setup.refetch()}>Retry</Button></> : <>

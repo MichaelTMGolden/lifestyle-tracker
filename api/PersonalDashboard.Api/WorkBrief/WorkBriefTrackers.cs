@@ -58,6 +58,15 @@ internal sealed class WorkBriefTrackers
 
     internal IReadOnlyDictionary<string, string[]> SourceReferences => relatedBySource;
 
+    internal string[] ActionReferences(List<TrackerItem> verified, string title, string reason, IEnumerable<BriefEvidence> sources)
+    {
+        if (verified.Count > 0) return verified.Select(item => item.Reference).Distinct().ToArray();
+        var named = lookup.References(title + "\n" + reason).Distinct().ToArray();
+        if (named.Length > 0) return named;
+        // A paraphrased message can still refer to a tracker that was unreachable.
+        return sources.SelectMany(s => lookup.References(s.Excerpt + "\n" + s.TrackerHints)).Distinct().ToArray();
+    }
+
     // A concrete live status wins over a stale narrative about starting the same work.
     // Statuses from distinct PRs or tickets in a multi-item source must remain separate.
     internal bool TryResolveRow(List<string> sourceKeys, string title, string reason, out List<TrackerItem> verified)
@@ -89,7 +98,8 @@ internal sealed class WorkBriefTrackers
         if (handled.Contains(source.Key) || related.Any(s => handled.Contains(s.Key))) return null;
         var links = new[] { source.Link }.Concat(related.Select(s => s.Link)).DistinctBy(l => l.Url).Take(5).ToList();
         if (item.State == "review")
-            return new(source.Key, $"Review {item.Title}", $"GitHub lists you as a requested reviewer on {item.Reference}.", links);
+            return new(source.Key, $"Review {item.Title}", $"GitHub lists you as a requested reviewer on {item.Reference}.", links)
+                { TrackerReferences = [item.Reference], IsRequestedReview = true };
         var reason = item.Reference.Contains('#')
             ? $"GitHub shows work underway on {item.Reference}."
             : $"Jira places {item.Reference} in an active status.";

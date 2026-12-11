@@ -79,6 +79,9 @@ builder.Services.AddSingleton<ReviewSynthesisService>();
 builder.Services.AddScoped<WorkConnections>();
 builder.Services.AddScoped<IWorkTokenSource>(sp => sp.GetRequiredService<WorkConnections>());
 builder.Services.AddScoped<WorkBriefGenerator>();
+builder.Services.AddScoped<DailyBriefRefresh>();
+if (!string.IsNullOrWhiteSpace(appPassword))
+    builder.Services.AddHostedService<DailyBriefSchedule>();
 builder.Services.AddScoped<AssistantChatService>();
 builder.Services.AddDataProtection();
 builder.Services.AddScoped<ChatActions>();

@@ -172,8 +172,10 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
         var pending = Pending(source);
         var rows = await db.WorkBriefConnections.Where(r => r.Source == source || r.Source == pending).ToListAsync(ct);
         db.RemoveRange(rows);
+        var saved = await db.AppSecrets.FindAsync([DailyBriefRefresh.StorageKey], ct);
+        if (saved != null) db.Remove(saved);
         return true;
-    }, ct);
+    }, ct, disconnecting: true);
 
     public async Task<string> GetAccessTokenAsync(string source, CancellationToken ct)
     {
@@ -306,13 +308,21 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
 
     // Serialize exchanges across app instances, including the first grant where there is no row to lock.
     // Once a provider rotates a token, persist the replacement even when the requesting browser disconnects.
-    private async Task<T> Locked<T>(string source, Func<AppDbContext,Task<T>> action, CancellationToken ct)
+    private async Task<T> Locked<T>(string source, Func<AppDbContext,Task<T>> action, CancellationToken ct,
+        bool disconnecting = false)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
         if (db.Database.IsNpgsql())
         {
+            // Generation can acquire a source lock while holding the brief lock. Take them in the same order
+            // so a completed disconnect cannot be followed by a stale in-flight save containing that source.
+            if (disconnecting)
+            {
+                db.Database.SetCommandTimeout(TimeSpan.FromMinutes(11));
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({DailyBriefRefresh.LockId})", ct);
+            }
             var lockId = source switch { "gmail" => 71520910L, "calendar" => 71520912L, _ => 71520911L };
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({lockId})", ct);
         }

@@ -531,6 +531,7 @@ type ApiRequestOptions = { headers?: Record<string, string>; cache?: RequestCach
 export async function get<T>(url: string, options: ApiRequestOptions = {}): Promise<T> {
   const res = await fetch(url, { ...options, headers: { ...tzHeaders(), ...options.headers }, credentials: 'include' })
   if (!res.ok) throw await errorFrom(res)
+  if (res.status === 204) return null as T
   return res.json() as Promise<T>
 }
 
