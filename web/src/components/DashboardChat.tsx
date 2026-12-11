@@ -152,7 +152,7 @@ export function DashboardChat({ open, onClose, onFeedbackSaved }: { open: boolea
       <p role="status">{status.isPending ? 'Checking chat availability…'
         : status.isError ? status.error.message
         : status.data.configured ? 'Chat is currently unavailable.'
-        : <>Set <code>ANTHROPIC_API_KEY</code> on the dashboard server to enable chat. <Link to="/settings/connect#work-brief" onClick={onClose}>Connection settings</Link></>}</p>
+        : <>Set <code>OPENAI_API_KEY</code> on the dashboard server to enable chat. <Link to="/settings/connect#work-brief" onClick={onClose}>Connection settings</Link></>}</p>
       {!status.isPending && <Button size="sm" onClick={() => void status.refetch()} disabled={status.isFetching}>
         {status.isFetching ? 'Checking…' : 'Check again'}
       </Button>}

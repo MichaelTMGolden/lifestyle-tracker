@@ -37,7 +37,7 @@ export function WorkConnectionsCard() {
   }
   return <section id="work-brief" aria-labelledby="wb-connect-title">
     <Card title={<span id="wb-connect-title">Work brief</span>} as="div">
-      <p className="cn-muted">Connect your work calendar to include meeting titles and times when Claude plans your day. Your brief can also use recent work email, Slack DMs and mentions.</p>
+      <p className="cn-muted">When you generate a brief, the dashboard sends meeting titles and times from your connected work calendar to OpenAI. Connecting Gmail or Slack adds recent message excerpts.</p>
       {returned && returnResult && Object.hasOwn(returnMessages,returnResult) && <p className="cn-p" role="status">{workSourceNames[returned]} · {returnMessages[returnResult]}</p>}
       {setup.isPending ? <p className="cn-muted" role="status">Checking setup…</p> :
         setup.isError ? <><p className="cn-error" role="alert">{setup.error.message}</p><Button size="sm" onClick={() => void setup.refetch()}>Retry</Button></> : <>
@@ -54,9 +54,10 @@ export function WorkConnectionsCard() {
                 {busy === source ? 'Working…' : data.connected ? 'Disconnect' : 'Connect'}</Button>}
             </div>
           })}
-          <div className="wb-connection"><div><b>Claude</b><small>Work brief generation</small></div>
-            <Pill tone={setup.data.claudeConfigured ? 'good' : undefined}>{setup.data.claudeConfigured ? 'Key configured' : 'Server setup required'}</Pill></div>
-          {(!setup.data.claudeConfigured || workSources.some(s => !setup.data.connections[s]?.configured)) &&
+          <div className="wb-connection"><div><b>OpenAI</b><small>Dashboard chat and work briefs</small></div>
+            <Pill tone={setup.data.assistantConfigured ? 'good' : undefined}>{setup.data.assistantConfigured === undefined ? 'Waiting for server update' : setup.data.assistantConfigured ? 'Key configured' : 'Server setup required'}</Pill></div>
+          {setup.data.assistantConfigured === false && <p className="cn-muted">Save your project key as <code>OPENAI_API_KEY</code> in Render’s environment settings. <a className="wb-link" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">OpenAI API keys ↗</a></p>}
+          {(!setup.data.assistantConfigured || workSources.some(s => !setup.data.connections[s]?.configured)) &&
             <a className="wb-link" href="https://github.com/MichaelTMGolden/lifestyle-tracker/blob/main/docs/work-brief.md" target="_blank" rel="noopener noreferrer">Work brief setup guide ↗</a>}
         </>}
       {error && <p className="cn-error" role="alert">{error}</p>}

@@ -16,13 +16,12 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public static DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, WorkCalendar.Dublin).DateTime);
-    public bool Configured => !string.IsNullOrWhiteSpace(ApiKey);
-    private string? ApiKey => config["Anthropic:ApiKey"] ?? config["ANTHROPIC_API_KEY"];
+    public bool Configured => !string.IsNullOrWhiteSpace(OpenAiDashboard.ApiKey(config));
 
     public async Task<WorkBriefResult> GenerateAsync(IReadOnlyList<BriefFeedbackInput> feedback, CancellationToken ct)
     {
         if (!Configured)
-            throw new WorkBriefException("Set the Claude API key on the server to generate a work brief.", 503);
+            throw new WorkBriefException("Set OPENAI_API_KEY on the dashboard server to generate a work brief.", 503);
         if (feedback.Sum(n => (long)n.Text.Length) > 48_000)
             throw new WorkBriefException("Shorten or remove some saved feedback to fit the brief.", 422);
 
@@ -72,38 +71,39 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
         if (evidence.Count == 0) return new(day, null, [], [], warnings, calendarEventCount);
 
         var context = new { date = day, localNow, timeZone = WorkCalendar.Dublin.Id, sourcesRead, calendarPartial,
-            workEmail = config["WORK_GMAIL_ACCOUNT"], feedback, evidence };
-        var payload = new {
-            model = config["WORK_BRIEF_MODEL"] ?? "claude-sonnet-5-5", max_tokens = 3600, system = SystemPrompt,
-            messages = new[] { new { role = "user", content = JsonSerializer.Serialize(context, Json) } },
-            output_config = new { format = new { type = "json_schema", schema = OutputSchema } }
-        };
-        using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.anthropic.com/v1/messages");
-        request.Headers.Add("x-api-key", ApiKey);
-        request.Headers.Add("anthropic-version", "2023-06-01");
-        request.Content = JsonContent.Create(payload);
+            feedback, evidence };
+        using var request = OpenAiDashboard.Request(config, new {
+            model = OpenAiDashboard.Model(config), store = false, max_completion_tokens = 3600,
+            messages = new[] {
+                new { role = "developer", content = SystemPrompt },
+                new { role = "user", content = JsonSerializer.Serialize(context, Json) }
+            },
+            response_format = new { type = "json_schema", json_schema = new { name = "work_brief", strict = true, schema = OutputSchema } }
+        });
         try
         {
             using var response = await client.SendAsync(request, ct);
             if (!response.IsSuccessStatusCode)
             {
-                var message = (int)response.StatusCode switch {
-                    401 or 403 => "Claude could not authenticate. Check the server’s Anthropic key and model access.",
-                    429 => "Claude is rate-limited. Try generating the brief again later.",
-                    _ => "Claude could not generate the brief. Check the configured model and try again."
+                var error = (int)response.StatusCode switch {
+                    401 or 403 => "OpenAI could not authorize this request. Check the server’s API key and model access.",
+                    429 => "OpenAI’s rate or usage limit was reached. Check the API project’s limits and billing.",
+                    _ => "OpenAI could not generate the brief. Check the configured model and try again."
                 };
-                throw new WorkBriefException(message, (int)response.StatusCode == 429 ? 429 : 502);
+                throw new WorkBriefException(error, (int)response.StatusCode == 429 ? 429 : 502);
             }
             using var result = await WorkBriefSources.ReadDocumentAsync(response, ct);
-            if (result.RootElement.Str("stop_reason") != "end_turn")
-                throw new WorkBriefException("Claude did not finish the brief. Try again.", 502);
-            var block = result.RootElement.Array("content").FirstOrDefault(b => b.Str("type") == "text");
-            using var output = JsonDocument.Parse(block.Str("text"));
+            if (result.RootElement.Array("choices").ToArray() is not [var choice] || choice.Str("finish_reason") != "stop")
+                throw new WorkBriefException("OpenAI did not finish the brief. Try again.", 502);
+            var message = choice.GetProperty("message");
+            if (message.Str("role") != "assistant" || message.Str("refusal").Length > 0 || message.Array("tool_calls").Any())
+                throw new WorkBriefException("OpenAI did not return a usable brief. Try again.", 502);
+            using var output = JsonDocument.Parse(message.Str("content"));
             return Assemble(output.RootElement, evidence, feedback, day, warnings) with { CalendarEventCount = calendarEventCount };
         }
         catch (Exception ex) when (WorkBriefSources.IsReadFailure(ex, ct))
         {
-            throw new WorkBriefException("Claude’s response could not be read or verified. Try generating the brief again.", 502);
+            throw new WorkBriefException("OpenAI’s response could not be read or verified. Try generating the brief again.", 502);
         }
     }
 

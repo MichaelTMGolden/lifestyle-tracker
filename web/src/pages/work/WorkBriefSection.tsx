@@ -24,7 +24,7 @@ export function WorkBriefSection() {
   const [expanded, setExpanded] = useState(true)
   const [list, setList] = useState<'owe' | 'waiting'>('owe')
   const readySources = workSources.filter(s => setup.data?.connections[s]?.connected && setup.data.connections[s].configured)
-  const canGenerate = !!setup.data?.claudeConfigured && readySources.length > 0 && !setup.isError
+  const canGenerate = !!setup.data?.assistantConfigured && readySources.length > 0 && !setup.isError
   // This read is billable. Only the user's Generate / Refresh action may start it.
   // Results live in memory and never enter the offline Today bundle.
   const brief = useQuery({ queryKey: [...workResultKey, dateKey(), ...readySources],
@@ -42,7 +42,7 @@ export function WorkBriefSection() {
     <div id="wb-body" hidden={!expanded}>
       {setup.isPending ? <p className="td-hint" role="status">Checking work connections…</p> :
         setup.isError ? <div className="wb-actions"><p className="td-error" role="alert">{setup.error.message}</p><Button size="sm" onClick={() => void setup.refetch()}>Retry</Button></div> :
-        !canGenerate ? <Card as="div"><p className="wb-note">{!readySources.length ? 'Connect your work calendar, Gmail or Slack to generate a brief.' : 'Your work sources are connected. Configure Claude to generate a brief.'}</p>{connectLink}</Card> :
+        !canGenerate ? <Card as="div"><p className="wb-note">{!readySources.length ? 'Connect your work calendar, Gmail or Slack to generate a brief.' : 'Your work sources are connected. Check the OpenAI setup to generate a brief.'}</p>{connectLink}</Card> :
         <>
           {readySources.length < workSources.length && <div className="wb-actions">{connectLink}</div>}
           {brief.error && <p className="td-error" role="alert">{brief.error.message}{data && ' Showing the previous brief.'}</p>}

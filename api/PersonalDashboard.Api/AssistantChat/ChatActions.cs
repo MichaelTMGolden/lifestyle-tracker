@@ -47,8 +47,9 @@ public sealed class ChatActions(AppDbContext db, IDataProtectionProvider protect
         }, "text")
     ];
 
-    static object Tool(string name, string description, object properties, params string[] required) => new {
-        name, description, input_schema = new { type = "object", properties, required, additionalProperties = false }
+    internal static object Tool(string name, string description, object properties, params string[] required) => new {
+        type = "function",
+        function = new { name, description, strict = true, parameters = new { type = "object", properties, required, additionalProperties = false } }
     };
 
     sealed record TaskChoice(long Id, string Title);

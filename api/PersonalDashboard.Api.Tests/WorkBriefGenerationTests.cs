@@ -37,7 +37,7 @@ public class WorkBriefGenerationTests
         var regenerated = await providers.Generate([new("once", "item", brief.First.Key, "  already HANDLED.  ")]);
         Assert.Null(regenerated.First);
         Assert.Single(regenerated.Waiting);
-        Assert.Equal(2, providers.ClaudeCalls);
+        Assert.Equal(2, providers.OpenAiCalls);
     }
 
     [Fact]
@@ -50,6 +50,45 @@ public class WorkBriefGenerationTests
     }
 
     [Fact]
+    public async Task A_missing_OpenAI_key_leaves_the_brief_unconfigured()
+    {
+        var providers = new Providers();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+            ["ANTHROPIC_API_KEY"] = "previous-provider-only"
+        }).Build();
+        var generator = new WorkBriefGenerator(providers, providers, config);
+        Assert.False(generator.Configured);
+        var error = await Assert.ThrowsAsync<WorkBriefException>(() => generator.GenerateAsync([], default));
+        Assert.Equal(503, error.StatusCode);
+        Assert.Contains("OPENAI_API_KEY", error.Message);
+        Assert.Equal(0, providers.OpenAiCalls);
+    }
+
+    [Theory]
+    [InlineData("length", null)]
+    [InlineData("content_filter", null)]
+    [InlineData("stop", "private refusal")]
+    public async Task Incomplete_or_refused_output_never_becomes_a_work_brief(string finishReason, string? refusal)
+    {
+        var providers = new Providers { FinishReason = finishReason, Refusal = refusal };
+        var error = await Assert.ThrowsAsync<WorkBriefException>(() => providers.Generate([]));
+        Assert.Equal(502, error.StatusCode);
+        Assert.DoesNotContain("private refusal", error.Message);
+        Assert.Equal(1, providers.OpenAiCalls);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, 502)]
+    [InlineData(HttpStatusCode.TooManyRequests, 429)]
+    public async Task Provider_errors_are_sanitized(HttpStatusCode providerStatus, int expected)
+    {
+        var providers = new Providers { ProviderStatus = providerStatus };
+        var error = await Assert.ThrowsAsync<WorkBriefException>(() => providers.Generate([]));
+        Assert.Equal(expected, error.StatusCode);
+        Assert.DoesNotContain("private upstream body", error.Message);
+    }
+
+    [Fact]
     public async Task One_failed_search_does_not_hide_the_available_source()
     {
         var providers = new Providers { FailSlackMentions = true, Disconnected = ["gmail"] };
@@ -58,11 +97,11 @@ public class WorkBriefGenerationTests
         Assert.Single(brief.Waiting);
         Assert.Contains(brief.Warnings, w => w.Contains("Gmail"));
         Assert.Contains(brief.Warnings, w => w.Contains("channel mentions"));
-        Assert.Equal(1, providers.ClaudeCalls);
+        Assert.Equal(1, providers.OpenAiCalls);
     }
 
     [Fact]
-    public async Task Empty_search_returns_no_items_and_skips_claude()
+    public async Task Empty_search_returns_no_items_and_skips_generation()
     {
         var providers = new Providers { Empty = true };
         var brief = await providers.Generate([]);
@@ -70,7 +109,7 @@ public class WorkBriefGenerationTests
         Assert.Empty(brief.Owe);
         Assert.Empty(brief.Waiting);
         Assert.Empty(brief.Warnings);
-        Assert.Equal(0, providers.ClaudeCalls);
+        Assert.Equal(0, providers.OpenAiCalls);
     }
 
     [Fact]
@@ -83,14 +122,14 @@ public class WorkBriefGenerationTests
     }
 
     [Fact]
-    public async Task Disconnected_providers_return_setup_error_and_skip_claude()
+    public async Task Disconnected_providers_return_setup_error_and_skip_generation()
     {
         var providers = new Providers { Disconnected = ["gmail", "slack", "calendar"] };
         var ex = await Assert.ThrowsAsync<WorkBriefException>(() => providers.Generate([]));
         Assert.Equal(409, ex.StatusCode);
         Assert.Contains("Gmail", ex.Message);
         Assert.Contains("Slack", ex.Message);
-        Assert.Equal(0, providers.ClaudeCalls);
+        Assert.Equal(0, providers.OpenAiCalls);
     }
 
     [Fact]
@@ -109,6 +148,7 @@ public class WorkBriefGenerationTests
         Assert.True(meeting.GetProperty("busy").GetBoolean());
         Assert.DoesNotContain("EXCLUDED", providers.Context.GetRawText());
         Assert.DoesNotContain("d29yaw", providers.Context.GetRawText());
+        Assert.DoesNotContain("owner@example.invalid", providers.Context.GetRawText());
     }
 
     [Fact]
@@ -130,11 +170,15 @@ public class WorkBriefGenerationTests
         public bool FailOneThread { get; init; }
         public bool WithMeetings { get; init; }
         public bool FailCalendar { get; init; }
+        public string FinishReason { get; init; } = "stop";
+        public string? Refusal { get; init; }
+        public HttpStatusCode ProviderStatus { get; init; } = HttpStatusCode.OK;
         public string[] Disconnected { get; init; } = [];
         public JsonElement Context { get; private set; }
-        public int ClaudeCalls { get; private set; }
+        public int OpenAiCalls { get; private set; }
         private readonly IConfiguration config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
-            ["WORK_GMAIL_ACCOUNT"] = "owner@example.invalid", ["WORK_SLACK_TEAM_ID"] = "TEXAMPLE", ["ANTHROPIC_API_KEY"] = "test-only"
+            ["WORK_GMAIL_ACCOUNT"] = "owner@example.invalid", ["WORK_SLACK_TEAM_ID"] = "TEXAMPLE",
+            ["OPENAI_API_KEY"] = "test-only", ["OPENAI_MODEL"] = "test-brief-model"
         }).Build();
 
         public Task<WorkBriefResult> Generate(List<BriefFeedbackInput> feedback) =>
@@ -201,13 +245,24 @@ public class WorkBriefGenerationTests
                 }
                 return Json(new { ok = true, results = new { messages = hits } });
             }
-            Assert.Equal("https://api.anthropic.com/v1/messages", uri.AbsoluteUri);
-            Assert.Contains("test-only", req.Headers.GetValues("x-api-key"));
-            ClaudeCalls++;
+            Assert.Equal("https://api.openai.com/v1/chat/completions", uri.AbsoluteUri);
+            Assert.Equal(HttpMethod.Post, req.Method);
+            Assert.Equal("Bearer", req.Headers.Authorization?.Scheme);
+            Assert.Equal("test-only", req.Headers.Authorization?.Parameter);
+            OpenAiCalls++;
+            if (ProviderStatus != HttpStatusCode.OK) return new(ProviderStatus) { Content = new StringContent("private upstream body") };
             var request = await req.Content!.ReadFromJsonAsync<JsonElement>(ct);
-            Assert.Equal("claude-sonnet-5-5", request.GetProperty("model").GetString());
-            Assert.Equal("json_schema", request.GetProperty("output_config").GetProperty("format").GetProperty("type").GetString());
-            Context = JsonSerializer.Deserialize<JsonElement>(request.GetProperty("messages")[0].GetProperty("content").GetString()!);
+            Assert.Equal("test-brief-model", request.GetProperty("model").GetString());
+            Assert.False(request.GetProperty("store").GetBoolean());
+            Assert.True(request.GetProperty("max_completion_tokens").GetInt32() > 0);
+            var format = request.GetProperty("response_format");
+            Assert.Equal("json_schema", format.GetProperty("type").GetString());
+            Assert.True(format.GetProperty("json_schema").GetProperty("strict").GetBoolean());
+            var messages = request.GetProperty("messages");
+            Assert.Equal("developer", messages[0].GetProperty("role").GetString());
+            Assert.Equal("user", messages[1].GetProperty("role").GetString());
+            Assert.DoesNotContain("test-only", request.GetRawText());
+            Context = JsonSerializer.Deserialize<JsonElement>(messages[1].GetProperty("content").GetString()!);
             var items = new List<object>();
             foreach (var e in Context.GetProperty("evidence").EnumerateArray())
             {
@@ -223,7 +278,9 @@ public class WorkBriefGenerationTests
                 items.Add(new { category = gmail ? "action" : "waiting", title = gmail ? "Check the supplier response" : "Supplier review",
                     reason = "The supplier has the request.", sources = new[] { key } });
             }
-            return Json(new { stop_reason = "end_turn", content = new[] { new { type = "text", text = JsonSerializer.Serialize(new { items }) } } });
+            return Json(new { choices = new[] { new { finish_reason = FinishReason, message = new {
+                role = "assistant", content = JsonSerializer.Serialize(new { items }), refusal = Refusal
+            } } } });
         }
 
         private static object Message(string label, string time, string sender, string text) => new {

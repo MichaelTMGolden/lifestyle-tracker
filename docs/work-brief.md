@@ -4,14 +4,15 @@ On **Today**, choose **Generate** or **Refresh** to plan around today's work mee
 
 ## Set up the server
 
+Create a project API key in the OpenAI account that should pay for dashboard chat and work briefs. Check that the project has API billing or credits available. OpenAI bills API requests separately from a ChatGPT subscription. [OpenAI API keys](https://platform.openai.com/api-keys) · [API and ChatGPT billing](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform)
+
 In Render, open the dashboard web service, select **Environment → Edit → Add variable**, enter the values for the features you want and choose **Save and deploy**. Enter secret values directly in Render. The dashboard password grants access to chat, the connected accounts’ brief and saved feedback. [Render environment settings](https://render.com/docs/configure-environment-variables)
 
 | Environment variable | Value |
 | --- | --- |
 | `APP_PASSWORD` | Dashboard sign-in password. Required for production work routes. |
-| `ANTHROPIC_API_KEY` | Key from the Anthropic workspace that should be billed for generation. The existing `Anthropic__ApiKey` setting also works. |
-| `WORK_BRIEF_MODEL` | Optional Claude model ID if using a different model from the default. |
-| `ASSISTANT_CHAT_MODEL` | Optional model ID for the floating dashboard chat. Chat otherwise uses `WORK_BRIEF_MODEL` or the built-in default. |
+| `OPENAI_API_KEY` | Server-side OpenAI project key used for dashboard chat and work briefs. |
+| `OPENAI_MODEL` | Optional model ID for both features. Defaults to `gpt-5.4-mini`. Choose a model available to your API project that supports Chat Completions, function calls and Structured Outputs. |
 | `PERSONAL_GOOGLE_CLIENT_ID`, `PERSONAL_GOOGLE_CLIENT_SECRET` | Google web client credentials from your personal project for the shared work calendar. |
 | `PERSONAL_GOOGLE_ACCOUNT` | Exact email address of the personal account that can view the work calendar. |
 | `SHARED_WORK_CALENDAR_ID` | Exact Google Calendar ID of the shared work calendar. For a primary work calendar this is usually its owner's work email address. |
@@ -35,7 +36,7 @@ The iCal subscriptions on Today and Plan have their own permissions. To use the 
 
 The Gmail connection can use a web client in a personally owned Google Cloud project. Enable the Gmail API, register the same callback above, and set `WORK_GOOGLE_CLIENT_ID`, `WORK_GOOGLE_CLIENT_SECRET` and `WORK_GMAIL_ACCOUNT` on Render. Choose **Work Gmail → Connect** and authorize the **work mailbox**. Workspace app-access policies apply to that sign-in. Calendar sharing grants no mailbox access. [Gmail API scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)
 
-The Gmail grant can read the mailbox. When you generate a brief, the dashboard requests up to 20 recent threads from the last seven days in Inbox and Sent, excludes spam, trash, drafts, promotions and social messages, and passes short excerpts to Claude.
+The Gmail grant can read the mailbox. When you generate a brief, the dashboard requests up to 20 recent threads from the last seven days in Inbox and Sent, excludes spam, trash, drafts, promotions and social messages, and sends short excerpts to OpenAI.
 
 ## Optional Slack
 
@@ -45,7 +46,7 @@ For an approved integration, configure `https://YOUR-DASHBOARD/api/work-brief/co
 
 ## Chat and actions
 
-The chat button opens a conversation from any dashboard page. Chat uses the same server-side Anthropic key. Each send to Claude includes the current conversation and preferences explicitly saved for **All assistant suggestions**. When you ask about meetings or planning your workday, Claude can read the configured work calendar for the current Dublin day. Closing the panel keeps the conversation in the current tab. **New chat** or a page reload clears the conversation.
+The chat button opens a conversation from any dashboard page. Each message sends the current conversation and preferences saved for **All assistant suggestions** to OpenAI. When you ask about meetings or planning your workday, the assistant can look up the configured work calendar for the current Dublin day. Closing the panel keeps the conversation in the current tab. **New chat** or a page reload clears the conversation.
 
 | What to ask | What to check in the preview |
 | --- | --- |
