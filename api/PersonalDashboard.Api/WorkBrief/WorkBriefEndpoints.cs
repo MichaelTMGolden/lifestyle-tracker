@@ -14,8 +14,8 @@ public static class WorkBriefEndpoints
     public static void MapWorkBrief(this RouteGroupBuilder api)
     {
         var brief = api.MapGroup("/work-brief");
-        brief.MapGet("/status", (IConfiguration config) => Results.Ok(new {
-            claudeConfigured = !string.IsNullOrWhiteSpace(config["Anthropic:ApiKey"] ?? config["ANTHROPIC_API_KEY"])
+        brief.MapGet("/status", (WorkBriefGenerator generator) => Results.Ok(new {
+            assistantConfigured = generator.Configured
         }));
         brief.MapPost("/generate", Generate);
         brief.MapGet("/feedback", async (AppDbContext db, CancellationToken ct) =>

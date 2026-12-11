@@ -18,14 +18,14 @@ public sealed class AssistantChatTests : IDisposable
     private readonly AppDbContext db = new(new DbContextOptionsBuilder<AppDbContext>()
         .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
         .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
-    private readonly ClaudeProvider provider = new();
+    private readonly OpenAiProvider provider = new();
     private readonly EphemeralDataProtectionProvider protection = new();
     private readonly CalendarTokens tokens = new();
     private static ChatRequest Question => new([new("user", "What can I do in 20 minutes?")]);
 
     private AssistantChatService Chat(string? key = "test-key", string? model = null) =>
         new(provider, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
-            ["ANTHROPIC_API_KEY"] = key, ["ASSISTANT_CHAT_MODEL"] = model
+            ["OPENAI_API_KEY"] = key, ["OPENAI_MODEL"] = model
         }).Build(), db, tokens, new ChatActions(db, protection));
 
     [Fact]
@@ -42,11 +42,21 @@ public sealed class AssistantChatTests : IDisposable
         Assert.Equal("Bring your book to a quiet café.", reply.Reply);
         var payload = provider.Payload;
         Assert.Equal("chat-model", payload.GetProperty("model").GetString());
-        Assert.Equal("json_schema", payload.GetProperty("output_config").GetProperty("format").GetProperty("type").GetString());
+        Assert.Equal("json_schema", payload.GetProperty("response_format").GetProperty("type").GetString());
+        Assert.True(payload.GetProperty("response_format").GetProperty("json_schema").GetProperty("strict").GetBoolean());
+        Assert.False(payload.GetProperty("store").GetBoolean());
+        Assert.False(payload.GetProperty("parallel_tool_calls").GetBoolean());
+        Assert.Equal("auto", payload.GetProperty("tool_choice").GetString());
+        Assert.Equal("developer", payload.GetProperty("messages")[0].GetProperty("role").GetString());
+        Assert.All(payload.GetProperty("tools").EnumerateArray(), tool => {
+            var function = tool.GetProperty("function");
+            Assert.True(function.GetProperty("strict").GetBoolean());
+            Assert.False(function.GetProperty("parameters").GetProperty("additionalProperties").GetBoolean());
+        });
         Assert.Equal(messages.Select(m => (m.Role, m.Content)),
-            payload.GetProperty("messages").EnumerateArray().Select(m => (
+            payload.GetProperty("messages").EnumerateArray().Skip(1).Select(m => (
                 m.GetProperty("role").GetString()!, m.GetProperty("content").GetString()!)));
-        var toolNames = payload.GetProperty("tools").EnumerateArray().Select(tool => tool.GetProperty("name").GetString()).ToArray();
+        var toolNames = payload.GetProperty("tools").EnumerateArray().Select(tool => tool.GetProperty("function").GetProperty("name").GetString()).ToArray();
         Assert.Contains("get_todays_work_meetings", toolNames);
         Assert.Contains("propose_add_todo", toolNames);
         Assert.Contains("propose_log_minutes", toolNames);
@@ -64,7 +74,7 @@ public sealed class AssistantChatTests : IDisposable
         var reply = await Chat().ReplyAsync(new([new("user", "Please send the email.")]), new ClientClock(0), default);
         Assert.Contains("hasn’t been implemented in chat yet", reply.Reply);
         Assert.DoesNotContain("I sent", reply.Reply);
-        Assert.Equal("claude-sonnet-5-5", provider.Payload.GetProperty("model").GetString());
+        Assert.Equal(OpenAiDashboard.Model(new ConfigurationBuilder().Build()), provider.Payload.GetProperty("model").GetString());
         Assert.Equal(1, provider.Calls);
     }
 
@@ -79,12 +89,12 @@ public sealed class AssistantChatTests : IDisposable
         await db.SaveChangesAsync();
         var chat = Chat();
         await chat.ReplyAsync(Question, new ClientClock(0), default);
-        var firstTurn = provider.Payload.GetProperty("messages")[0];
+        var firstTurn = provider.Payload.GetProperty("messages")[1];
         Assert.Equal("user", firstTurn.GetProperty("role").GetString());
         var blocks = firstTurn.GetProperty("content");
         Assert.Contains("Friendly tone.", blocks[0].GetProperty("text").GetString());
         Assert.Equal(Question.Messages![0].Content, blocks[1].GetProperty("text").GetString());
-        Assert.DoesNotContain("Friendly tone.", provider.Payload.GetProperty("system").GetString());
+        Assert.DoesNotContain("Friendly tone.", provider.Payload.GetProperty("messages")[0].GetProperty("content").GetString());
         Assert.DoesNotContain("Private", provider.Payload.GetRawText());
         Assert.DoesNotContain("One-off", provider.Payload.GetRawText());
 
@@ -97,7 +107,7 @@ public sealed class AssistantChatTests : IDisposable
         db.WorkBriefNotes.Remove(preference);
         await db.SaveChangesAsync();
         await chat.ReplyAsync(Question, new ClientClock(0), default);
-        Assert.Equal(JsonValueKind.String, provider.Payload.GetProperty("messages")[0].GetProperty("content").ValueKind);
+        Assert.Equal(JsonValueKind.String, provider.Payload.GetProperty("messages")[1].GetProperty("content").ValueKind);
         Assert.Equal(3, await db.WorkBriefNotes.CountAsync());
     }
 
@@ -120,7 +130,7 @@ public sealed class AssistantChatTests : IDisposable
         Assert.False(chat.Configured);
         var error = await Assert.ThrowsAsync<ChatException>(() => chat.ReplyAsync(Question, new ClientClock(0), default));
         Assert.Equal(503, error.StatusCode);
-        Assert.Contains("Anthropic API key", error.Message);
+        Assert.Contains("OpenAI API key", error.Message);
         Assert.Equal(0, provider.Calls);
     }
 
@@ -143,7 +153,7 @@ public sealed class AssistantChatTests : IDisposable
     }
 
     [Theory, MemberData(nameof(InvalidRequests))]
-    public async Task Invalid_history_never_reaches_claude(ChatRequest request, int statusCode)
+    public async Task Invalid_history_never_reaches_the_provider(ChatRequest request, int statusCode)
     {
         var error = await Assert.ThrowsAsync<ChatException>(() => Chat().ReplyAsync(request, new ClientClock(0), default));
         Assert.Equal(statusCode, error.StatusCode);
@@ -165,11 +175,11 @@ public sealed class AssistantChatTests : IDisposable
     }
 
     [Theory]
-    [InlineData("max_tokens", "partial reply")]
-    [InlineData("tool_use", "attempted external action")]
-    [InlineData("end_turn", "a private malformed reply")]
-    [InlineData("end_turn", "{}")]
-    [InlineData("end_turn", "{\"unimplementedAction\":false,\"reply\":\" \"}")]
+    [InlineData("length", "partial reply")]
+    [InlineData("tool_calls", "attempted external action")]
+    [InlineData("stop", "a private malformed reply")]
+    [InlineData("stop", "{}")]
+    [InlineData("stop", "{\"unimplementedAction\":false,\"reply\":\" \"}")]
     public async Task Incomplete_or_invalid_provider_output_is_not_displayed(string stopReason, string text)
     {
         provider.Respond = () => Envelope(stopReason, text);
@@ -179,39 +189,25 @@ public sealed class AssistantChatTests : IDisposable
     }
 
     [Fact]
-    public async Task Thinking_and_redacted_blocks_are_ignored_and_only_the_single_answer_is_returned()
+    public async Task Refusals_do_not_return_private_content_or_start_an_action()
     {
-        provider.Respond = () => new(HttpStatusCode.OK) {
-            Content = JsonContent.Create(new {
-                stop_reason = "end_turn",
-                content = new object[] {
-                    new { type = "thinking", thinking = "private reasoning", signature = "private signature" },
-                    new { type = "redacted_thinking", data = "private data" },
-                    new { type = "text", text = JsonSerializer.Serialize(new { unimplementedAction = false, reply = "Go for a walk." }) }
-                }
-            })
-        };
-        var reply = await Chat().ReplyAsync(Question, new ClientClock(0), default);
-        Assert.Equal("Go for a walk.", reply.Reply);
-        Assert.Empty(db.ChangeTracker.Entries());
+        provider.Respond = () => Completion("stop", new { role = "assistant", refusal = "private explanation",
+            tool_calls = new[] { MeetingToolCall() } });
+        var error = await Assert.ThrowsAsync<ChatException>(() => Chat().ReplyAsync(Question, new ClientClock(0), default));
+        Assert.Equal(422, error.StatusCode);
+        Assert.DoesNotContain("private explanation", error.Message);
+        Assert.Equal(0, tokens.Calls);
     }
 
-    [Theory]
-    [InlineData("tool_use")]
-    [InlineData("unknown")]
-    [InlineData("text")]
-    public async Task Unexpected_or_duplicate_blocks_in_a_completed_response_are_rejected(string extraType)
+    [Fact]
+    public async Task A_tool_call_in_a_completed_answer_is_rejected()
     {
-        var text = JsonSerializer.Serialize(new { unimplementedAction = false, reply = "Private answer." });
-        provider.Respond = () => new(HttpStatusCode.OK) {
-            Content = JsonContent.Create(new {
-                stop_reason = "end_turn",
-                content = new[] { new { type = extraType, text }, new { type = "text", text } }
-            })
-        };
+        provider.Respond = () => Completion("stop", new { role = "assistant", content = "private answer",
+            tool_calls = new[] { MeetingToolCall() } });
         var error = await Assert.ThrowsAsync<ChatException>(() => Chat().ReplyAsync(Question, new ClientClock(0), default));
         Assert.Equal(502, error.StatusCode);
-        Assert.DoesNotContain("Private answer.", error.Message);
+        Assert.DoesNotContain("private answer", error.Message);
+        Assert.Equal(0, tokens.Calls);
     }
 
     [Fact]
@@ -225,20 +221,24 @@ public sealed class AssistantChatTests : IDisposable
     }
 
     private static HttpResponseMessage Reply(bool unsupported, string text) =>
-        Envelope("end_turn", JsonSerializer.Serialize(new { unimplementedAction = unsupported, reply = text }));
+        Envelope("stop", JsonSerializer.Serialize(new { unimplementedAction = unsupported, reply = text }));
 
-    private static HttpResponseMessage Envelope(string stopReason, string text) => new(HttpStatusCode.OK) {
-        Content = JsonContent.Create(new { stop_reason = stopReason, content = new[] { new { type = "text", text } } })
+    private static HttpResponseMessage Envelope(string reason, string content) =>
+        Completion(reason, new { role = "assistant", content });
+
+    private static HttpResponseMessage Completion(string reason, object message) => new(HttpStatusCode.OK) {
+        Content = JsonContent.Create(new { choices = new[] { new { finish_reason = reason, message } } })
     };
 
     private static object MeetingToolCall(string name = "get_todays_work_meetings", object? input = null) =>
-        new { type = "tool_use", id = "toolu_123", name, input = input ?? new Dictionary<string, object>() };
-    private static HttpResponseMessage ToolResponse(params object[] calls) => new(HttpStatusCode.OK) {
-        Content = JsonContent.Create(new { stop_reason = "tool_use", content = calls })
-    };
+        new { type = "function", id = "call_123", function = new { name,
+            arguments = JsonSerializer.Serialize(input ?? new Dictionary<string, object>()) } };
+
+    private static HttpResponseMessage ToolResponse(params object[] calls) =>
+        Completion("tool_calls", new { role = "assistant", tool_calls = calls });
 
     [Fact]
-    public async Task Action_tool_returns_a_preview_without_applying_it_or_exposing_its_token_to_Claude()
+    public async Task Action_tool_returns_a_preview_without_applying_it_or_exposing_its_token_to_the_provider()
     {
         provider.Respond = () => ToolResponse(MeetingToolCall("propose_add_todo", new { title = "Clean email" }));
         var result = await Chat().ReplyAsync(new([new("user", "Add clean email to my to-do list.")]), new ClientClock(0), default);
@@ -265,7 +265,7 @@ public sealed class AssistantChatTests : IDisposable
         Assert.Equal(preference, note.Text);
         provider.Respond = () => Reply(false, "I can help plan your Friday.");
         await Chat().ReplyAsync(Question, clock, default);
-        Assert.Contains(preference, provider.Payload.GetProperty("messages")[0].GetRawText());
+        Assert.Contains(preference, provider.Payload.GetProperty("messages")[1].GetRawText());
     }
 
     [Fact]
@@ -276,12 +276,12 @@ public sealed class AssistantChatTests : IDisposable
         Assert.Equal("Start with stand-up.", result.Reply);
         Assert.Equal(1, tokens.Calls);
         Assert.Equal(2, provider.Calls);
-        Assert.Equal("none", provider.Payload.GetProperty("tool_choice").GetProperty("type").GetString());
+        Assert.Equal("none", provider.Payload.GetProperty("tool_choice").GetString());
         var turns = provider.Payload.GetProperty("messages");
-        Assert.Equal("assistant", turns[1].GetProperty("role").GetString());
-        var block = turns[2].GetProperty("content")[0];
-        Assert.Equal("toolu_123", block.GetProperty("tool_use_id").GetString());
-        Assert.False(block.GetProperty("is_error").GetBoolean());
+        Assert.Equal("assistant", turns[2].GetProperty("role").GetString());
+        var block = turns[3];
+        Assert.Equal("call_123", block.GetProperty("tool_call_id").GetString());
+        Assert.Equal("tool", block.GetProperty("role").GetString());
         var toolData = JsonSerializer.Deserialize<JsonElement>(block.GetProperty("content").GetString()!);
         var meeting = Assert.Single(toolData.GetProperty("meetings").EnumerateArray());
         Assert.Equal("Stand-up", meeting.GetProperty("title").GetString());
@@ -299,7 +299,8 @@ public sealed class AssistantChatTests : IDisposable
         var result = await Chat().ReplyAsync(Question, new ClientClock(0), default);
         Assert.Contains("couldn’t read today’s work meetings", result.Reply);
         Assert.Contains("Leave room", result.Reply);
-        Assert.True(provider.Payload.GetProperty("messages")[2].GetProperty("content")[0].GetProperty("is_error").GetBoolean());
+        var toolData = JsonSerializer.Deserialize<JsonElement>(provider.Payload.GetProperty("messages")[3].GetProperty("content").GetString()!);
+        Assert.Contains("read today", toolData.GetProperty("error").GetString());
         Assert.Equal(0, provider.CalendarReads);
     }
 
@@ -335,7 +336,7 @@ public sealed class AssistantChatTests : IDisposable
         }
     }
 
-    private sealed class ClaudeProvider : HttpMessageHandler, IHttpClientFactory
+    private sealed class OpenAiProvider : HttpMessageHandler, IHttpClientFactory
     {
         public int Calls { get; private set; }
         public int CalendarReads { get; private set; }
@@ -363,9 +364,9 @@ public sealed class AssistantChatTests : IDisposable
             }
             Calls++;
             Assert.Equal(HttpMethod.Post, req.Method);
-            Assert.Equal("https://api.anthropic.com/v1/messages", req.RequestUri!.AbsoluteUri);
-            Assert.Equal("test-key", Assert.Single(req.Headers.GetValues("x-api-key")));
-            Assert.Equal("2023-06-01", Assert.Single(req.Headers.GetValues("anthropic-version")));
+            Assert.Equal("https://api.openai.com/v1/chat/completions", req.RequestUri!.AbsoluteUri);
+            Assert.Equal("test-key", req.Headers.Authorization?.Parameter);
+            Assert.Equal("Bearer", req.Headers.Authorization?.Scheme);
             Payload = await req.Content!.ReadFromJsonAsync<JsonElement>(ct);
             return Respond();
         }

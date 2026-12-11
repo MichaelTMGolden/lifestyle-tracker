@@ -29,7 +29,7 @@ export const workBriefApi = {
   async setup() {
     const [connections, status] = await Promise.all([
       get<WorkConnections>(base + '/connections', workRead),
-      get<{ claudeConfigured: boolean }>(base + '/status', workRead),
+      get<{ assistantConfigured?: boolean }>(base + '/status', workRead),
     ])
     return { connections, ...status }
   },

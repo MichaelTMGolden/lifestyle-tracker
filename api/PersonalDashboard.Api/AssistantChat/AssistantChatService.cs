@@ -22,15 +22,14 @@ public sealed class AssistantChatService(IHttpClientFactory clients, IConfigurat
     private const int MaxReplyLength = 8_000;
     internal const string MeetingTool = "get_todays_work_meetings";
     private const string Unimplemented = "That action hasn’t been implemented in chat yet. I can help plan it or draft the text here.";
-    private string? ApiKey => config["Anthropic:ApiKey"] ?? config["ANTHROPIC_API_KEY"];
-    public bool Configured => !string.IsNullOrWhiteSpace(ApiKey);
+    public bool Configured => !string.IsNullOrWhiteSpace(OpenAiDashboard.ApiKey(config));
 
     public async Task<ChatReply> ReplyAsync(ChatRequest input, ClientClock clock, CancellationToken ct)
     {
         var messages = input.Messages;
         Validate(messages);
         if (!Configured)
-            throw new ChatException("Claude chat needs an Anthropic API key on the server.", 503);
+            throw new ChatException("Chat needs an OpenAI API key on the server.", 503);
 
         // Read only preferences explicitly saved for all assistant suggestions. Re-read on each turn so
         // edits and deletions take effect even while a conversation remains open.
@@ -41,7 +40,8 @@ public sealed class AssistantChatService(IHttpClientFactory clients, IConfigurat
         if (preferences.Count > 96 || preferences.Sum(p => p.Length) > 48_000)
             throw new ChatException("Chat can use up to 96 saved assistant preferences and 48,000 characters. Shorten or remove some saved preferences to continue.", 422);
 
-        var turns = messages.Select((message, index) => new {
+        var turns = new List<object> { new { role = "developer", content = SystemPrompt } };
+        turns.AddRange(messages.Select((message, index) => new {
             role = message.Role,
             content = index == 0 && preferences.Count > 0
                 ? (object)new[] {
@@ -49,36 +49,35 @@ public sealed class AssistantChatService(IHttpClientFactory clients, IConfigurat
                     new { type = "text", text = message.Content }
                 }
                 : message.Content
-        }).Cast<object>().ToList();
+        }));
 
         using var client = clients.CreateClient("WorkBriefHttp");
         try
         {
-            var answer = await AskClaudeAsync(client, turns, allowLookup: true, ct);
+            var answer = await CompleteAsync(client, turns, allowTools: true, ct);
             string? notice = null;
-            if (answer.StopReason == "tool_use")
+            if (answer.FinishReason == "tool_calls")
             {
-                var call = ReadToolCall(answer.Content);
-                if (ChatActions.Supports(call.Name))
+                var call = ReadToolCall(answer.Message.ToolCalls);
+                var arguments = JsonSerializer.Deserialize<JsonElement>(call.Function.Arguments);
+                if (arguments.ValueKind != JsonValueKind.Object) throw new JsonException();
+                if (ChatActions.Supports(call.Function.Name))
                 {
-                    var preview = await actions.ProposeAsync(call.Name, call.Input, clock, ct);
+                    var preview = await actions.ProposeAsync(call.Function.Name, arguments, clock, ct);
                     return new("Review this change before applying it.", preview);
                 }
-                if (call.Name != MeetingTool || call.Input.EnumerateObject().Any()) throw new JsonException();
+                if (call.Function.Name != MeetingTool || arguments.EnumerateObject().Any()) throw new JsonException();
                 var result = await ReadMeetingsAsync(client, ct);
                 notice = result.Notice;
-                turns.Add(new { role = "assistant", content = answer.Content });
-                turns.Add(new { role = "user", content = new[] { new {
-                    type = "tool_result", tool_use_id = call.Id, is_error = result.Failed, content = result.Content
-                } } });
-                answer = await AskClaudeAsync(client, turns, allowLookup: false, ct);
+                turns.Add(new { role = "assistant", tool_calls = new[] { call } });
+                turns.Add(new { role = "tool", tool_call_id = call.Id, content = result.Content });
+                answer = await CompleteAsync(client, turns, allowTools: false, ct);
             }
-            if (answer.StopReason != "end_turn" || answer.Content is null ||
-                answer.Content.Where(block => block.Str("type") is not ("thinking" or "redacted_thinking"))
-                    .ToArray() is not [var block] || block.Str("type") != "text")
-                throw new ChatException("Claude did not finish its reply. Try asking again or requesting a shorter answer.", 502);
+            if (answer.FinishReason != "stop" || answer.Message.ToolCalls is { Length: > 0 } ||
+                string.IsNullOrWhiteSpace(answer.Message.Content))
+                throw new ChatException("The assistant did not finish its reply. Try asking again or requesting a shorter answer.", 502);
 
-            var reply = JsonSerializer.Deserialize<StructuredReply>(block.Str("text"), JsonSerializerOptions.Web);
+            var reply = JsonSerializer.Deserialize<StructuredReply>(answer.Message.Content, JsonSerializerOptions.Web);
             if (reply?.UnimplementedAction is not bool unsupported || reply.Reply is null)
                 throw new JsonException();
             var text = unsupported ? Unimplemented : reply.Reply.Trim();
@@ -92,49 +91,46 @@ public sealed class AssistantChatService(IHttpClientFactory clients, IConfigurat
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            throw new ChatException("Claude took too long to reply. Try again in a moment.", 504);
+            throw new ChatException("OpenAI took too long to reply. Try again in a moment.", 504);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException)
         {
-            throw new ChatException("Claude’s reply could not be received. Try sending your message again.", 502);
+            throw new ChatException("The assistant’s reply could not be read. Try sending your message again.", 502);
         }
     }
 
-    private async Task<ProviderResponse> AskClaudeAsync(HttpClient client, List<object> turns, bool allowLookup, CancellationToken ct)
+    private async Task<CompletionChoice> CompleteAsync(HttpClient client, List<object> turns, bool allowTools, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.anthropic.com/v1/messages");
-        request.Headers.Add("x-api-key", ApiKey);
-        request.Headers.Add("anthropic-version", "2023-06-01");
-        request.Content = JsonContent.Create(new {
-            model = config["ASSISTANT_CHAT_MODEL"] ?? config["WORK_BRIEF_MODEL"] ?? "claude-sonnet-5-5",
-            max_tokens = 1_600, system = SystemPrompt, messages = turns,
+        using var request = OpenAiDashboard.Request(config, new {
+            model = OpenAiDashboard.Model(config), store = false, max_completion_tokens = 4_000, messages = turns,
             tools = ChatActions.ToolDefinitions.Prepend(MeetingToolDefinition),
-            tool_choice = allowLookup ? (object)new { type = "auto", disable_parallel_tool_use = true } : new { type = "none" },
-            output_config = new { format = new { type = "json_schema", schema = ReplySchema } }
+            tool_choice = allowTools ? "auto" : "none", parallel_tool_calls = false,
+            response_format = new { type = "json_schema", json_schema = new { name = "dashboard_reply", strict = true, schema = ReplySchema } }
         });
         using var response = await client.SendAsync(request, ct);
         if (!response.IsSuccessStatusCode)
             throw (int)response.StatusCode switch {
-                401 or 403 => new ChatException("Claude could not authenticate. Check the server’s Anthropic key and model access.", 502),
-                429 => new ChatException("Claude is rate-limited. Try sending your message again shortly.", 429),
-                _ => new ChatException("Claude could not reply. Try again in a moment.", 502)
+                401 or 403 or 404 => new ChatException("OpenAI rejected the request. Check the server’s API key and model access.", 502),
+                429 => new ChatException("OpenAI reported a usage limit. Check API billing and limits or try again shortly.", 429),
+                _ => new ChatException("OpenAI could not reply. Try again in a moment.", 502)
             };
-        return await response.Content.ReadFromJsonAsync<ProviderResponse>(ct) ?? throw new JsonException();
+        var completion = await response.Content.ReadFromJsonAsync<ProviderResponse>(ct);
+        if (completion?.Choices is not [{ Message.Role: "assistant" } choice]) throw new JsonException();
+        if (!string.IsNullOrEmpty(choice.Message.Refusal))
+            throw new ChatException("The assistant declined this request. Try rephrasing it.", 422);
+        return choice;
     }
 
-    private static (string Id, string Name, JsonElement Input) ReadToolCall(JsonElement[]? blocks)
+    private static ToolCall ReadToolCall(ToolCall[]? calls)
     {
-        // Text preambles and signed thinking blocks may accompany a tool call. Neither authorizes another tool.
-        if (blocks == null || blocks.Where(b => b.Str("type") is not ("text" or "thinking" or "redacted_thinking"))
-            .ToArray() is not [var call] || call.Str("type") != "tool_use"
-            || !call.TryGetProperty("input", out var input) || input.ValueKind != JsonValueKind.Object)
+        if (calls is not [{ Type: "function", Id.Length: > 0 and <= 200,
+            Function.Name.Length: > 0, Function.Arguments.Length: > 0 } call] ||
+            !call.Id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-'))
             throw new JsonException();
-        var id = call.Str("id");
-        if (id.Length is 0 or > 200 || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-')) throw new JsonException();
-        return (id, call.Str("name"), input);
+        return call;
     }
 
-    private async Task<(string Content, bool Failed, string? Notice)> ReadMeetingsAsync(HttpClient client, CancellationToken ct)
+    private async Task<(string Content, string? Notice)> ReadMeetingsAsync(HttpClient client, CancellationToken ct)
     {
         var localNow = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, WorkCalendar.Dublin);
         var day = DateOnly.FromDateTime(localNow.DateTime);
@@ -144,12 +140,12 @@ public sealed class AssistantChatService(IHttpClientFactory clients, IConfigurat
             var agenda = await WorkCalendar.ReadDayAsync(client, token, day, ct, config);
             var content = JsonSerializer.Serialize(new { date = day, localNow, timeZone = WorkCalendar.Dublin.Id,
                 partial = agenda.IsPartial, meetings = agenda.Meetings }, JsonSerializerOptions.Web);
-            return (content, false, agenda.IsPartial ? "Only part of today’s work calendar could be read." : null);
+            return (content, agenda.IsPartial ? "Only part of today’s work calendar could be read." : null);
         }
         catch (Exception ex) when (ex is WorkConnectionException or IOException || WorkBriefSources.IsReadFailure(ex, ct))
         {
             const string notice = "I couldn’t read today’s work meetings. Check Work calendar in Settings → Connect.";
-            return (notice, true, notice);
+            return (JsonSerializer.Serialize(new { error = notice }), notice);
         }
     }
 
@@ -175,14 +171,17 @@ public sealed class AssistantChatService(IHttpClientFactory clients, IConfigurat
             throw new ChatException("The conversation exceeds 48,000 characters. Send a shorter history.", 413);
     }
 
-    private sealed record ProviderResponse([property: JsonPropertyName("stop_reason")] string? StopReason, JsonElement[]? Content);
+    private sealed record ProviderResponse(CompletionChoice[]? Choices);
+    private sealed record CompletionChoice([property: JsonPropertyName("finish_reason")] string? FinishReason, ProviderMessage Message);
+    private sealed record ProviderMessage(string Role, string? Content, string? Refusal,
+        [property: JsonPropertyName("tool_calls")] ToolCall[]? ToolCalls);
+    private sealed record ToolCall(string Id, string Type, FunctionCall Function);
+    private sealed record FunctionCall(string Name, string Arguments);
     private sealed record StructuredReply(bool? UnimplementedAction, string? Reply);
 
-    private static readonly object MeetingToolDefinition = new {
-        name = MeetingTool,
-        description = "Read today's connected work calendar in Europe/Dublin. Use only when the user asks about today's meetings, availability, or planning their day around work.",
-        input_schema = new { type = "object", properties = new Dictionary<string, object>(), additionalProperties = false }
-    };
+    private static readonly object MeetingToolDefinition = ChatActions.Tool(MeetingTool,
+        "Read today's connected work calendar in Europe/Dublin. Use only when the user asks about today's meetings, availability, or planning their day around work.",
+        new { });
 
     private static readonly JsonElement ReplySchema = JsonSerializer.Deserialize<JsonElement>("""
         {
@@ -195,7 +194,7 @@ public sealed class AssistantChatService(IHttpClientFactory clients, IConfigurat
         """);
 
     private const string SystemPrompt = """
-        You are Claude, the conversational assistant inside Personal Dashboard. Speak naturally and answer the
+        You are the conversational assistant inside Personal Dashboard. Speak naturally and answer the
         person’s actual question. Use the messages in this conversation to understand references and follow-ups.
         You can discuss ideas, draft text, make plans, and reason about facts the person shares. Ask a focused
         question when you need more information. Keep simple answers simple.
