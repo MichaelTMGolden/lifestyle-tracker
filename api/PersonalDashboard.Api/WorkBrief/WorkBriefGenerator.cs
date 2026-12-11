@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace PersonalDashboard.Api.WorkBrief;
 
@@ -15,6 +16,8 @@ public sealed class WorkBriefException(string message, int statusCode) : Excepti
 public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFactory clients, IConfiguration config)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private const int MaxItems = 10, MaxSources = 5, MaxTitle = 180, MaxReason = 700;
+    private sealed class InvalidModelOutput(string safeDescription) : Exception(safeDescription);
     public static DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, WorkCalendar.Dublin).DateTime);
     public bool Configured => !string.IsNullOrWhiteSpace(OpenAiDashboard.ApiKey(config));
 
@@ -78,14 +81,16 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
 
         var context = new { date = day, localNow, timeZone = WorkCalendar.Dublin.Id, sourcesRead, calendarPartial,
             feedback, evidence, trackerReferencesBySource = trackers.SourceReferences };
+        var model = OpenAiDashboard.Model(config);
         using var request = OpenAiDashboard.Request(config, new {
-            model = OpenAiDashboard.Model(config), store = false, max_completion_tokens = 3600,
+            model, store = false, max_completion_tokens = 3600,
             messages = new[] {
                 new { role = "developer", content = SystemPrompt },
                 new { role = "user", content = JsonSerializer.Serialize(context, Json) }
             },
-            response_format = new { type = "json_schema", json_schema = new { name = "work_brief", strict = true, schema = OutputSchema } }
+            response_format = new { type = "json_schema", json_schema = new { name = "work_brief", strict = true, schema = BuildSchema(evidence, model) } }
         });
+        var parsingFailure = "OpenAI returned an unreadable response envelope.";
         try
         {
             using var response = await client.SendAsync(request, ct);
@@ -100,20 +105,44 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
             }
             using var result = await WorkBriefSources.ReadDocumentAsync(response, ct);
             if (result.RootElement.Array("choices").ToArray() is not [var choice] || choice.Str("finish_reason") != "stop")
-                throw new WorkBriefException("OpenAI did not finish the brief. Try again.", 502);
+                throw new InvalidModelOutput("OpenAI did not finish the brief.");
             var message = choice.GetProperty("message");
             if (message.Str("role") != "assistant" || message.Str("refusal").Length > 0 || message.Array("tool_calls").Any())
-                throw new WorkBriefException("OpenAI did not return a usable brief. Try again.", 502);
+                throw new InvalidModelOutput("OpenAI did not return a brief message.");
+            parsingFailure = "OpenAI returned a brief that could not be parsed as JSON.";
             using var output = JsonDocument.Parse(message.Str("content"));
-            return Assemble(output.RootElement, evidence, feedback, trackers, day, warnings) with { CalendarEventCount = calendarEventCount };
+            if (output.RootElement.ValueKind != JsonValueKind.Object || !output.RootElement.TryGetProperty("items", out var items)
+                || items.ValueKind != JsonValueKind.Array)
+                throw new InvalidModelOutput("OpenAI returned a brief without a list of items.");
+            if (items.GetArrayLength() > MaxItems)
+                throw new InvalidModelOutput("OpenAI exceeded the brief item limit.");
+            parsingFailure = "The generated brief could not be matched to its source records.";
+            return Assemble(items.EnumerateArray(), evidence, feedback, trackers, day, warnings) with { CalendarEventCount = calendarEventCount };
+        }
+        catch (InvalidModelOutput ex)
+        {
+            return VerifiedOnly(ex.Message);
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return VerifiedOnly(parsingFailure);
         }
         catch (Exception ex) when (WorkBriefSources.IsReadFailure(ex, ct))
         {
-            throw new WorkBriefException("OpenAI’s response could not be read or verified. Try generating the brief again.", 502);
+            throw new WorkBriefException("The dashboard could not read the OpenAI response. Try generating the brief again.", 502);
+        }
+
+        WorkBriefResult VerifiedOnly(string diagnostic)
+        {
+            var partial = Assemble([], evidence, feedback, trackers, day, warnings);
+            if (partial.First == null && partial.InProgress.Count == 0)
+                throw new WorkBriefException(diagnostic + " Try generating the brief again.", 502);
+            warnings.Add("Partial brief. " + diagnostic + " Showing verified tracker work only.");
+            return partial with { CalendarEventCount = calendarEventCount };
         }
     }
 
-    private static WorkBriefResult Assemble(JsonElement output, List<BriefEvidence> evidence,
+    private static WorkBriefResult Assemble(IEnumerable<JsonElement> items, List<BriefEvidence> evidence,
         IReadOnlyList<BriefFeedbackInput> feedback, WorkBriefTrackers trackers, DateOnly day, List<string> warnings)
     {
         var available = evidence.ToDictionary(e => e.Key, StringComparer.Ordinal);
@@ -124,17 +153,25 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
         var actions = new List<BriefItem>();
         var inProgress = new List<BriefItem>();
         var waiting = new List<BriefItem>();
-        var items = output.GetProperty("items");
-        if (items.GetArrayLength() > 10) throw new JsonException("Too many brief items.");
-        foreach (var row in items.EnumerateArray())
+        foreach (var row in items)
         {
             var title = row.Str("title").Trim();
             var reason = row.Str("reason").Trim();
             var category = row.Str("category");
-            var ids = row.GetProperty("sources").EnumerateArray().Select(s => s.GetString() ?? "").Distinct().ToList();
-            if (title.Length is 0 or > 180 || reason.Length is 0 or > 700 || category is not ("action" or "waiting" or "in_progress") ||
-                ids.Count is 0 or > 5 || ids.Any(id => !available.ContainsKey(id)))
-                throw new JsonException("Invalid brief item.");
+            if (title.Length == 0 || title.EnumerateRunes().Count() > MaxTitle || reason.Length == 0 || reason.EnumerateRunes().Count() > MaxReason)
+                throw new InvalidModelOutput("A generated brief item had a missing or overlong title or explanation.");
+            if (category is not ("action" or "waiting" or "in_progress"))
+                throw new InvalidModelOutput("A generated brief item had an unknown category.");
+            if (!row.TryGetProperty("sources", out var citations) || citations.ValueKind != JsonValueKind.Array ||
+                citations.GetArrayLength() is 0 or > MaxSources)
+                throw new InvalidModelOutput("A generated brief item had an invalid number of citations.");
+            var ids = new List<string>();
+            foreach (var citation in citations.EnumerateArray())
+            {
+                if (citation.ValueKind != JsonValueKind.String || citation.GetString() is not { } id || !available.ContainsKey(id))
+                    throw new InvalidModelOutput("A generated brief item cited an unknown source.");
+                if (!ids.Contains(id)) ids.Add(id);
+            }
             if (!trackers.TryResolveRow(ids, title, reason, out var verified)) continue;
             if (verified.Any(t => t.State != "open"))
             {
@@ -161,7 +198,7 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
         return new(day, actions.FirstOrDefault(), actions.Skip(1).ToList(), waiting, warnings) { InProgress = inProgress };
     }
 
-    private static readonly JsonElement OutputSchema = JsonSerializer.Deserialize<JsonElement>("""
+    private static readonly JsonNode OutputSchema = JsonNode.Parse("""
         {
           "type":"object","additionalProperties":false,"required":["items"],
           "properties":{"items":{"type":"array","items":{
@@ -171,7 +208,27 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
                           "sources":{"type":"array","items":{"type":"string"}}}
           }}}
         }
-        """);
+        """)!;
+
+    private static JsonNode BuildSchema(List<BriefEvidence> evidence, string model)
+    {
+        var schema = OutputSchema.DeepClone();
+        var rows = schema["properties"]!["items"]!;
+        var fields = rows["items"]!["properties"]!;
+        var citations = fields["sources"]!;
+        citations["items"]!["enum"] = JsonSerializer.SerializeToNode(evidence.Select(e => e.Key).Distinct().Order(StringComparer.Ordinal));
+        if (!model.StartsWith("ft:", StringComparison.Ordinal))
+        {
+            rows["maxItems"] = MaxItems;
+            citations["minItems"] = 1;
+            citations["maxItems"] = MaxSources;
+            fields["title"]!["minLength"] = 1;
+            fields["title"]!["maxLength"] = MaxTitle;
+            fields["reason"]!["minLength"] = 1;
+            fields["reason"]!["maxLength"] = MaxReason;
+        }
+        return schema;
+    }
 
     private const string SystemPrompt = """
         Make a concise read-only work brief for the owner of the connected work sources. Inputs are JSON.
@@ -180,7 +237,10 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
         references in that source. Tracker records contain the reference, title, live state and relationship. Use
         the current tracker state when it supersedes an older message about the same work. Active work belongs
         in in_progress. A closed tracker is finished or closed, which alone cannot establish that a feature shipped.
-        A review state means the owner currently owes a review. Cite the corresponding tracker key when available.
+        A review state means the owner currently owes a review. The dashboard automatically displays verified active
+        trackers and outstanding reviews. Use the model's ten item slots for prioritization and actionable follow-ups.
+        For sources, copy only the opaque wb_ key from the top level of the relevant evidence record.
+        Ticket references, PR numbers, and titles belong in the text of the brief and are invalid as source keys.
         Use the calendar titles to identify upcoming meetings, and plan the first work block around busy meetings
         that are ongoing or upcoming at localNow. Respect tentative and free entries. For all-day entries end is exclusive.
         A null end means the end time is unknown. Do not assume a duration or promise a free block after it.
