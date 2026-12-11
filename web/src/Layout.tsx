@@ -58,7 +58,9 @@ export default function Layout() {
   const [moreOpen, setMoreOpen] = useState(false)
   const [quickOpen, setQuickOpen] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
-  const openChat = () => setChatOpen(true)
+  const [oweChatKey, setOweChatKey] = useState<string | null>(null)
+  const openChat = () => { setOweChatKey(null); setChatOpen(true) }
+  const openOweChat = (key: string) => { setOweChatKey(key); setChatOpen(true) }
   const [feedback, setFeedback] = useState<FeedbackContext | null>(null)
   const [feedbackRevision, setFeedbackRevision] = useState(0)
   const openFeedback = (context: FeedbackContext = {}) => setFeedback(context)
@@ -130,7 +132,7 @@ export default function Layout() {
 
         <div className="shell-content">
           <main id="main-content" ref={main} tabIndex={-1}>
-            <RouteErrorBoundary key={location.pathname}><div className="route-view"><Outlet context={{feedbackRevision, openChat}} /></div></RouteErrorBoundary>
+            <RouteErrorBoundary key={location.pathname}><div className="route-view"><Outlet context={{feedbackRevision, openChat, openOweChat}} /></div></RouteErrorBoundary>
           </main>
         </div>
 
@@ -160,7 +162,9 @@ export default function Layout() {
       </div>
       <MobileActionBar />
       <AssistantLauncher onOpen={openChat} />
-      <DashboardChat open={chatOpen} onClose={() => setChatOpen(false)} onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />
+      <DashboardChat open={chatOpen && !oweChatKey} onClose={() => setChatOpen(false)} onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />
+      {oweChatKey && <DashboardChat key={oweChatKey} oweItemKey={oweChatKey} open={chatOpen} onClose={() => setChatOpen(false)}
+        onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />}
       {feedback && <WorkFeedbackSheet context={feedback} onChange={() => setFeedbackRevision(version => version + 1)}
         onClose={() => setFeedback(current => current === feedback ? null : current)}/>}
       {/* Desktop entry point; on phones the action bar opens its own. */}

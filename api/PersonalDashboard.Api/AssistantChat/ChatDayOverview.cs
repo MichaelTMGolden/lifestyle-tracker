@@ -27,6 +27,8 @@ internal static class ChatDayOverview
             work.Day, work.RefreshedAt, work.WorkRefreshedAt, stale = work.Day != dublinDay,
             firstWorkBlock = WorkItem(work.First),
             youOwe = Limit(YouOwe(work), 14, "workBrief.youOwe").Select(WorkItem).ToArray(),
+            openWorkPromises = Limit(work.Promises, 16, "workBrief.openWorkPromises")
+                .Select(p => new { title = Clip(p.Title), fromItem = Clip(p.SourceTitle), p.CreatedAt }).ToArray(),
             waitingOn = Limit(work.Waiting, 10, "workBrief.waitingOn").Select(WorkItem).ToArray(),
             verifiedSlackFollowUps = Limit(work.VerifiedSlackFollowUps, 12, "workBrief.verifiedSlackFollowUps").ToArray(),
             inProgress = Limit(work.InProgress, 18, "workBrief.inProgress").Select(WorkItem).ToArray(),

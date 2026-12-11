@@ -11,9 +11,9 @@ internal static class ChatWorkItems
     internal const string Name = "find_work_brief_items";
     private const int PageSize = 20;
     internal static readonly object Definition = ChatActions.Tool(Name,
-        "Search the saved work brief for a person, ticket, handoff or action. The answered list contains verified Slack follow-ups with dates and source links. Use nextOffset for another page.",
+        "Search the saved work brief for a person, ticket, handoff or action. The promises list contains work promises explicitly tracked by the owner that are still open. The answered list contains verified Slack follow-ups with dates and source links. Use nextOffset for another page.",
         new {
-            section = new { type = "string", @enum = new[] { "all", "first", "owe", "waiting", "in_progress", "finished", "answered" } },
+            section = new { type = "string", @enum = new[] { "all", "first", "owe", "waiting", "in_progress", "finished", "answered", "promises" } },
             query = new { type = new[] { "string", "null" }, description = "A requester, topic, date, ticket key, or null for all. In answered, words can span the name and question." },
             offset = new { type = new[] { "integer", "null" }, description = "Zero or the offset of a later page." }
         }, "section", "query", "offset");
@@ -31,7 +31,7 @@ internal static class ChatWorkItems
             throw new JsonException();
         var section = sectionValue.GetString();
         var query = queryValue.GetString()?.Trim() ?? "";
-        if (section is not ("all" or "first" or "owe" or "waiting" or "in_progress" or "finished" or "answered") || query.Length > 160)
+        if (section is not ("all" or "first" or "owe" or "waiting" or "in_progress" or "finished" or "answered" or "promises") || query.Length > 160)
             throw new JsonException();
         var brief = section == "answered" ? (await DailyBriefRefresh.ReadSnapshotAsync(db, ct))?.Brief
             : await WorkBriefEndpoints.ReadLatestAsync(db, clients, config, ct, TimeSpan.FromSeconds(12));
@@ -48,6 +48,9 @@ internal static class ChatWorkItems
             item.TrackerReferences.Any(Includes);
         var hits = sections.Where(s => section == "all" || s.Name == section)
             .SelectMany(s => s.Items.Where(Matches).Select(item => new { section = s.Name, item = ChatDayOverview.WorkItem(item) })).ToList();
+        if (section is "promises" or "all")
+            hits.AddRange(brief.Promises.Where(p => Includes(p.Title) || Includes(p.SourceTitle))
+                .Select(p => new { section = "promises", item = (object?)p }));
         if (section is "answered" or "all")
             hits.AddRange(FindAnswered(brief.VerifiedSlackFollowUps, answeredQuestion ?? query, rankCandidates: answeredQuestion != null)
                 .Select(r => new { section = "answered", item = (object?)r }));

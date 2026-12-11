@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Domain;
 using PersonalDashboard.Api.Integrations;
@@ -33,6 +34,16 @@ internal sealed class WorkQuestionInbox
     private WorkQuestionInbox(DateTimeOffset now, HashSet<string> doneKeys) { Now = now; done = doneKeys; }
 
     private static string StorageKey(string provider) => "daily-brief.questions.v1." + provider.ToLowerInvariant();
+
+    internal static async Task<VerifiedSlackFollowUp?> FindReplyAsync(string key, AppDbContext db, CancellationToken ct)
+    {
+        var value = await db.AppSecrets.AsNoTracking().Where(s => s.Key == StorageKey("Slack"))
+            .Select(s => s.Value).SingleOrDefaultAsync(ct);
+        if (value == null) return null;
+        var state = JsonSerializer.Deserialize<ProviderState>(SecretCrypto.Decrypt(value)
+            ?? throw new InvalidOperationException("The saved Slack question inbox could not be read."));
+        return state?.Replies.GetValueOrDefault(key);
+    }
 
     internal static async Task<WorkQuestionInbox> LoadAsync(AppDbContext db, DateTimeOffset now, CancellationToken ct)
     {
@@ -242,5 +253,6 @@ internal sealed class WorkQuestionInbox
         var row = await db.AppSecrets.FindAsync([StorageKey(source)], ct);
         if (row != null) db.AppSecrets.Remove(row);
         await WorkQuestionCompletion.ClearAsync(db, source, ct);
+        await WorkOweItems.ClearAsync(source, db, ct);
     }
 }

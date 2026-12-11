@@ -13,6 +13,15 @@ export type BriefItem = {
   isTrackedQuestion?: boolean; askedAt?: string | null
   agentLog?: { agent: string; ticket: string | null; at: string; note?: string | null; actor?: string | null } | null
 }
+export type WorkPromise = {
+  id: string; itemKey: string; title: string; sourceTitle: string; createdAt: string; completedAt: string | null
+}
+export type OweDetail = {
+  key: string; title: string; reason: string; sources: BriefItem['sources']
+  requestedBy: string | null; askedAt: string | null; briefCheckedAt: string | null; checkNote: string | null
+  status: 'open' | 'handled' | 'answered' | 'off_brief'; reply: { at: string; url: string } | null
+  promises: WorkPromise[]
+}
 export type PersonalBrief = {
   calendar: { title: string; startsAt: string; endsAt: string; allDay: boolean }[]
   todos: { title: string; date: string; kind: 'due' | 'planned' | 'checklist' }[]
@@ -32,7 +41,7 @@ export type WorkBrief = {
   refreshedAt?: string | null; workRefreshedAt?: string | null
   workCalendar?: BriefWorkCalendar | null
   questionScan?: Record<string, number> | null
-  agentFinished?: BriefItem[]; agentLogRevision?: number
+  agentFinished?: BriefItem[]; agentLogRevision?: number; promises?: WorkPromise[]
 }
 export type WorkFeedback = {
   id: number
@@ -51,6 +60,8 @@ const workWrite = { ...workRead, headers: { 'X-Work-Brief': '1' } }
 export const workSetupKey = ['work-brief-setup'] as const
 export const workFeedbackKey = ['work-brief-feedback'] as const
 export const workResultKey = ['work-brief-result'] as const
+export const oweDetailKey = (key: string) => ['work-brief-owe-detail', key] as const
+const owePath = (key: string) => base + '/owe/' + encodeURIComponent(key)
 export const workBriefApi = {
   async setup() {
     const [connections, status] = await Promise.all([
@@ -65,6 +76,11 @@ export const workBriefApi = {
   agentLogRevision: (signal?: AbortSignal) => get<number>(base + '/agent-log/revision', { ...workRead, signal }),
   generate: () => send<WorkBrief>('POST', base + '/generate', undefined, workWrite),
   markItemDone: (key: string) => send<void>('POST', base + '/items/' + encodeURIComponent(key) + '/done', undefined, workWrite),
+  oweDetail: (key: string, signal?: AbortSignal) => get<OweDetail>(owePath(key), { ...workRead, signal }),
+  markHandled: (key: string) => send<void>('POST', owePath(key) + '/handled', undefined, workWrite),
+  trackPromise: (key: string, title: string, requestId: string) =>
+    send<WorkPromise>('POST', owePath(key) + '/promises', { title, requestId }, workWrite),
+  finishPromise: (id: string) => send<void>('POST', base + '/promises/' + encodeURIComponent(id) + '/done', undefined, workWrite),
   undoItemDone: (key: string) => send<void>('DELETE', base + '/items/' + encodeURIComponent(key) + '/done', undefined, workWrite),
   feedback: () => get<WorkFeedback[]>(base + '/feedback', workRead),
   saveFeedback: (id: number | null, input: FeedbackInput) => id == null

@@ -21,6 +21,11 @@ public static class WorkBriefEndpoints
         brief.MapPost("/generate", Generate);
         brief.MapPost("/questions/{key}/done", WorkQuestionCompletion.MarkDoneAsync);
         brief.MapPost("/items/{key}/done", WorkQuestionCompletion.MarkItemDoneAsync);
+        brief.MapGet("/owe/{key}", async (string key, AppDbContext db, IHttpClientFactory clients, IConfiguration config, CancellationToken ct) =>
+            await WorkOweItems.ReadAsync(key, db, ct, clients, config) is { } detail ? Results.Ok(detail) : WorkOweItems.Missing());
+        brief.MapPost("/owe/{key}/handled", WorkOweItems.HandleAsync);
+        brief.MapPost("/owe/{key}/promises", WorkOweItems.TrackAsync);
+        brief.MapPost("/promises/{id}/done", WorkOweItems.CompletePromiseAsync);
         brief.MapDelete("/items/{key}/done", WorkQuestionCompletion.UndoAsync);
         brief.MapGet("/agent-log/revision", async (AppDbContext db, CancellationToken ct) =>
             Results.Ok(await AgentLogStore.RevisionAsync(db, ct)));
@@ -54,8 +59,13 @@ public static class WorkBriefEndpoints
         return await VisibleAsync(result, db, ct);
     }
 
-    private static async Task<WorkBriefResult?> VisibleAsync(WorkBriefResult? brief, AppDbContext db, CancellationToken ct) =>
-        await WorkQuestionCompletion.FilterAsync(await AgentBriefOverlay.ReadAsync(brief, db, ct), db, ct);
+    private static async Task<WorkBriefResult?> VisibleAsync(WorkBriefResult? brief, AppDbContext db, CancellationToken ct)
+    {
+        var visible = await WorkQuestionCompletion.FilterAsync(await AgentBriefOverlay.ReadAsync(brief, db, ct), db, ct);
+        var promises = await WorkOweItems.OpenPromisesAsync(db, ct);
+        if (visible == null && promises.Count == 0) return null;
+        return (visible ?? new WorkBriefResult(WorkBriefGenerator.Today, null, [], [], [])) with { Promises = promises };
+    }
 
     private static async Task<IResult> Generate(DailyBriefRefresh refresh, AppDbContext db, CancellationToken ct)
     {
