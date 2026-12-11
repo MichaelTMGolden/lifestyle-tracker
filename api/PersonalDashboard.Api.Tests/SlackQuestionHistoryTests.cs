@@ -332,6 +332,46 @@ public sealed class SlackQuestionHistoryTests
         Assert.Equal(restoreSource ? 1 : 0, reviews);
     }
 
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public async Task One_direct_reply_cannot_also_close_an_older_request_from_another_person(
+        bool directWatch, bool witnessedOtherQuestion, bool reservedInEarlierRefresh)
+    {
+        const string olderAsk = "<@UOWNER> Could you send comments on the archive draft?";
+        const string newerAsk = "Do you want to send your comments <@UOWNER> versus joining?";
+        const string answer = "Yes will add my comments directly and please add me to a call tomorrow if required.";
+        var newerAt = Asked + 3 * 86400;
+        var responseAt = newerAt + 5;
+        var older = new QuestionWatch("older", new("Slack", "TTEST:CWORK:", Ts(Asked), Asked), RequestedBy: "Ana");
+        var newer = new QuestionWatch("newer", new("Slack", "TTEST:CWORK:", Ts(newerAt), newerAt), RequestedBy: "UNEW");
+        var newerMessage = new { ts = Ts(newerAt), text = newerAsk, user_id = "UNEW" };
+        var ownerMessage = new { ts = Ts(responseAt), text = answer, user_id = "UOWNER" };
+        var legacy = JsonSerializer.Serialize(new { Version = 2, Account = "TTEST:UOWNER", Lower = (long)Asked,
+            Upper = Now.AddDays(-7).ToUnixTimeSeconds(), Dms = new { Before = 0, Done = true }, Mentions = new { Before = 0, Done = true },
+            Checks = new Dictionary<string, object> { [older.Key] = new { After = 0, Through = 0, Position = (string?)null,
+                Touched = Now.ToUnixTimeSeconds(), Reply = new QuestionPointer("Slack", "TTEST:CWORK:", Ts(responseAt), responseAt) } } });
+        using var http = Client(body => {
+            var query = body.Str("query");
+            if (query.StartsWith("<@") && query.Contains(" in:"))
+                return body.GetProperty("after").GetInt64() == (long)Asked - 1
+                    ? Results([Hit("CWORK", Asked, olderAsk)])
+                    : Results([Hit("CWORK", newerAt, newerAsk, "UNEW", context: new { after = new[] { ownerMessage } })]);
+            if (query.StartsWith("from:")) return Results([Hit("CWORK", responseAt, answer, "UOWNER", context:
+                witnessedOtherQuestion ? new { before = new[] { newerMessage } } : null)]);
+            return Results([]);
+        }, _ => throw new Exception("A reply tied to another person must never be offered to the model for this question."));
+        var path = $"/archives/CWORK/p{Ts(responseAt).Replace(".", "")}";
+        var tracking = Request(cursor: legacy, open: directWatch ? [older, newer] : [older]) with {
+            ReservedReplies = reservedInEarlierRefresh ? new() { [path] = newer.Key } : []
+        };
+        var result = await new WorkBriefSources(http, ReviewConfig).SlackQuestionsAsync("test", tracking, default);
+        Assert.DoesNotContain(older.Key, result.AnsweredKeys);
+        if (directWatch) Assert.Equal(responseAt, result.ReplyPointers[newer.Key].AskedAt);
+        else Assert.Empty(result.ReplyPointers);
+    }
+
     private static readonly IConfiguration ReviewConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
         ["WORK_SLACK_TEAM_ID"] = "TTEST", ["WORK_SLACK_USER_ID"] = "UOWNER", ["OPENAI_API_KEY"] = "test"
     }).Build();

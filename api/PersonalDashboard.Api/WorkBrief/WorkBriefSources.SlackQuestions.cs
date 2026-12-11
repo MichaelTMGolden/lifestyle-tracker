@@ -7,7 +7,26 @@ namespace PersonalDashboard.Api.WorkBrief;
 
 internal sealed partial class WorkBriefSources
 {
-    private const int SlackReplyVersion = 2;
+    private const int SlackReplyVersion = 3;
+    private readonly Dictionary<string, string> slackReplyOwners = [];
+    private static string SlackReplyPath(QuestionPointer p) =>
+        $"/archives/{p.ConversationId.Split(':')[1]}/p{p.AskedAt.ToString("0.000000", CultureInfo.InvariantCulture).Replace(".", "")}";
+
+    private bool AvailableSlackReply(string key, QuestionPointer reply) =>
+        !slackReplyOwners.TryGetValue(SlackReplyPath(reply), out var owner) || owner == key;
+
+    private bool ClaimSlackReply(string key, QuestionPointer reply)
+    {
+        if (!AvailableSlackReply(key, reply)) return false;
+        slackReplyOwners[SlackReplyPath(reply)] = key;
+        return true;
+    }
+
+    // Search context can place the last question and a return to a different topic
+    // days later next to one another. Keep a clear callback eligible for comparison.
+    private static bool AnchorsSlackReply(string ask, string answer, decimal elapsed) =>
+        SlackFollowUpMatcher.Decide(ask, answer, true, false) || elapsed <= 3600 &&
+        !Regex.IsMatch(answer, @"\b(?:circl(?:e|ing) back|follow(?:ing)? up|getting back|regarding|back to)\b", RegexOptions.IgnoreCase);
     private sealed record SlackPosition(long Before, bool Done = false, string? Page = null, decimal ReviewAt = 0);
     // A reply scan may span several refreshes in an active channel. Per-message checkpoints
     // contain only time bounds, opaque pagination, and whether a previous page proved a reply.
@@ -92,9 +111,13 @@ internal sealed partial class WorkBriefSources
         SlackSweep? saved = null;
         if (!string.IsNullOrEmpty(request.Cursor))
             try { saved = JsonSerializer.Deserialize<SlackSweep>(request.Cursor); } catch (JsonException) { }
-        // The previous scan searched only threaded replies in public/private channels. Its
-        // high-water marks cannot prove that a later ordinary channel message was checked.
+        // Prior checkpoints could associate the same reply with two questions. Recheck
+        // open watches from source rather than carrying those claims forward.
         if (saved?.Account != account || saved.Version != SlackReplyVersion || saved.Dms is null || saved.Mentions is null) saved = null;
+        slackReplyOwners.Clear();
+        foreach (var claim in request.ReservedReplies) slackReplyOwners[claim.Key] = claim.Value;
+        foreach (var (key, scan) in saved?.Checks ?? [])
+            if (scan.Reply != null) slackReplyOwners.TryAdd(SlackReplyPath(scan.Reply), key);
         var sweep = saved;
         if (sweep is null || sweep.Dms.Done && sweep.Mentions.Done)
         {
@@ -105,12 +128,13 @@ internal sealed partial class WorkBriefSources
         var discoveries = new List<(SlackHit Hit, bool Mentions)>();
         var answers = new Dictionary<string, QuestionPointer>();
         var commitments = new Dictionary<string, BriefEvidence>();
-        void Witness(string key, QuestionPointer pointer, string text, string link)
+        bool Witness(string key, QuestionPointer pointer, string text, string link)
         {
+            if (!ClaimSlackReply(key, pointer)) return false;
             answers[key] = pointer;
-            if (pointer.AskedAt < cutoff || !DirectRequestEvidence.IsCommitment(text)) return;
-            var evidence = SlackPromiseEvidence(pointer, text, link);
-            if (evidence != null) commitments.TryAdd(evidence.Key, evidence);
+            if (pointer.AskedAt >= cutoff && DirectRequestEvidence.IsCommitment(text) && SlackPromiseEvidence(pointer, text, link) is { } evidence)
+                commitments.TryAdd(evidence.Key, evidence);
+            return true;
         }
         var selectedChannels = new HashSet<string>();
         int? scanned = null;
@@ -131,11 +155,7 @@ internal sealed partial class WorkBriefSources
                         hit.Hit.Pointer is not { } pointer || !DirectWorkActions.IsIncomingRequest(hit.Hit.Text) ||
                         DirectWorkActions.IsExcludedTask("", hit.Hit.Text)) continue;
                     var owner = MatchingOwnerInContext(hit, hit.Hit);
-                    if (owner?.SlackReplyPointer is { } reply)
-                    {
-                        Witness(hit.Hit.Key, reply, owner.Text, hit.Target);
-                        continue;
-                    }
+                    if (owner?.SlackReplyPointer is { } reply && Witness(hit.Hit.Key, reply, owner.Text, hit.Target)) continue;
                     var room = pointer.ConversationId.Split(':')[1];
                     if (!selectedChannels.Contains(room) && !channels.Contains(room) && channels.Count >= 2 &&
                         (long)hit.Hit.Time + 1 < position.Before)
@@ -202,7 +222,11 @@ internal sealed partial class WorkBriefSources
                 w.Pointer.ConversationId.StartsWith(team + ":", StringComparison.Ordinal)).ToList();
         var verified = new HashSet<string>();
         foreach (var watch in watched)
-            if (checks.GetValueOrDefault(watch.Key)?.Reply is { } priorReply) answers[watch.Key] = priorReply;
+            if (checks.GetValueOrDefault(watch.Key)?.Reply is { } priorReply)
+            {
+                if (ClaimSlackReply(watch.Key, priorReply)) answers[watch.Key] = priorReply;
+                else checks.Remove(watch.Key);
+            }
         var pending = watched.Where(w => !answers.ContainsKey(w.Key)).OrderBy(w => checks.GetValueOrDefault(w.Key)?.Touched ?? 0);
         int searches = 0;
         bool checkedNewer = false;
@@ -239,9 +263,8 @@ internal sealed partial class WorkBriefSources
                 retry = false;
                 foreach (var watch in watches)
                 {
-                    if (result.Answers.TryGetValue(watch.Key, out var match))
+                    if (result.Answers.TryGetValue(watch.Key, out var match) && Witness(watch.Key, match.Pointer, match.Text, match.Link))
                     {
-                        Witness(watch.Key, match.Pointer, match.Text, match.Link);
                         checks[watch.Key] = new(0, 0, null, now, match.Pointer);
                         continue;
                     }
@@ -289,6 +312,7 @@ internal sealed partial class WorkBriefSources
             evidence.Add(BriefEvidence.Create("Slack", hit.Target, $"{FormatTime((long)ask.Time)} · {ask.Actor}: {ask.Text}", link)
                 with { DirectStatements = [statement], Conversation = ConversationFacts([ask], true) });
         }
+        foreach (var (key, pointer) in answers) checks[key] = new(0, 0, null, now, pointer);
         return new(evidence, [.. answers.Keys], JsonSerializer.Serialize(sweep with { Dms = dms, Mentions = mentions, Checks = checks }), [.. warnings]) {
             Scanned = scanned, ReplyPointers = answers, FollowUpCommitments = [.. commitments.Values]
         };
@@ -371,11 +395,20 @@ internal sealed partial class WorkBriefSources
                     (l.Str("thread_ts").Length == 0 || ParseSlackTime(l.Str("thread_ts")) == thread) &&
                     ParseSlackTime(l.Str("ts")) is > 0 and var t && t < time)
                     .OrderByDescending(l => ParseSlackTime(l.Str("ts"))).ToArray() : [];
+            var preceding = before.FirstOrDefault();
+            var previousText = preceding.Str("text");
+            var directed = channel.StartsWith('D') || previousText.Contains($"<@{user}>", StringComparison.Ordinal) ||
+                previousText.Contains($"<@{user}|", StringComparison.Ordinal);
+            var adjacentAskTime = directed && preceding.Str("user_id") is { Length: > 0 } previousUser && previousUser != user &&
+                DirectWorkActions.IsIncomingRequest(Regex.Replace(previousText, @"<@[^>]+>", " ").Trim()) &&
+                AnchorsSlackReply(previousText, text, time - ParseSlackTime(preceding.Str("ts")))
+                ? ParseSlackTime(preceding.Str("ts")) : 0;
             // Competing questions can be on different pagination checkpoints. Judge all the
             // plausible asks for one reply together, then only advance the active watches.
             foreach (var watch in roomWatches)
             {
-                if (watch.Pointer.AskedAt >= time) continue;
+                if (watch.Pointer.AskedAt >= time || !AvailableSlackReply(watch.Key, pointer) ||
+                    adjacentAskTime > 0 && adjacentAskTime != watch.Pointer.AskedAt) continue;
                 var askTime = watch.Pointer.AskedAt;
                 var anchor = ParseSlackTime(watch.Pointer.ConversationId.Split(':')[2]);
                 if (thread > 0 && thread != (anchor > 0 ? anchor : askTime)) continue;

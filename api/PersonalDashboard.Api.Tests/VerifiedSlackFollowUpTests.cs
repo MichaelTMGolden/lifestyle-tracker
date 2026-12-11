@@ -1,5 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 using PersonalDashboard.Api.Data;
+using PersonalDashboard.Api.Domain;
+using PersonalDashboard.Api.Integrations;
 using PersonalDashboard.Api.WorkBrief;
 using Xunit;
 
@@ -41,6 +44,38 @@ public sealed class VerifiedSlackFollowUpTests
         Assert.Equal(Answer.AskedOn, result.RepliedAt);
         var afterExpiry = await WorkQuestionInbox.LoadAsync(db, now.AddDays(92), default);
         Assert.Empty(afterExpiry.Apply(Brief(now.AddDays(92))).VerifiedSlackFollowUps);
+    }
+
+    [Fact]
+    public async Task Legacy_duplicate_reply_is_rechecked_then_reserved_only_for_its_verified_question()
+    {
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var now = Answer.AskedOn.AddHours(1);
+        var entry = new WorkQuestionInbox.Entry(Question, Ask, Ask.AskedOn);
+        var correct = VerifiedSlackFollowUp.From(entry, Answer)!;
+        var other = correct with { Question = "Send a draft to Pat", RequestedBy = "Pat",
+            QuestionUrl = QuestionUrl.Replace("1799010000100000", "1799009999123456") + "?thread_ts=1799009998.000001&cid=CROOM",
+            AskedAt = DateTimeOffset.FromUnixTimeMilliseconds(1799009999123) };
+        var legacy = new WorkQuestionInbox.ProviderState {
+            Answered = new() { [Question.Key] = now, ["draft"] = now },
+            Replies = new() { [Question.Key] = correct, ["draft"] = other }
+        };
+        db.AppSecrets.Add(new AppSecret { Key = "daily-brief.questions.v1.slack", Value = SecretCrypto.Encrypt(JsonSerializer.Serialize(legacy)) });
+        await db.SaveChangesAsync();
+        var inbox = await WorkQuestionInbox.LoadAsync(db, now, default);
+        var restored = inbox.Request("Slack", "TTEST");
+        Assert.Equal(2, restored.Open.Count);
+        Assert.Empty(restored.ReservedReplies);
+        Assert.Equal("TTEST:CROOM:1799009998.000001", restored.Open.Single(w => w.Key == "draft").Pointer.ConversationId);
+        Assert.Empty(inbox.Apply(Brief(now)).VerifiedSlackFollowUps);
+        inbox.Received("Slack", restored, new([], [Question.Key], null, []) { ReplyPointers = new() { [Question.Key] = Answer } });
+        var recheck = inbox.Request("Slack", "TTEST");
+        Assert.Equal(Question.Key, Assert.Single(recheck.ReservedReplies).Value);
+        // A later search cannot re-use the matched message to retire the older request.
+        inbox.Received("Slack", recheck, new([], ["draft"], null, []) { ReplyPointers = new() { ["draft"] = Answer } });
+        var saved = inbox.Apply(Brief(now));
+        Assert.Equal("draft", saved.First?.Key);
+        Assert.Equal(correct.QuestionUrl, Assert.Single(saved.VerifiedSlackFollowUps).QuestionUrl);
     }
 
     [Fact]

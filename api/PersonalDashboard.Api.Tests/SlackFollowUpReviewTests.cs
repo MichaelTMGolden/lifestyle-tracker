@@ -18,6 +18,44 @@ public class SlackFollowUpReviewTests
     private static object Decision(bool answered, string askQuote = "", string replyQuote = "") => new { answered, askQuote, replyQuote };
 
     [Fact]
+    public async Task A_negative_with_explanatory_quotes_cannot_close_a_question_or_discard_other_matches()
+    {
+        using var model = new Model(_ => new {
+            p1 = Decision(true, "export layout", "landscape mockup"),
+            p2 = Decision(false, "Who", "the meeting")
+        });
+        using var client = new HttpClient(model);
+        var matches = await SlackFollowUpReview.MatchAsync(client, Config, [
+            Pair(), new("another", "Who chairs the meeting?", "I have prepared the meeting agenda.", false, true)], default);
+        Assert.Equal("private-source-id", Assert.Single(matches));
+        Assert.Equal(1, model.Calls);
+    }
+
+    [Fact]
+    public async Task A_bad_quote_rechecks_only_its_reply_and_all_its_competing_questions()
+    {
+        int calls = 0;
+        using var model = new Model(payload => {
+            var input = JsonNode.Parse(payload["messages"]![1]!["content"]!.GetValue<string>())!.AsArray();
+            if (++calls == 1)
+            {
+                Assert.Equal(3, input.Count);
+                return new { p1 = Decision(true, "layout", "invented proof"), p2 = Decision(false),
+                    p3 = Decision(true, "review meeting", "Thursday at ten") };
+            }
+            Assert.Equal(2, input.Count);
+            Assert.All(input, p => Assert.Equal(Reply, p!["laterOwnerMessage"]!.GetValue<string>()));
+            return (object)new { p1 = Decision(true, "export layout", "landscape mockup"), p2 = Decision(false) };
+        });
+        using var client = new HttpClient(model);
+        var matches = await SlackFollowUpReview.MatchAsync(client, Config, [
+            Pair(), new("competing", "Who will draw the landscape mockup?", Reply, false, false),
+            new("meeting", "When is the review meeting?", "The review meeting is Thursday at ten.", false, false)], default);
+        Assert.Equal(2, calls);
+        Assert.True(matches.SetEquals(["private-source-id", "meeting"]));
+    }
+
+    [Fact]
     public async Task Verifies_a_delayed_specific_reply_and_requires_individual_evidence_for_other_questions()
     {
         using var model = new Model(_ => new {
@@ -102,6 +140,7 @@ public class SlackFollowUpReviewTests
             Calls++;
             var body = JsonNode.Parse(await req.Content!.ReadAsStringAsync(ct))!;
             Assert.Equal("existing-dashboard-model", body["model"]!.GetValue<string>());
+            Assert.InRange(body["max_completion_tokens"]!.GetValue<int>(), 2200, 6000);
             Assert.False(body["store"]!.GetValue<bool>());
             Assert.DoesNotContain("private-source-id", body.ToString());
             if (mode == "unavailable") return new(HttpStatusCode.ServiceUnavailable);

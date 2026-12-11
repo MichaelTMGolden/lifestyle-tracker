@@ -63,13 +63,14 @@ public sealed class AssistantChatService(IHttpClientFactory clients, IConfigurat
             // that would merely select it; contextual follow-ups still go through normal routing.
             var nextActivity = messages.Count == 1 && string.Equals(messages[0].Content.Trim().TrimEnd('?', '.', '!').TrimEnd(),
                 "what should I do next", StringComparison.OrdinalIgnoreCase);
-            var answer = nextActivity ? null : await CompleteAsync(client, turns, allowTools: true, ct);
+            var answeredLookup = ChatWorkItems.IsAnsweredLookup(messages[^1].Content);
+            var answer = nextActivity || answeredLookup ? null : await CompleteAsync(client, turns, allowTools: true, ct);
             var notices = new List<string>();
             if (answer == null || answer.FinishReason == "tool_calls")
             {
-                ToolCall[] calls = answer == null
-                    ? [new("next_activity", "function", new(NextActivityTool, "{}"))]
-                    : ValidateToolCalls(answer.Message.ToolCalls);
+                ToolCall[] calls = answer != null ? ValidateToolCalls(answer.Message.ToolCalls)
+                    : answeredLookup ? [new("verified_replies", "function", new(ChatWorkItems.Name, """{"section":"answered","query":null,"offset":0}"""))]
+                    : [new("next_activity", "function", new(NextActivityTool, "{}"))];
                 if (calls.Any(call => ChatActions.Supports(call.Function.Name)))
                 {
                     // A preview represents one explicit request. Never combine it with retrieved text.
@@ -83,7 +84,7 @@ public sealed class AssistantChatService(IHttpClientFactory clients, IConfigurat
                 turns.Add(new { role = "assistant", tool_calls = calls });
                 foreach (var call in calls)
                 {
-                    var result = await ReadDashboardAsync(call, client, clock, ct);
+                    var result = await ReadDashboardAsync(call, client, clock, ct, answeredLookup ? messages[^1].Content : null);
                     if (result.Notice != null && !notices.Contains(result.Notice)) notices.Add(result.Notice);
                     turns.Add(new { role = "tool", tool_call_id = call.Id, content = result.Content });
                 }
@@ -157,12 +158,12 @@ public sealed class AssistantChatService(IHttpClientFactory clients, IConfigurat
     }
 
     private async Task<(string Content, string? Notice)> ReadDashboardAsync(
-        ToolCall call, HttpClient client, ClientClock clock, CancellationToken ct)
+        ToolCall call, HttpClient client, ClientClock clock, CancellationToken ct, string? answeredQuestion)
     {
         var args = ParseArguments(call);
         if (call.Function.Name == ChatWorkItems.Name)
         {
-            var matches = await ChatWorkItems.ReadAsync(db, clients, config, args, ct);
+            var matches = await ChatWorkItems.ReadAsync(db, clients, config, args, ct, answeredQuestion);
             return (JsonSerializer.Serialize(matches, JsonSerializerOptions.Web), null);
         }
         if (call.Function.Name == ChatDashboardArea.ToolName)
@@ -319,6 +320,9 @@ public sealed class AssistantChatService(IHttpClientFactory clients, IConfigurat
         get_day_overview. Use its verifiedSlackFollowUps when asked what the owner followed up on.
         For a particular person or older question, search find_work_brief_items with section "answered".
         Name the question and when they replied, and include the saved Slack reply link if helpful.
+        Returned answered records can be nearby search candidates. Compare the requester, actual question and dates
+        to what the person asked. A matching record with a replyUrl is positive evidence even if earlier chat turns
+        failed to find it. For a requested source use that exact replyUrl; do not claim access to the reply's text.
         These records cover questions tracked by the brief. If no match is saved, say what the brief could verify.
         A matched reply establishes that they answered. Claim a promised deliverable was finished only with separate completion evidence.
         Report the saved priority when requested, with its freshness; distinguish owner

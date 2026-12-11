@@ -25,6 +25,23 @@ public class WorkQuestionClassifierTests
     }
 
     [Fact]
+    public async Task Rechecks_only_unverified_rows_and_preserves_input_order_and_sources()
+    {
+        int calls = 0;
+        using var handler = new Model((keys, decisions) => {
+            calls++;
+            if (calls == 1) decisions["q1"] = new { kind = "reply", title = "Reply about the design", reason = Question, anchor = Question };
+            else Assert.Equal(new[] { "q1" }, keys);
+        });
+        using var client = new HttpClient(handler);
+        var sources = new[] { Source(31), Source(32) };
+        var items = await WorkQuestionClassifier.ClassifyAsync(client, Config, sources, [], Day, default);
+        Assert.Equal(2, calls);
+        Assert.Equal(new[] { "ask31", "ask32" }, items.Select(i => i.Key));
+        Assert.Equal(sources.Select(s => s.Link), items.Select(i => Assert.Single(i.Sources)));
+    }
+
+    [Fact]
     public async Task More_than_ten_candidates_have_individual_required_decisions_and_no_model_supplied_source()
     {
         var evidence = Enumerable.Range(1, 13).Select(i => Source(i)).ToArray();
@@ -84,6 +101,7 @@ public class WorkQuestionClassifierTests
             var schema = payload["response_format"]!["json_schema"]!["schema"]!;
             var ids = schema["required"]!.AsArray().Select(s => s!.GetValue<string>()).ToArray();
             Assert.Equal(ids.Length, schema["properties"]!.AsObject().Count);
+            Assert.InRange(payload["max_completion_tokens"]!.GetValue<int>(), 2000 + ids.Length * 200, 20000);
             var user = payload["messages"]![1]!["content"]!.GetValue<string>();
             Assert.DoesNotContain("https://mail.google.com", user);
             Assert.DoesNotContain("thread1", user);
