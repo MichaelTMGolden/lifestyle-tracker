@@ -115,17 +115,35 @@ internal sealed partial class WorkTrackerLookup
         var scope = projects.Order(StringComparer.Ordinal).Take(MaxDiscoveryScopes).ToHashSet(StringComparer.Ordinal);
         if (projects.Count > MaxDiscoveryScopes)
             result.Warnings.Add($"Jira discovery covered the first {MaxDiscoveryScopes} configured projects.");
-        var jql = $"assignee = currentUser() AND project in ({string.Join(',', scope.Select(p => $"\"{p}\""))}) AND statusCategory != Done ORDER BY updated DESC";
-        var query = $"search/jql?jql={Uri.EscapeDataString(jql)}&fields=summary,status&maxResults={DiscoveryLimit}";
+        // A busy backlog must not crowd older, still-active assignments out of the brief.
+        var active = ReadJiraCategoryAsync(scope, "In Progress", "active", 50, budget, caller);
+        var todo = ReadJiraCategoryAsync(scope, "To Do", "open", DiscoveryLimit, budget, caller);
+        foreach (var category in await Task.WhenAll(active, todo))
+        {
+            result.Read |= category.Read;
+            result.Items.AddRange(category.Items);
+            result.Warnings.UnionWith(category.Warnings);
+        }
+        return result;
+    }
+
+    private async Task<Listing> ReadJiraCategoryAsync(HashSet<string> scope, string category, string expectedState,
+        int limit, CancellationToken budget, CancellationToken caller)
+    {
+        var result = new Listing();
+        var jql = $"assignee = currentUser() AND project in ({string.Join(',', scope.Select(p => $"\"{p}\""))}) AND statusCategory = \"{category}\" ORDER BY updated DESC";
+        var query = $"search/jql?jql={Uri.EscapeDataString(jql)}&fields=summary,status";
+        var capped = $"Showing the {limit} most recently updated assigned Jira tickets in {category}. More matched this search.";
         var seenTokens = new HashSet<string>();
         var seenKeys = new HashSet<string>();
         string token = "";
         try
         {
             // Jira may return a short page even though more results are available.
-            for (int page = 1; page <= 4; page++)
+            for (int page = 1; page <= limit; page++)
             {
-                using var request = JiraRequest(query + (token.Length == 0 ? "" : "&nextPageToken=" + Uri.EscapeDataString(token)));
+                var paging = token.Length == 0 ? "" : "&nextPageToken=" + Uri.EscapeDataString(token);
+                using var request = JiraRequest($"{query}&maxResults={limit - result.Items.Count}{paging}");
                 using var response = await FetchAsync(request, budget);
                 var root = response.RootElement;
                 foreach (var row in root.GetProperty("issues").EnumerateArray())
@@ -133,10 +151,10 @@ internal sealed partial class WorkTrackerLookup
                     string key = row.Str("key").ToUpperInvariant();
                     if (!Regex.IsMatch(key, "^" + KeyPattern + "$") || !scope.Contains(key[..key.LastIndexOf('-')]) || !seenKeys.Add(key)) continue;
                     var item = ParseJiraItem(key, row);
-                    if (item.State == "done") continue;
-                    if (result.Items.Count >= DiscoveryLimit)
+                    if (item.State != expectedState) continue;
+                    if (result.Items.Count >= limit)
                     {
-                        result.Warnings.Add($"Jira shows up to {DiscoveryLimit} recently updated assigned tickets.");
+                        result.Warnings.Add(capped);
                         break;
                     }
                     result.Items.Add(item with { Link = item.Link with { Label = item.Link.Label + " · Assigned to you" } });
@@ -145,16 +163,21 @@ internal sealed partial class WorkTrackerLookup
                 token = root.Str("nextPageToken");
                 result.Read = true;
                 if (isLast == true || (token.Length == 0 && isLast == null)) break;
-                if (result.Items.Count == DiscoveryLimit || page == 4 || token.Length is 0 or > 4096 || !seenTokens.Add(token))
+                if (result.Items.Count == limit)
                 {
-                    result.Warnings.Add("Jira returned more assigned tickets than the brief could check.");
+                    result.Warnings.Add(capped);
+                    break;
+                }
+                if (page == limit || token.Length is 0 or > 4096 || !seenTokens.Add(token))
+                {
+                    result.Warnings.Add($"Jira returned a partial list of assigned tickets in {category} ({result.Items.Count} read).");
                     break;
                 }
             }
         }
         catch (Exception ex) when (WorkBriefSources.IsReadFailure(ex, caller))
         {
-            result.Warnings.Add("Jira could not finish checking your assigned tickets.");
+            result.Warnings.Add($"Jira could not finish checking assigned tickets in {category} ({result.Items.Count} read).");
         }
         return result;
     }

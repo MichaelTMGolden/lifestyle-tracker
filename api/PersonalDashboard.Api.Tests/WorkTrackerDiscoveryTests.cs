@@ -36,11 +36,17 @@ public class WorkTrackerDiscoveryTests
             string jql = query["jql"].ToString();
             Assert.Contains("assignee = currentUser()", jql);
             Assert.Contains("project in (\"DEV\")", jql);
-            Assert.Contains("statusCategory != Done", jql);
+            Assert.EndsWith("ORDER BY updated DESC", jql);
+            if (jql.Contains("statusCategory = \"In Progress\""))
+            {
+                Assert.Equal("50", query["maxResults"].ToString());
+                return Ok(new { issues = new[] { Jira("DEV-21", "indeterminate"), Jira("OUT-20", "indeterminate") }, isLast = true });
+            }
+            Assert.Contains("statusCategory = \"To Do\"", jql);
             if (!query.ContainsKey("nextPageToken"))
-                return Ok(new { issues = new[] { Jira("DEV-20", "new"), Jira("OUT-20", "new") }, nextPageToken = "next&only", isLast = false });
+                return Ok(new { issues = new[] { Jira("OUT-20", "new") }, nextPageToken = "next&only", isLast = false });
             Assert.Equal("next&only", query["nextPageToken"].ToString());
-            return Ok(new { issues = new[] { Jira("DEV-21", "indeterminate"), Jira("DEV-22", "done") }, isLast = true });
+            return Ok(new { issues = new[] { Jira("DEV-20", "new"), Jira("DEV-22", "done") }, isLast = true });
         });
 
         Assert.Empty(warnings);
@@ -74,7 +80,7 @@ public class WorkTrackerDiscoveryTests
     [Fact]
     public async Task Caps_work_and_explains_partial_searches()
     {
-        int jiraCalls = 0;
+        var pageSizes = new List<string>();
         var (items, warnings, sources) = await Run(req => {
             if (req.RequestUri!.Host == "api.github.com")
             {
@@ -82,17 +88,46 @@ public class WorkTrackerDiscoveryTests
                 return Ok(new { items = authored ? Enumerable.Range(1, 20).Select(i => GitHub(i)).ToArray() : [],
                     total_count = authored ? 105 : 0, incomplete_results = true });
             }
-            jiraCalls++;
-            return Ok(new { issues = Enumerable.Range(1, 20).Select(i => Jira($"DEV-{i}", "new")),
-                isLast = false, nextPageToken = "more" });
+            var query = QueryHelpers.ParseQuery(req.RequestUri.Query);
+            pageSizes.Add(query["maxResults"].ToString());
+            if (query["jql"].ToString().Contains("statusCategory = \"To Do\""))
+                return Ok(new { issues = Enumerable.Range(501, 20).Select(i => Jira($"DEV-{i}", "new")),
+                    isLast = false, nextPageToken = "newer-backlog" });
+            Assert.Contains("statusCategory = \"In Progress\"", query["jql"].ToString());
+            if (!query.ContainsKey("nextPageToken"))
+                return Ok(new { issues = Enumerable.Range(1, 25).Select(i => Jira($"DEV-{i}", "indeterminate")),
+                    isLast = false, nextPageToken = "older-active" });
+            Assert.Equal("older-active", query["nextPageToken"].ToString());
+            return Ok(new { issues = Enumerable.Range(26, 6).Select(i => Jira($"DEV-{i}", "indeterminate")), isLast = true });
         });
 
-        Assert.Equal(1, jiraCalls);
-        Assert.Equal(40, items.Count);
+        Assert.Equal(new[] { "20", "25", "50" }, pageSizes.Order().ToArray());
+        Assert.Equal(71, items.Count);
+        Assert.Equal(31, items.Count(i => i.State == "active" && i.Reference.StartsWith("DEV-")));
+        Assert.Contains(items, i => i.Reference == "DEV-31" && i.State == "active");
         Assert.Equal(2, sources.Count);
         Assert.Contains(warnings, w => w.Contains("partial"));
         Assert.Contains(warnings, w => w.Contains("20"));
-        Assert.Contains(warnings, w => w.Contains("Jira"));
+        Assert.Contains(warnings, w => w.Contains("20") && w.Contains("To Do"));
+        Assert.DoesNotContain(warnings, w => w.Contains("In Progress"));
+    }
+
+    [Fact]
+    public async Task Jira_reports_separate_active_cap_and_to_do_failure()
+    {
+        var config = Config();
+        config["WORK_GITHUB_TOKEN"] = "";
+        var (items, warnings, sources) = await Run(req => {
+            string jql = QueryHelpers.ParseQuery(req.RequestUri!.Query)["jql"].ToString();
+            return jql.Contains("statusCategory = \"In Progress\"")
+                ? Ok(new { issues = Enumerable.Range(1, 50).Select(i => Jira($"DEV-{i}", "indeterminate")),
+                    isLast = false, nextPageToken = "more-active" })
+                : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        }, config);
+        Assert.Equal(50, items.Count);
+        Assert.Contains(warnings, w => w.Contains("50") && w.Contains("In Progress"));
+        Assert.Contains(warnings, w => w.Contains("To Do") && w.Contains("0 read"));
+        Assert.Equal("Jira", Assert.Single(sources));
     }
 
     [Fact]
