@@ -1,0 +1,32 @@
+/* Practise Hub progress on the Singing / Guitar habit page. */
+.pp { display: flex; flex-direction: column; gap: var(--rite-3); min-width: 0; }
+.pp-sub { margin: var(--rite-3) 0 0; font: 600 13px/1.3 var(--font-body); color: var(--rite-text); }
+.pp-milestone { display: flex; flex-direction: column; gap: var(--rite-2); }
+.pp-muted { color: var(--rite-muted); }
+.pp-up { color: var(--rite-good); font-weight: 600; }
+.pp-down { color: var(--rite-warn); font-weight: 600; }
+.pp-empty, .pp-note { margin: 0; color: var(--rite-muted); font-size: 13px; }
+.pp-tag { margin-left: var(--rite-2); padding: 1px 6px; border-radius: var(--rite-pill); background: var(--rite-tint); color: var(--rite-accent-light); font-size: 11px; font-weight: 600; vertical-align: 1px; }
+
+.pp-skills, .pp-bests, .pp-areas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--rite-2); }
+.pp-skill { display: flex; align-items: center; justify-content: space-between; gap: var(--rite-3); padding: var(--rite-3); border: 1px solid var(--rite-border); border-radius: var(--rite-radius); background: var(--rite-surface); }
+.pp-skill__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pp-skill__name { font-weight: 600; overflow-wrap: anywhere; }
+.pp-skill__text small { font-size: 12px; }
+.pp-skill__journey { font-size: 14px; }
+.pp-skill__trend { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; font-size: 13px; }
+.pp-skill__trend .ui-spark path { stroke: var(--rite-accent); }
+.pp-skill__trend .ui-spark circle { fill: var(--rite-accent); }
+
+.pp-bests li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--rite-3); align-items: baseline; font-size: 14px; }
+.pp-bests__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 520px) { .pp-bests li { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; } .pp-bests__name { grid-column: 1 / -1; white-space: normal; } }
+
+.pp-areas li { display: grid; grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) auto; gap: var(--rite-3); align-items: center; font-size: 14px; }
+.pp-areas__bar { height: 8px; border-radius: 4px; background: var(--rite-border); overflow: hidden; }
+.pp-areas__bar > span { display: block; height: 100%; border-radius: 4px; background: var(--rite-accent); }
+.pp-areas__num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (max-width: 420px) { .pp-areas li { grid-template-columns: minmax(0, 1fr) auto; } .pp-areas__bar { grid-column: 1 / -1; grid-row: 2; } }
+
+.pp-all summary { cursor: pointer; color: var(--rite-accent-light); font-size: 13px; font-weight: 600; padding: var(--rite-2) 0; }
+.pp-all .pp-skills { margin-top: var(--rite-2); }
