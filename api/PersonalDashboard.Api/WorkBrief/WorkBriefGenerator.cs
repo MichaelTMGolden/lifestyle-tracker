@@ -60,7 +60,11 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
             {
                 var token = await tokens.GetAccessTokenAsync(source, ct);
                 if (source == "slack" && inbox != null)
-                    inbox.ResolveSlackBookmark = (pointer, cancel) => sources.SlackQuestionBookmarkAsync(token, pointer, cancel);
+                    // Bookmark verification runs during save, after generation has disposed its client.
+                    inbox.ResolveSlackBookmark = async (pointer, cancel) => {
+                        using var lookup = clients.CreateClient("WorkBriefHttp");
+                        return await new WorkBriefSources(lookup, config).SlackQuestionBookmarkAsync(token, pointer, cancel);
+                    };
                 if (source == "calendar")
                 {
                     var calendar = await WorkCalendar.ReadDayAsync(client, token, day, ct, config);

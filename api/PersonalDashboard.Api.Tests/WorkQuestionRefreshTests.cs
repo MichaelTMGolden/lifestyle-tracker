@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -80,16 +81,49 @@ public sealed class WorkQuestionRefreshTests
         Assert.Equal(1, provider.MetadataRechecks);
     }
 
-    private sealed class Provider : HttpMessageHandler, IHttpClientFactory, IWorkTokenSource, IHostApplicationLifetime
+    [Fact]
+    public async Task Slack_bookmark_is_resolved_during_save_after_generation_and_persists_into_next_snapshot()
+    {
+        var dbOptions = new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+            ["OPENAI_API_KEY"] = "test", ["WORK_SLACK_TEAM_ID"] = "TTEST", ["WORK_SLACK_USER_ID"] = "UOWNER"
+        }).Build();
+        using var provider = new Provider("slack");
+        DailyBriefRefresh Service(AppDbContext db) => new(db, new WorkBriefGenerator(provider, provider, config), config, provider, provider);
+        using (var first = new AppDbContext(dbOptions))
+        {
+            var discovered = await Service(first).RefreshAsync(false, default);
+            Assert.Equal(Title, discovered.First?.Title);
+            var link = Assert.Single(discovered.First!.Sources);
+            Assert.Equal("Slack message", link.Label);
+            Assert.Equal(provider.OfficialSlackLink, link.Url);
+            Assert.DoesNotContain(discovered.Warnings, w => w.Contains("link could not be verified"));
+            Assert.Equal(1, provider.PermalinkReads);
+        }
+        await using var reopened = new AppDbContext(dbOptions);
+        var saved = await WorkBriefEndpoints.ReadLatestAsync(reopened, provider, config, default);
+        Assert.Equal(provider.OfficialSlackLink, Assert.Single(saved!.First!.Sources).Url);
+        provider.Replied = true;
+        var answered = await Service(reopened).RefreshAsync(false, default);
+        Assert.Null(answered.First);
+        Assert.Empty(answered.Owe);
+        Assert.Equal(1, provider.PermalinkReads);
+    }
+
+    private sealed class Provider(string connectedSource = "gmail") : HttpMessageHandler, IHttpClientFactory, IWorkTokenSource, IHostApplicationLifetime
     {
         internal long AskedMs { get; } = DateTimeOffset.UtcNow.AddDays(-40).ToUnixTimeMilliseconds();
         internal bool Connected { get; set; } = true;
         internal bool Replied { get; set; }
         internal int ClassifierCalls { get; private set; }
         internal int MetadataRechecks { get; private set; }
+        internal int PermalinkReads { get; private set; }
+        private string AskTs => (AskedMs / 1000m).ToString("0.000000", CultureInfo.InvariantCulture);
+        private string ThreadTs => (AskedMs / 1000m - 3600).ToString("0.000000", CultureInfo.InvariantCulture);
+        internal string OfficialSlackLink => $"https://example.slack.com/archives/DTEST/p{AskTs.Replace(".", "")}?thread_ts={ThreadTs}&cid=DTEST";
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
         public Task<string> GetAccessTokenAsync(string source, CancellationToken ct) =>
-            source == "gmail" && Connected ? Task.FromResult("mock") : throw new WorkConnectionException(409, "Source unavailable.");
+            source == connectedSource && Connected ? Task.FromResult("mock") : throw new WorkConnectionException(409, "Source unavailable.");
         public CancellationToken ApplicationStarted => default;
         public CancellationToken ApplicationStopping => default;
         public CancellationToken ApplicationStopped => default;
@@ -107,6 +141,27 @@ public sealed class WorkQuestionRefreshTests
                 var content = JsonSerializer.Serialize(new { q1 = new { kind = "decision", title = Title,
                     reason = "Maya needs your selection for the intake design.", anchor = Ask } });
                 return Json(new { choices = new[] { new { finish_reason = "stop", message = new { role = "assistant", content } } } });
+            }
+            if (uri.Host == "slack.com")
+            {
+                if (uri.AbsolutePath.EndsWith("/auth.test")) return Json(new { ok = true, user_id = "UOWNER", team_id = "TTEST" });
+                if (uri.AbsolutePath.EndsWith("/chat.getPermalink"))
+                {
+                    PermalinkReads++;
+                    Assert.Equal(AskTs, QueryHelpers.ParseQuery(uri.Query)["message_ts"].ToString());
+                    return Json(new { ok = true, channel = "DTEST", permalink = OfficialSlackLink });
+                }
+                Assert.EndsWith("/assistant.search.context", uri.AbsolutePath);
+                var body = await req.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                var filter = body.Str("query");
+                var hits = new List<object>();
+                if (filter.StartsWith("with:") && body.TryGetProperty("before", out _) && !Replied)
+                    hits.Add(new { author_user_id = "UMAYA", author_name = "Maya", team_id = "TTEST", channel_id = "DTEST",
+                        message_ts = AskTs, thread_ts = ThreadTs, content = Ask, permalink = OfficialSlackLink });
+                if (filter.StartsWith("from:") && Replied)
+                    hits.Add(new { author_user_id = "UOWNER", team_id = "TTEST", channel_id = "DTEST",
+                        message_ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(), thread_ts = ThreadTs, content = "Use the compact layout." });
+                return Json(new { ok = true, results = new { messages = hits } });
             }
             Assert.Equal("gmail.googleapis.com", uri.Host);
             var query = QueryHelpers.ParseQuery(uri.Query);
