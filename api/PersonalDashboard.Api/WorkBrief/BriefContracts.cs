@@ -6,6 +6,9 @@ public sealed record BriefItem(string Key, string Title, string Reason, List<Bri
 {
     public string[] TrackerReferences { get; init; } = [];
     public bool IsRequestedReview { get; init; }
+    // Recorded only after the generator verifies the direct request against a human source.
+    public string? DirectRequestKind { get; init; }
+    public string? RequestedBy { get; init; }
     public BriefAgentActivity? AgentLog { get; init; }
 }
 public sealed record WorkBriefResult(DateOnly Day, BriefItem? First, List<BriefItem> Owe,
@@ -15,6 +18,7 @@ public sealed record WorkBriefResult(DateOnly Day, BriefItem? First, List<BriefI
     public List<BriefItem> AgentFinished { get; init; } = [];
     public int AgentLogRevision { get; init; }
     public PersonalBriefData? Personal { get; init; }
+    public BriefWorkCalendar? WorkCalendar { get; init; }
     public DateTimeOffset? RefreshedAt { get; init; }
     public DateTimeOffset? WorkRefreshedAt { get; init; }
 }

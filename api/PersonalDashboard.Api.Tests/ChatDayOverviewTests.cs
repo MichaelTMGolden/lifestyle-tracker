@@ -45,8 +45,11 @@ public sealed class ChatDayOverviewTests
     public async Task Tracker_timeout_suppresses_unverified_first_work_and_preserves_unrelated_followups()
     {
         await using var db = Database();
-        var tracked = new BriefItem("work", "Investigate slow import", "Tracker action", []) { TrackerReferences = ["team/repo#7"] };
-        var reply = new BriefItem("reply", "Send the agreed draft", "Independent email reply", []);
+        var mail = new BriefSource("Gmail · Request", "https://mail.google.com/mail/u/0/#all/abc");
+        var tracked = new BriefItem("work", "Investigate slow import", "Tracker action", [mail])
+            { TrackerReferences = ["team/repo#7"], DirectRequestKind = "deliverable" };
+        var reply = new BriefItem("reply", "Send the agreed draft", "Independent email reply", [mail])
+            { DirectRequestKind = "reply" };
         SaveBrief(db, new(WorkBriefGenerator.Today, tracked, [reply], [], []));
         await db.SaveChangesAsync();
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
@@ -66,8 +69,10 @@ public sealed class ChatDayOverviewTests
         await using var db = Database();
         var now = DateTime.UtcNow;
         var clock = new ClientClock(0) { UtcNow = now };
-        var first = new BriefItem("work", "Investigate slow import", "Existing request", []);
-        var next = new BriefItem("followup", "Reply to the design review", "A response is due", [new("Private source", "https://private.example.test/thread")]);
+        var mail = new BriefSource("Gmail · Request", "https://mail.google.com/mail/#all/abc");
+        var first = new BriefItem("work", "Investigate slow import", "Existing request", [mail]) { DirectRequestKind = "deliverable" };
+        var next = new BriefItem("followup", "Reply to the design review", "A response is due", [mail])
+            { DirectRequestKind = "reply" };
         SaveBrief(db, new(WorkBriefGenerator.Today, first, [next], [], []) { WorkRefreshedAt = now.AddHours(-2), RefreshedAt = now });
         var writing = new Habit { Name = "Writing", TracksTime = true };
         db.Habits.AddRange(writing, new Habit { Name = "Guitar" });
@@ -100,7 +105,7 @@ public sealed class ChatDayOverviewTests
         Assert.Empty(latest.GetProperty("openTodos").EnumerateArray());
         Assert.Equal("Post letter", latest.GetProperty("checklist")[0].GetProperty("title").GetString());
         Assert.Equal("Finish essay", latest.GetProperty("focusedGoals")[0].GetProperty("title").GetString());
-        Assert.DoesNotContain("private.example.test", latest.GetRawText());
+        Assert.DoesNotContain(mail.Url, latest.GetRawText());
     }
 
     [Fact]

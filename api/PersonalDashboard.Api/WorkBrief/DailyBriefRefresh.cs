@@ -72,6 +72,7 @@ public sealed class DailyBriefRefresh(AppDbContext db, WorkBriefGenerator genera
                     brief = await BriefActionStatus.RecheckAsync(brief, clients, config, token);
                 }
                 else brief = new(day, null, [], [], [warning]);
+                brief = brief with { WorkCalendar = e.WorkCalendar ?? BriefWorkCalendar.AfterFailedRead(day, prior?.Brief.WorkCalendar) };
             }
 
             var personal = await PersonalBrief.ReadAsync(db, config, brief.Day, token, clients);

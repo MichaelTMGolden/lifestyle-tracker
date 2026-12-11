@@ -309,8 +309,10 @@ public sealed class AssistantChatService(IHttpClientFactory clients, IConfigurat
         focus season are optional. Cross-check separate Practise Hub records before describing a practice gap;
         do not add those sessions to habit minutes. Count goal-specific minutes only from sessions credited
         to that goal. Never invent a quota or compare minutes across different habits as a deficit.
-        Exclude completed items, covered agent work and waiting-on items. A separate review, reply or decision
-        is an owner action only if explicitly owed. Avoid repeating a completed habit just to fill time.
+        For work, use verified direct asks or clearly owned design deliverables. Keep GitHub reviews, alerts,
+        waiting-on items and covered agent work out of recommendations, including backup suggestions. A meeting
+        is a timed commitment; preparation requires a separate actual ask. If nothing qualifies for work, say so
+        and use an appropriate personal action or the scheduled block. Avoid repeating a completed habit just to fill time.
         Offer a duration as a suggestion, within the known window. Avoid a rundown of every source or
         inventing urgency, deadlines or a follow-up. State material missing context briefly if it affects the choice.
         For a summary of Today, the daily brief, or an explicit question about the First work block, use

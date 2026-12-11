@@ -36,8 +36,10 @@ public class WorkBriefGenerationTests
         string state, int expectedActive, bool warning)
     {
         var providers = new Providers { IncludeJira = true, JiraExactState = state };
-        var candidate = new BriefItem("candidate", "Start TEST-7", "Assigned", []) { TrackerReferences = ["TEST-7"] };
-        var other = new BriefItem("followup", "Reply to supplier", "Reply owed", []);
+        var mail = new BriefSource("Gmail · Request", "https://mail.google.com/mail/u/0/#all/abc");
+        var candidate = new BriefItem("candidate", "Start TEST-7", "Implement this request", [mail])
+            { TrackerReferences = ["TEST-7"], DirectRequestKind = "deliverable" };
+        var other = new BriefItem("followup", "Reply to supplier", "Reply owed", [mail]) { DirectRequestKind = "reply" };
         var saved = new WorkBriefResult(WorkBriefGenerator.Today, candidate, [other], [], []);
         var checkedBrief = await providers.Recheck(saved);
         Assert.Equal(other, checkedBrief.First);
@@ -50,14 +52,15 @@ public class WorkBriefGenerationTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Only_still_requested_reviews_survive_opening_saved_brief(bool requested)
+    public async Task Opening_a_saved_brief_excludes_GitHub_reviews_even_if_still_requested(bool requested)
     {
         var providers = new Providers { GithubState = "open", DiscoverReview = requested };
         var review = new BriefItem("review", "Review PR", "Review requested", [])
             { IsRequestedReview = true, TrackerReferences = ["team/app#6"] };
         var saved = new WorkBriefResult(WorkBriefGenerator.Today, review, [], [], []);
         var result = await providers.Recheck(saved);
-        Assert.Equal(requested ? review : null, result.First);
+        Assert.Null(result.First);
+        Assert.Empty(result.Owe);
         Assert.Equal(0, providers.OpenAiCalls);
     }
 
@@ -70,7 +73,9 @@ public class WorkBriefGenerationTests
 
         Assert.Equal(WorkBriefGenerator.Today, brief.Day);
         Assert.Empty(brief.Warnings);
-        Assert.Equal("Check the supplier response", brief.First!.Title);
+        Assert.Equal("Reply with the supplier delivery date", brief.First!.Title);
+        Assert.Equal("Colleague", brief.First.RequestedBy);
+        Assert.Equal("reply", brief.First.DirectRequestKind);
         Assert.Equal("https://mail.google.com/mail/u/?authuser=owner%40example.invalid#all/abc123",
             Assert.Single(brief.First.Sources).Url);
         Assert.Equal("https://example.slack.com/archives/D123/p1720000000000001", Assert.Single(Assert.Single(brief.Waiting).Sources).Url);
@@ -78,8 +83,8 @@ public class WorkBriefGenerationTests
         Assert.Equal("Put blocked colleagues first.", providers.Context.GetProperty("feedback")[0].GetProperty("text").GetString());
         var excerpts = providers.Context.GetProperty("evidence").EnumerateArray().Select(e => e.GetProperty("excerpt").GetString()!).ToArray();
         Assert.Equal(3, excerpts.Length);
-        Assert.Contains(excerpts, e => e.Contains("Send the supplier request") && e.Contains("You: Sent the request."));
-        Assert.Contains(excerpts, e => e.Contains("You: I will follow up."));
+        Assert.Contains(excerpts, e => e.Contains(Providers.OldAsk) && e.Contains("You: Sent the request.") && e.Contains(Providers.NewAsk));
+        Assert.Contains(excerpts, e => e.Contains("You: " + Providers.SlackPromise));
         Assert.Contains(excerpts, e => e.Contains("Please check the stockroom"));
         Assert.DoesNotContain("EXCLUDED", string.Join(" ", excerpts));
         Assert.DoesNotContain("https://mail.google.com", providers.Context.GetRawText());
@@ -195,22 +200,30 @@ public class WorkBriefGenerationTests
     }
 
     [Fact]
-    public async Task Calendar_alone_can_generate_a_cited_brief_with_only_planning_fields()
+    public async Task Calendar_alone_displays_the_meeting_and_never_generates_a_preparation_task()
     {
         var providers = new Providers { Disconnected = ["gmail", "slack"], WithMeetings = true };
         var brief = await providers.Generate([]);
-        Assert.Equal("Prepare for the delivery review", brief.First?.Title);
+        Assert.Null(brief.First);
+        Assert.Empty(brief.Owe);
+        Assert.Equal(0, providers.OpenAiCalls);
+        Assert.Equal(1, providers.CalendarReads);
         Assert.Equal(1, brief.CalendarEventCount);
-        Assert.Equal("https://calendar.google.com/calendar/event?eid=d29yaw", Assert.Single(brief.First!.Sources).Url);
+        var calendar = Assert.IsType<BriefWorkCalendar>(brief.WorkCalendar);
+        Assert.False(calendar.IsPartial || calendar.IsStale);
+        Assert.NotNull(calendar.CheckedAt);
+        if (providers.CalendarStart > calendar.CheckedAt)
+        {
+            var meeting = Assert.Single(calendar.Meetings);
+            Assert.Equal("Delivery review", meeting.Title);
+            Assert.Equal(providers.CalendarStart, meeting.StartsAt);
+        }
+        else Assert.Empty(calendar.Meetings); // The day's last second may elapse during this test.
         Assert.Contains(brief.Warnings, w => w.Contains("Gmail"));
         Assert.Contains(brief.Warnings, w => w.Contains("Slack"));
-        var evidence = Assert.Single(providers.Context.GetProperty("evidence").EnumerateArray());
-        var meeting = JsonSerializer.Deserialize<JsonElement>(evidence.GetProperty("excerpt").GetString()!);
-        Assert.Equal("Delivery review", meeting.GetProperty("title").GetString());
-        Assert.True(meeting.GetProperty("busy").GetBoolean());
-        Assert.DoesNotContain("EXCLUDED", providers.Context.GetRawText());
-        Assert.DoesNotContain("d29yaw", providers.Context.GetRawText());
-        Assert.DoesNotContain("owner@example.invalid", providers.Context.GetRawText());
+        var calendarJson = JsonSerializer.Serialize(calendar);
+        Assert.DoesNotContain("EXCLUDED", calendarJson);
+        Assert.DoesNotContain("d29yaw", calendarJson);
     }
 
     [Fact]
@@ -229,7 +242,9 @@ public class WorkBriefGenerationTests
     [InlineData("closed", 0)]
     public async Task Current_PR_state_overrides_a_model_action_citing_only_an_older_email(string state, int expectedActive)
     {
-        var providers = new Providers { GithubState = state, MailReference = "team/app#5", Disconnected = ["calendar", "slack"] };
+        var providers = new Providers { GithubState = state, MailReference = "team/app#5", Disconnected = ["calendar", "slack"],
+            GmailTitle = "Implement the supplier change", GmailKind = "deliverable",
+            GmailFollowup = "Can you implement the supplier change?", GmailAnchor = "implement the supplier change" };
         var result = await providers.Generate([]);
         Assert.Null(result.First);
         Assert.Empty(result.Owe);
@@ -248,21 +263,21 @@ public class WorkBriefGenerationTests
     }
 
     [Fact]
-    public async Task Tracker_only_brief_renders_omitted_ongoing_work_and_outstanding_reviews()
+    public async Task Tracker_only_shows_work_underway_and_skips_requested_reviews_and_the_model()
     {
         var providers = new Providers { GithubState = "open", DiscoverReview = true, Disconnected = ["calendar", "slack", "gmail"] };
         var result = await providers.Generate([]);
-        Assert.Equal("Review logging changes", result.First?.Title);
+        Assert.Null(result.First);
         Assert.Empty(result.Owe);
         Assert.Equal("Implement feature", Assert.Single(result.InProgress).Title);
-        Assert.Equal(1, providers.OpenAiCalls);
-        Assert.Contains("GitHub", providers.Context.GetProperty("sourcesRead").ToString());
+        Assert.Equal(0, providers.OpenAiCalls);
     }
 
     [Fact]
     public async Task An_open_Jira_issue_cited_in_an_active_PR_is_not_suggested_as_new_work()
     {
-        var providers = new Providers { GithubState = "open", IncludeJira = true, MailReference = "TEST-7", Disconnected = ["calendar", "slack"] };
+        var providers = new Providers { GithubState = "open", IncludeJira = true, MailReference = "TEST-7", Disconnected = ["calendar", "slack"],
+            GmailTitle = "Implement TEST-7", GmailKind = "deliverable", GmailFollowup = "Could you implement TEST-7?", GmailAnchor = "implement TEST-7" };
         var result = await providers.Generate([]);
         Assert.Null(result.First);
         Assert.Empty(result.Owe);
@@ -272,13 +287,15 @@ public class WorkBriefGenerationTests
     [Fact]
     public async Task GitHub_failure_reports_partial_coverage_and_keeps_other_sources()
     {
-        var providers = new Providers { GithubState = "fail", MailReference = "team/app#5", SlackCategory = "action" };
+        var providers = new Providers { GithubState = "fail", MailReference = "team/app#5", SlackCategory = "action",
+            GmailTitle = "Implement the supplier change", GmailKind = "deliverable",
+            GmailFollowup = "Can you implement the supplier change?", GmailAnchor = "implement the supplier change" };
         var result = await providers.Generate([]);
         Assert.Contains(result.Warnings, warning => warning.Contains("GitHub"));
-        Assert.Equal("Supplier review", result.First?.Title);
+        Assert.Equal("Send the supplier schedule", result.First?.Title);
         Assert.Empty(result.InProgress);
         Assert.Contains(BriefActionStatus.Unverified, result.Warnings);
-        Assert.DoesNotContain(result.Owe, item => item.Title == "Check the supplier response");
+        Assert.Empty(result.Owe);
     }
 
     [Theory]
@@ -295,27 +312,28 @@ public class WorkBriefGenerationTests
     }
 
     [Fact]
-    public async Task An_uncited_review_reference_uses_its_own_evidence_and_rank()
+    public async Task An_uncited_review_reference_cannot_displace_an_owners_commitment()
     {
         var providers = new Providers { GithubState = "open", DiscoverReview = true, GmailTitle = "Start team/app#6", SlackCategory = "action" };
         var result = await providers.Generate([]);
-        Assert.Equal("Supplier review", result.First?.Title);
-        var review = Assert.Single(result.Owe);
-        Assert.Equal("Review logging changes", review.Title);
-        Assert.Equal("https://github.com/team/app/pull/6", Assert.Single(review.Sources).Url);
+        Assert.Equal("Send the supplier schedule", result.First?.Title);
+        Assert.Equal("You", result.First?.RequestedBy);
+        Assert.Empty(result.Owe);
     }
 
     [Fact]
-    public async Task Twenty_Jira_records_are_valid_source_choices_without_consuming_twenty_model_rows()
+    public async Task Twenty_unrelated_Jira_records_do_not_consume_model_context_or_citation_choices()
     {
         var providers = new Providers { IncludeJira = true, JiraCount = 20 };
         var result = await providers.Generate([]);
         Assert.Empty(result.Warnings);
         Assert.Equal(20, result.InProgress.Count);
-        Assert.Equal("Check the supplier response", result.First?.Title);
+        Assert.Equal("Reply with the supplier delivery date", result.First?.Title);
         var items = providers.Schema.GetProperty("properties").GetProperty("items");
         Assert.Equal(10, items.GetProperty("maxItems").GetInt32());
         var fields = items.GetProperty("items").GetProperty("properties");
+        var required = items.GetProperty("items").GetProperty("required").EnumerateArray().Select(p => p.GetString());
+        Assert.All(new[] { "category", "sources", "title", "reason", "kind", "actor", "anchor" }, field => Assert.Contains(field, required));
         Assert.Equal(180, fields.GetProperty("title").GetProperty("maxLength").GetInt32());
         Assert.Equal(700, fields.GetProperty("reason").GetProperty("maxLength").GetInt32());
         var citations = fields.GetProperty("sources");
@@ -323,6 +341,7 @@ public class WorkBriefGenerationTests
         Assert.Equal(5, citations.GetProperty("maxItems").GetInt32());
         var options = citations.GetProperty("items").GetProperty("enum").EnumerateArray().Select(e => e.GetString()).ToArray();
         var evidence = providers.Context.GetProperty("evidence").EnumerateArray();
+        Assert.DoesNotContain(evidence, e => e.GetProperty("provider").GetString() == "Jira");
         Assert.Equal(evidence.Select(e => e.GetProperty("key").GetString()).Order(StringComparer.Ordinal), options);
         Assert.DoesNotContain("TEST-1", options);
     }
@@ -336,7 +355,7 @@ public class WorkBriefGenerationTests
     {
         var providers = new Providers { IncludeJira = true, JiraCount = 20, InvalidOutput = failure, GithubState = "open", DiscoverReview = true };
         var partial = await providers.Generate([]);
-        Assert.Equal("Review logging changes", partial.First?.Title);
+        Assert.Null(partial.First);
         Assert.Empty(partial.Waiting);
         Assert.Empty(partial.Owe);
         Assert.Equal(21, partial.InProgress.Count);
@@ -355,10 +374,103 @@ public class WorkBriefGenerationTests
         Assert.Equal(429, error.StatusCode);
     }
 
+    [Theory]
+    [InlineData(null, Providers.OldAsk, "Colleague", false)] // The owner answered this ask.
+    [InlineData(Providers.NewAsk, Providers.OldAsk, "Colleague", false)] // The reopened question differs.
+    [InlineData(Providers.NewAsk, "Please draft the sales report.", "Colleague", false)]
+    [InlineData(Providers.NewAsk, Providers.NewAsk, "Another sender", false)]
+    [InlineData(Providers.NewAsk, Providers.NewAsk, "Colleague", true)]
+    [InlineData(null, "Sent the request.", "You", false)]
+    [InlineData("Could you review the PR before noon?", "before noon", "Colleague", false)]
+    [InlineData("Please investigate the Cloud Run alert before noon.", "before noon", "Colleague", false)]
+    public async Task A_stale_or_ungrounded_incoming_request_never_displaces_a_verified_owner_commitment(
+        string? followup, string anchor, string actor, bool copiedOnly)
+    {
+        var providers = new Providers { GmailFollowup = followup, GmailAnchor = anchor, GmailActor = actor,
+            CopiedOnly = copiedOnly, SlackCategory = "action", GithubState = "open", DiscoverReview = true };
+        var result = await providers.Generate([]);
+        Assert.NotNull(result.First);
+        Assert.Equal("Send the supplier schedule", result.First.Title);
+        Assert.Equal("You", result.First.RequestedBy);
+        Assert.Equal("deliverable", result.First.DirectRequestKind);
+        Assert.Empty(result.Owe);
+        Assert.Equal("Implement feature", Assert.Single(result.InProgress).Title);
+        Assert.Equal(1, providers.OpenAiCalls);
+    }
+
+    [Fact]
+    public async Task Automated_mail_by_itself_skips_the_model_and_still_shows_tracker_progress()
+    {
+        var providers = new Providers { AutomatedOnly = true, Disconnected = ["slack"], GithubState = "open", DiscoverReview = true };
+        var result = await providers.Generate([]);
+        Assert.Equal(0, providers.OpenAiCalls);
+        Assert.Null(result.First);
+        Assert.Empty(result.Owe);
+        Assert.Equal("Implement feature", Assert.Single(result.InProgress).Title);
+    }
+
+    [Fact]
+    public async Task Marking_one_request_handled_does_not_hide_a_new_request_in_the_same_thread()
+    {
+        var first = await new Providers().Generate([]);
+        const string followup = "Could you send the delivery address too?";
+        var reopened = await new Providers { GmailFollowup = followup, GmailFollowupTime = "5000",
+            GmailAnchor = followup, GmailTitle = "Send the delivery address" }.Generate(
+                [new("once", "item", first.First!.Key, "Already handled")]);
+        Assert.NotNull(reopened.First);
+        Assert.Equal("Send the delivery address", reopened.First.Title);
+        Assert.NotEqual(first.First.Key, reopened.First.Key);
+        Assert.Equal(first.First.Sources.Single().Url, reopened.First.Sources.Single().Url);
+    }
+
+    [Theory]
+    [InlineData("Design checkout wireframes", true)]
+    [InlineData("Implement feature", false)]
+    public async Task Only_a_concrete_owned_design_assignment_becomes_an_action_without_human_messages(string title, bool eligible)
+    {
+        var providers = new Providers { Disconnected = ["gmail", "slack", "calendar"], IncludeJira = true, JiraTitle = title };
+        var result = await providers.Generate([]);
+        Assert.Equal(0, providers.OpenAiCalls);
+        Assert.Empty(result.Owe);
+        if (eligible)
+        {
+            Assert.NotNull(result.First);
+            Assert.Equal(title, result.First.Title);
+            Assert.Equal("deliverable", result.First.DirectRequestKind);
+            Assert.Equal("Jira assignment", result.First.RequestedBy);
+            Assert.Equal("https://team.atlassian.net/browse/TEST-7", Assert.Single(result.First.Sources).Url);
+        }
+        else Assert.Null(result.First);
+    }
+
+    [Fact]
+    public async Task Failure_of_model_synthesis_retains_a_successful_calendar_snapshot()
+    {
+        var providers = new Providers { WithMeetings = true, ProviderStatus = HttpStatusCode.TooManyRequests };
+        var error = await Assert.ThrowsAsync<WorkBriefException>(() => providers.Generate([]));
+        Assert.Equal(429, error.StatusCode);
+        var calendar = Assert.IsType<BriefWorkCalendar>(error.WorkCalendar);
+        Assert.False(calendar.IsStale);
+        Assert.NotNull(calendar.CheckedAt);
+        if (providers.CalendarStart > calendar.CheckedAt) Assert.Equal("Delivery review", Assert.Single(calendar.Meetings).Title);
+        Assert.Equal(1, providers.CalendarReads);
+        Assert.Equal(1, providers.OpenAiCalls);
+    }
+
     private sealed class Providers : HttpMessageHandler, IHttpClientFactory, IWorkTokenSource
     {
+        internal const string OldAsk = "Could you send the supplier request?";
+        internal const string NewAsk = "Can you confirm the supplier delivery date?";
+        internal const string SlackPromise = "I will send you the supplier schedule.";
         public string GmailCategory { get; init; } = "action";
-        public string GmailTitle { get; init; } = "Check the supplier response";
+        public string GmailTitle { get; init; } = "Reply with the supplier delivery date";
+        public string? GmailFollowup { get; init; } = NewAsk;
+        public string GmailFollowupTime { get; init; } = "3000";
+        public string GmailKind { get; init; } = "reply";
+        public string GmailActor { get; init; } = "Colleague";
+        public string GmailAnchor { get; init; } = NewAsk;
+        public bool CopiedOnly { get; init; }
+        public bool AutomatedOnly { get; init; }
         public string SlackReference { get; init; } = "";
         public string SlackCategory { get; init; } = "waiting";
         public string? GithubState { get; init; }
@@ -366,6 +478,7 @@ public class WorkBriefGenerationTests
         public bool DiscoverReview { get; init; }
         public bool IncludeJira { get; init; }
         public string JiraExactState { get; init; } = "new";
+        public string JiraTitle { get; init; } = "Implement feature";
         public int JiraCount { get; init; } = 1;
         public string? InvalidOutput { get; init; }
         public JsonElement Schema { get; private set; }
@@ -381,6 +494,8 @@ public class WorkBriefGenerationTests
         public string[] Disconnected { get; init; } = [];
         public JsonElement Context { get; private set; }
         public int OpenAiCalls { get; private set; }
+        public int CalendarReads { get; private set; }
+        public DateTimeOffset CalendarStart { get; private set; }
         private readonly IConfiguration config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
             ["WORK_GMAIL_ACCOUNT"] = "owner@example.invalid", ["WORK_SLACK_TEAM_ID"] = "TEXAMPLE",
             ["OPENAI_API_KEY"] = "test-only", ["OPENAI_MODEL"] = "test-brief-model"
@@ -436,7 +551,7 @@ public class WorkBriefGenerationTests
             }
             if (uri.Host == "api.atlassian.com")
             {
-                var ticket = new { key = "TEST-7", fields = new { summary = "Implement feature",
+                var ticket = new { key = "TEST-7", fields = new { summary = JiraTitle,
                     status = new { name = "To Do", statusCategory = new { key = "new" } } } };
                 if (uri.AbsolutePath.EndsWith("/search/jql"))
                 {
@@ -451,17 +566,19 @@ public class WorkBriefGenerationTests
                 }
                 Assert.EndsWith("/issue/TEST-7", uri.AbsolutePath);
                 if (JiraExactState == "unavailable") return new(HttpStatusCode.ServiceUnavailable);
-                return Json(new { key = "TEST-7", fields = new { summary = "Implement feature",
+                return Json(new { key = "TEST-7", fields = new { summary = JiraTitle,
                     status = new { name = JiraExactState == "new" ? "To Do" : JiraExactState, statusCategory = new { key = JiraExactState } } } });
             }
             if (uri.Host == "www.googleapis.com")
             {
+                CalendarReads++;
                 Assert.Equal("/calendar/v3/calendars/primary/events", uri.AbsolutePath);
                 Assert.Equal("test-calendar", req.Headers.Authorization!.Parameter);
                 if (FailCalendar) return new(HttpStatusCode.Forbidden);
-                var today = WorkBriefGenerator.Today.ToString("yyyy-MM-dd");
-                var start = new { dateTime = today + "T12:00:00Z" };
-                var end = new { dateTime = today + "T13:00:00Z" };
+                var until = DateTimeOffset.Parse(Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query)["timeMax"].ToString());
+                CalendarStart = until.AddSeconds(-1);
+                var start = new { dateTime = CalendarStart.ToString("O") };
+                var end = new { dateTime = until.ToString("O") };
                 object[] events = WithMeetings ? [new { id = "EXCLUDED-id", summary = "Delivery review", start, end,
                     description = "EXCLUDED description", location = "EXCLUDED room", htmlLink = "https://www.google.com/calendar/event?eid=d29yaw&junk=EXCLUDED",
                     attendees = new[] { new { self = false, responseStatus = "declined", email = "EXCLUDED attendee" } } }] : [];
@@ -479,11 +596,16 @@ public class WorkBriefGenerationTests
                 }
                 if (uri.AbsolutePath.EndsWith("/deadbeef")) return new(HttpStatusCode.ServiceUnavailable);
                 Assert.EndsWith("/threads/abc123", uri.AbsolutePath);
-                return Json(new { messages = new object[] {
-                    Message("INBOX", "1000", "Colleague", "Send the supplier request " + MailReference + "\nOn Monday Alex wrote: EXCLUDED quote"),
+                if (AutomatedOnly)
+                    return Json(new { messages = new[] { Message("INBOX", "2000", "Alerts <noreply@example.invalid>", "Could you investigate the error alert?") } });
+                var threadMessages = new List<object> {
+                    Message("INBOX", "1000", "Colleague <colleague@example.invalid>", OldAsk + " " + MailReference + "\nOn Monday Alex wrote: EXCLUDED quote"),
                     Message("SENT", "2000", "Work alias", "Sent the request."),
-                    Message("DRAFT", "3000", "Work alias", "EXCLUDED draft")
-                } });
+                    Message("DRAFT", "4000", "Work alias", "EXCLUDED draft")
+                };
+                if (GmailFollowup != null) threadMessages.Add(Message("INBOX", GmailFollowupTime, "Colleague <colleague@example.invalid>",
+                    GmailFollowup + " " + MailReference, CopiedOnly ? "coworker@example.invalid" : "owner@example.invalid"));
+                return Json(new { messages = threadMessages });
             }
             if (uri.Host == "slack.com")
             {
@@ -531,21 +653,21 @@ public class WorkBriefGenerationTests
             var items = new List<object>();
             foreach (var e in Context.GetProperty("evidence").EnumerateArray())
             {
-                if (e.GetProperty("provider").GetString() == "Work Calendar")
-                {
-                    items.Add(new { category = "action", title = "Prepare for the delivery review", reason = "The meeting is scheduled today.",
-                        sources = new[] { e.GetProperty("key").GetString() } });
-                    continue;
-                }
+                Assert.NotEqual("Work Calendar", e.GetProperty("provider").GetString());
                 var gmail = e.GetProperty("provider").GetString() == "Gmail";
                 if (!gmail && !e.GetProperty("excerpt").GetString()!.Contains("Slack DM")) continue;
                 var key = InvalidCitation ? "invented" : e.GetProperty("key").GetString();
-                items.Add(new { category = gmail ? GmailCategory : SlackCategory, title = gmail ? GmailTitle : "Supplier review",
-                    reason = "The supplier has the request.", sources = new[] { key } });
+                var category = gmail ? GmailCategory : SlackCategory;
+                var action = category == "action";
+                items.Add(new { category, title = gmail ? GmailTitle : action ? "Send the supplier schedule" : "Supplier response",
+                    reason = "The supplier has the request.", sources = new[] { key },
+                    kind = action ? (gmail ? GmailKind : "deliverable") : "none",
+                    actor = action ? (gmail ? GmailActor : "You") : "", anchor = action ? (gmail ? GmailAnchor : SlackPromise) : "" });
             }
             // A valid model row before a malformed row must also be discarded in a partial brief.
             if (InvalidOutput is "unknown" or "empty-citations")
                 items.Add(new { category = "action", title = "private recommendation", reason = "private reason",
+                    kind = "reply", actor = "Colleague", anchor = NewAsk,
                     sources = InvalidOutput == "unknown" ? new[] { "TEST-1" } : Array.Empty<string>() });
             if (InvalidOutput == "too-many") while (items.Count <= 10) items.Add(new { });
             return Json(new { choices = new[] { new { finish_reason = FinishReason, message = new {
@@ -553,10 +675,11 @@ public class WorkBriefGenerationTests
             } } } });
         }
 
-        private static object Message(string label, string time, string sender, string text) => new {
-            labelIds = new[] { label }, internalDate = time, snippet = "EXCLUDED fallback",
+        private static object Message(string label, string time, string sender, string text, string recipient = "owner@example.invalid") => new {
+            id = "message-" + time, labelIds = new[] { label }, internalDate = time, snippet = "EXCLUDED fallback",
             payload = new { mimeType = "multipart/mixed",
-                headers = new[] { new { name = "Subject", value = "Supplier" }, new { name = "From", value = sender } },
+                headers = new[] { new { name = "Subject", value = "Supplier" }, new { name = "From", value = sender },
+                    new { name = "To", value = recipient }, new { name = "Cc", value = recipient != "owner@example.invalid" ? "owner@example.invalid" : "" } },
                 parts = new[] { Part("attachment.txt", "EXCLUDED attachment"), Part("", text) } }
         };
         private static object Part(string name, string text) => new { filename = name, mimeType = "text/plain",
@@ -565,7 +688,7 @@ public class WorkBriefGenerationTests
             channel_id = channel, team_id = team, author_user_id = "UCOLLEAGUE", author_name = "Colleague", message_ts = "1720000000.000001", content,
             permalink = $"https://{host}/archives/{channel}/p1720000000000001",
             context_messages = new { after = new[] { new { user_id = "UOWNER", ts = "1720000010.123456",
-                text = channel.StartsWith('D') ? "I will follow up." : "EXCLUDED channel context" } } }
+                text = channel.StartsWith('D') ? SlackPromise : "EXCLUDED channel context" } } }
         };
         private static HttpResponseMessage Json(object body) => new(HttpStatusCode.OK) { Content = JsonContent.Create(body) };
     }

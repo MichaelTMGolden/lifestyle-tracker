@@ -2,7 +2,9 @@
 
 Open **Today** to see your daily brief. The dashboard prepares it at **8 am Europe/Dublin every day**, including weekends, and follows Dublin daylight saving time. Opening Today shows the saved result. Use **Refresh brief** when you want the dashboard to check again.
 
-The personal section includes today's personal calendar, due or planned to-dos, open checklist entries, focused goals, and habit activity over the past seven Dublin dates. On each refresh the dashboard checks connected personal iCal feeds. A warning identifies when it uses previously synced events because a feed could not be read. Personal items are prepared directly on the dashboard server. The work section uses your connected work calendar, Gmail, Slack, GitHub and Jira. **In progress** shows work already underway. Use the source links to open the original items.
+The personal section includes today's personal calendar, due or planned to-dos, open checklist entries, focused goals, and habit activity over the past seven Dublin dates. On each refresh the dashboard checks connected personal iCal feeds. A warning identifies when it uses previously synced events because a feed could not be read. Personal items are prepared directly on the dashboard server.
+
+**First work block** and **You owe** highlight an unanswered human question, a decision requested from you, or a deliverable you owe. Each action needs a source showing that it is yours. An open, assigned Jira design deliverable can also qualify. The brief shows the requester or identifies your own commitment. When nothing qualifies, it leaves the action list empty. Upcoming work meetings show their actual titles and Dublin start times in a separate section. **In progress** shows work already underway. Use the source links to open the original requests.
 
 Opening today's saved brief also checks the current status of tickets and pull requests linked to suggested actions. This check can move work into **In progress** or remove a finished item without a full refresh or OpenAI call. For this to catch an agent starting a task, have the agent mark its ticket **In Progress** when it starts.
 
@@ -12,7 +14,7 @@ Opening today's saved brief also checks the current status of tickets and pull r
 
 Each agent uses the writer to record a start, update or finish. Agents on the PC and the hosted dashboard assistant share one Markdown note per Dublin day. The writer sends structured events and reads the shared day back. A handoff can include a short outcome, blocker or next step. The writer only manages its generated daily files in the chosen folder. On rollover it removes earlier generated notes and carries forward open tasks. A PC that was asleep catches up on the next sync.
 
-Use the same task ID for the start and finish. Include the Jira key as soon as it is known at the start. In-progress claims and recent finishes appear on Today. A finish describes the agent's task; a linked Jira issue or pull request can still be open. Current tracker review requests remain visible.
+Use the same task ID for the start and finish. Include the Jira key as soon as it is known at the start. In-progress claims and recent finishes appear on Today. A finish describes the agent's task; a linked Jira issue or pull request can still be open. The brief filters out automated alerts and GitHub review requests when choosing your next action.
 
 Dashboard chat can read the shared log on request and preview a start, update or finish by task ID, exact title or unique Jira key. Confirmed dashboard actions post a short activity description. The daily brief applies activity directly without a model call. When the owner asks the chat assistant about agent activity, selected log entries are sent to its configured model so it can answer.
 

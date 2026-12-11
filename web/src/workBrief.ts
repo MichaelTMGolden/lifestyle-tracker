@@ -9,6 +9,7 @@ type WorkTrackerSetup = Partial<Record<typeof workTrackers[number], boolean>>
 export type WorkConnections = Partial<Record<WorkSource, { configured: boolean; connected: boolean; viaPersonalAccount?: boolean }>>
 export type BriefItem = {
   key: string; title: string; reason: string; sources: { label: string; url: string }[]
+  requestedBy?: string | null
   agentLog?: { agent: string; ticket: string | null; at: string; note?: string | null; actor?: string | null } | null
 }
 export type PersonalBrief = {
@@ -20,10 +21,15 @@ export type PersonalBrief = {
   calendarNotice: string | null
   truncated: string[]
 }
+export type BriefWorkCalendar = {
+  checkedAt: string | null; isPartial: boolean; isStale: boolean
+  meetings: { title: string; startsAt: string; tentative: boolean }[]
+}
 export type WorkBrief = {
   day: string; first: BriefItem | null; owe: BriefItem[]; waiting: BriefItem[]; inProgress?: BriefItem[]
   warnings: string[]; calendarEventCount?: number | null; personal?: PersonalBrief | null
   refreshedAt?: string | null; workRefreshedAt?: string | null
+  workCalendar?: BriefWorkCalendar | null
   agentFinished?: BriefItem[]; agentLogRevision?: number
 }
 export type WorkFeedback = {

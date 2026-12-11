@@ -5,6 +5,7 @@ import { Button, Card, Icon, SectionHead, Tabs } from '../../ui'
 import { workBriefApi, workResultKey, type BriefItem, type OpenFeedback } from '../../workBrief'
 import { briefDate, briefTimestamp, dublinDay, nextBriefRead } from './briefDates'
 import { PersonalBriefSection } from './PersonalBriefSection'
+import { UpcomingWorkMeetings } from './UpcomingWorkMeetings'
 import './workBrief.css'
 
 const emptyListText = {
@@ -25,8 +26,14 @@ function AgentHandoff({ item }: { item: BriefItem }) {
   return <p className="wb-handoff"><small>Handoff from {log.actor || log.agent}</small>{log.note}</p>
 }
 
+function requesterLabel(name: string) {
+  if (name === 'You') return 'Your commitment'
+  return name === 'Jira assignment' ? 'Assigned to you in Jira' : `From ${name}`
+}
+
 function FollowUp({ item, onFeedback }: { item: BriefItem; onFeedback: () => void }) {
-  const labels = item.sources.map(s => s.label)
+  const labels = item.requestedBy ? [requesterLabel(item.requestedBy)] : item.sources.slice(0, 1).map(s => s.label)
+  if (item.sources.length > 1) labels.push(`${item.sources.length} sources`)
   if (item.agentLog) {
     labels.unshift(item.agentLog.agent)
     if (item.agentLog.ticket) labels.push(item.agentLog.ticket)
@@ -42,7 +49,7 @@ export function WorkBriefSection() {
   const { openFeedback, feedbackRevision } = useOutletContext<{ openFeedback: OpenFeedback; feedbackRevision: number }>()
   const cache = useQueryClient()
   const [expanded, setExpanded] = useState(true)
-  const [selectedList, setList] = useState<BriefList | null>(null)
+  const [list, setList] = useState<BriefList>('owe')
   const [appliedFeedback, setAppliedFeedback] = useState(feedbackRevision)
   const brief = useQuery({ queryKey: workResultKey, queryFn: ({ signal }) => workBriefApi.latest(signal),
     refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchInterval: query => nextBriefRead(query.state.data?.refreshedAt),
@@ -66,7 +73,6 @@ export function WorkBriefSection() {
   })
   const data = brief.data
   const progressCount = data?.inProgress?.length ?? 0
-  const list = selectedList ?? (!data?.owe.length && progressCount > 0 ? 'inProgress' : 'owe')
   const visibleItems = data?.[list] ?? []
   const stale = data && data.day !== dublinDay()
   const generate = () => { setExpanded(true); refresh.mutate() }
@@ -88,16 +94,16 @@ export function WorkBriefSection() {
                 <span>Daily at 8 am Dublin time</span>
                 {data.refreshedAt && <span>Updated <time dateTime={data.refreshedAt}>{briefTimestamp(data.refreshedAt)}</time></span>}
               </p>
-              {data.personal && <PersonalBriefSection data={data.personal} day={data.day}/>}
               <div className="wb-lead" key={data.first?.key ?? 'empty'}>
                 <span className="wb-kicker"><Icon name="plan" size={15}/>First work block</span>
                 <h3>{data.first?.title ?? 'No new work block suggested'}</h3>
+                {data.first?.requestedBy && <p className="wb-hint wb-requester">{requesterLabel(data.first.requestedBy)}</p>}
                 {data.first && <><p className="wb-note">{data.first.reason}</p><div className="wb-actions">
                   <details className="wb-evidence"><summary>View sources</summary><Sources item={data.first}/></details>
                   <Button size="sm" variant="quiet" onClick={() => openFeedback({ item: data.first!, day: data.day })}>Feedback</Button>
                 </div></>}
               </div>
-              {data.calendarEventCount != null && <p className="wb-work-calendar td-hint">Read {data.calendarEventCount} work calendar {data.calendarEventCount === 1 ? 'event' : 'events'} for {stale ? briefDate(data.day) : 'today'}.</p>}
+              <UpcomingWorkMeetings calendar={data.workCalendar} day={data.day}/>
               <div className="wb-followups"><Tabs<BriefList> label="Work brief list" value={list} onChange={setList}
                 options={[
                   { value: 'owe', label: 'You owe · ' + data.owe.length },
@@ -107,6 +113,7 @@ export function WorkBriefSection() {
                 {visibleItems.length ? visibleItems.map(item => <FollowUp key={item.key} item={item} onFeedback={() => openFeedback({item, day: data.day})}/>) :
                   <p className="td-hint wb-empty">{emptyListText[list]}</p>}
               </div>
+              {data.personal && <PersonalBriefSection data={data.personal} day={data.day}/>}
               {!!data.agentFinished?.length && <details className="wb-agent-finished">
                 <summary>Finished by agents · {data.agentFinished.length}</summary>
                 <p className="wb-hint">Past seven days</p>

@@ -133,6 +133,7 @@ internal static class ChatDayOverview
 
     internal static object? WorkItem(BriefItem? item) => item == null ? null : new {
         title = Clip(item.Title), reason = Clip(item.Reason, 220), requestedReview = item.IsRequestedReview,
+        item.DirectRequestKind, requestedBy = Clip(item.RequestedBy, 120),
         agent = Clip(item.AgentLog?.Agent, 80), ticket = Clip(item.AgentLog?.Ticket, 48),
         handoff = Clip(item.AgentLog?.Note, 200), updatedAt = item.AgentLog?.At
     };
