@@ -50,6 +50,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
         />
         {error && <p className="login-err">Wrong password.</p>}
         <button className="btn" type="submit" disabled={busy}>{busy ? 'Checking…' : 'Enter'}</button>
+        <nav className="work-brief-info-links" aria-label="Work brief information">
+          <a href="/work-brief/overview.html">About Work Brief</a>
+          <a href="/work-brief/privacy.html">Privacy policy</a>
+          <a href="/work-brief/terms.html">Terms</a>
+        </nav>
       </form>
     </div>
   )
