@@ -16,6 +16,7 @@ public sealed record PersonalBriefData(List<PersonalBriefEvent> Calendar, List<P
 
 internal static class PersonalBrief
 {
+    internal const string NoCalendar = "Connect a personal calendar feed under Settings → Connect and label it Personal.";
     private const int CalendarLimit = 16, TodoLimit = 12, GoalLimit = 12, ActivityLimit = 14;
 
     internal static async Task<PersonalBriefData> ReadAsync(AppDbContext db, IConfiguration config,
@@ -72,16 +73,18 @@ internal static class PersonalBrief
         return [.. due.Where(t => t.Date == day), .. checklist, .. due.Where(t => t.Date != day)];
     }
 
-    private static async Task<(List<PersonalBriefEvent>, DateTimeOffset?, string?)> CalendarAsync(
-        AppDbContext db, IConfiguration config, DateOnly day, CancellationToken ct, IHttpClientFactory? clients)
+    internal static async Task<(List<PersonalBriefEvent>, DateTimeOffset?, string?)> CalendarAsync(
+        AppDbContext db, IConfiguration config, DateOnly day, CancellationToken ct, IHttpClientFactory? clients,
+        ClientClock? clientDay = null)
     {
-        var feeds = (await ApiEndpoints.LoadGoogleFeedsAsync(db)).Where(f => IsPersonalFeed(f, config)).DistinctBy(f => f.Id).ToList();
-        if (feeds.Count == 0) return ([], null, "Connect a personal calendar feed under Settings → Connect and label it Personal.");
+        var feeds = (await ApiEndpoints.LoadGoogleFeedsAsync(db, migrateLegacy: clientDay == null))
+            .Where(f => IsPersonalFeed(f, config)).DistinctBy(f => f.Id).ToList();
+        if (feeds.Count == 0) return ([], null, NoCalendar);
         var tomorrow = day.AddDays(1);
         var dateStart = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
         var dateEnd = dateStart.AddDays(1);
-        var localStart = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(day.ToDateTime(TimeOnly.MinValue), WorkCalendar.Dublin));
-        var localEnd = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(tomorrow.ToDateTime(TimeOnly.MinValue), WorkCalendar.Dublin));
+        var localStart = clientDay?.TodayStartUtc ?? new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(day.ToDateTime(TimeOnly.MinValue), WorkCalendar.Dublin));
+        var localEnd = clientDay?.TodayEndUtc ?? new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(tomorrow.ToDateTime(TimeOnly.MinValue), WorkCalendar.Dublin));
         var ids = feeds.Select(f => f.Id).ToArray();
         var events = new List<PersonalBriefEvent>();
         DateTimeOffset? checkedAt = null;

@@ -29,20 +29,33 @@ public static partial class ApiEndpoints
         await db.SaveChangesAsync();
     }
 
+    // null means no revert is due; an empty list means the expired override has no usable default.
+    private static async Task<List<ScheduleBlock>?> DueDefaultScheduleAsync(AppDbContext db, DateOnly today)
+    {
+        var revertRaw = await GetSecretAsync(db, "schedule.revertOn");
+        if (revertRaw is null || !DateOnly.TryParse(revertRaw, out var revert) || today < revert) return null;
+        var def = await GetSecretAsync(db, "schedule.default");
+        if (def == null) return [];
+        try { return ScheduleParser.Parse(def); }
+        catch (FormatException) { return []; }
+        catch (OverflowException) { return []; }
+    }
+
     /// <summary>If a temporary schedule's revert date has arrived, restore the saved default.</summary>
     internal static async Task EnsureScheduleCurrentAsync(AppDbContext db, DateOnly today)
     {
-        var revertRaw = await GetSecretAsync(db, "schedule.revertOn");
-        if (revertRaw is null || !DateOnly.TryParse(revertRaw, out var revert) || today < revert) return;
-        var def = await GetSecretAsync(db, "schedule.default");
+        var blocks = await DueDefaultScheduleAsync(db, today);
+        if (blocks == null) return;
         await DeleteSecretAsync(db, "schedule.revertOn");
-        if (def is null) return;
-        try
-        {
-            var blocks = ScheduleParser.Parse(def);
-            if (blocks.Count > 0) await ApplyScheduleBlocksAsync(db, blocks);
-        }
-        catch { /* leave the current schedule if the saved default won't parse */ }
+        if (blocks.Count > 0) await ApplyScheduleBlocksAsync(db, blocks);
+    }
+
+    internal static async Task<List<ScheduleBlock>> ReadDayRoutineAsync(AppDbContext db, DateOnly day)
+    {
+        // A chat read can precede Today's maintenance pass after midnight.
+        var reverted = await DueDefaultScheduleAsync(db, day);
+        return reverted is { Count: > 0 } ? reverted.Where(b => b.Day == day.DayOfWeek).OrderBy(b => b.StartMinutes).ToList()
+            : await RoutineRest.BlocksForDayAsync(db, day);
     }
 
     internal static async Task<object> ScheduleTodayAsync(AppDbContext db, ClientClock clock)

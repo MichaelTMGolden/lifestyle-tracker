@@ -1,0 +1,116 @@
+using Microsoft.EntityFrameworkCore;
+using PersonalDashboard.Api.Data;
+using PersonalDashboard.Api.Endpoints;
+using PersonalDashboard.Api.Schedule;
+using PersonalDashboard.Api.WorkBrief;
+
+namespace PersonalDashboard.Api.AssistantChat;
+
+internal static class ChatDayOverview
+{
+    internal static async Task<object> ReadAsync(AppDbContext db, ClientClock clock,
+        IHttpClientFactory clients, IConfiguration config, CancellationToken ct)
+    {
+        var day = clock.Today;
+        var truncatedSections = new List<string>();
+        IEnumerable<T> Limit<T>(IReadOnlyList<T> values, int count, string section)
+        {
+            if (values.Count > count) truncatedSections.Add(section);
+            return values.Take(count);
+        }
+
+        // Use the same tracker checks and agent overlay as the First work block on Today.
+        var work = await WorkBriefEndpoints.ReadLatestAsync(db, clients, config, ct, TimeSpan.FromSeconds(12));
+        var dublinDay = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(clock.UtcNow, WorkCalendar.Dublin));
+        var workBrief = work == null ? null : new {
+            work.Day, work.RefreshedAt, work.WorkRefreshedAt, stale = work.Day != dublinDay,
+            firstWorkBlock = WorkItem(work.First),
+            youOwe = Limit(work.Owe, 14, "workBrief.youOwe").Select(WorkItem).ToArray(),
+            waitingOn = Limit(work.Waiting, 10, "workBrief.waitingOn").Select(WorkItem).ToArray(),
+            inProgress = Limit(work.InProgress, 18, "workBrief.inProgress").Select(WorkItem).ToArray(),
+            finishedByAgents = Limit(work.AgentFinished, 8, "workBrief.finishedByAgents").Select(WorkItem).ToArray(),
+            warnings = Limit(work.Warnings, 8, "workBrief.warnings").Select(w => Clip(w, 200)).ToArray()
+        };
+
+        // These are saved minutes, including an explicit zero for an unlogged active habit.
+        // An open timer is separate until its session is stopped and credited.
+        var habits = await ApiEndpoints.HabitRowsAsync(db, day);
+        var timers = await db.HabitTimers.AsNoTracking().ToDictionaryAsync(t => t.HabitId, t => (DateTimeOffset?)t.StartedAt, ct);
+        var habitsToday = Limit(habits, 50, "habitsToday").Select(h => new {
+            name = Clip(h.Name), loggedMinutes = h.MinutesToday, done = h.DoneToday, h.TracksTime,
+            runningSince = timers.GetValueOrDefault(h.Id), h.CurrentStreak
+        }).ToArray();
+
+        var routineBlocks = await ApiEndpoints.ReadDayRoutineAsync(db, day);
+        var overlaps = await db.CalendarEvents.AsNoTracking()
+            .Where(e => e.StartsAt < clock.TodayEndUtc && e.EndsAt > clock.TodayStartUtc)
+            .Select(e => new Domain.CalendarEvent { Title = "", StartsAt = e.StartsAt, EndsAt = e.EndsAt }).ToListAsync(ct);
+        var routine = Limit(routineBlocks, 48, "routine").Select(b => new {
+            startMinutesSinceMidnight = b.StartMinutes, b.DurationMinutes, activity = Clip(b.Activity),
+            category = b.Category.ToString(), b.Protected,
+            overlappedByCalendar = SchedulePrecedence.IsOverlapped(b.StartMinutes, b.DurationMinutes, clock.TodayStartUtc, overlaps)
+        }).ToArray();
+
+        // Plan stores due dates as UTC-anchored dates. PlannedFor and checklist dates are device-local dates.
+        var tomorrow = new DateTimeOffset(day.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+        var taskRows = await db.TodoItems.AsNoTracking()
+            .Where(t => t.CompletedAt == null && (t.PlannedFor <= day || t.DueAt < tomorrow || t.IsPriority))
+            .OrderByDescending(t => t.IsPriority).ThenByDescending(t => t.PlannedFor == day)
+            .ThenBy(t => t.Priority).ThenBy(t => t.SortOrder).ThenBy(t => t.Id)
+            .Select(t => new { t.Title, t.PlannedFor, t.DueAt, t.IsPriority })
+            .Take(25).ToListAsync(ct);
+        var openTodos = Limit(taskRows, 24, "openTodos").Select(t => new {
+            title = Clip(t.Title), t.PlannedFor, dueDate = t.DueAt is { } due ? DateOnly.FromDateTime(due.UtcDateTime) : (DateOnly?)null,
+            t.IsPriority
+        }).ToArray();
+        var checklistRows = await ApiEndpoints.DailyTodosAsync(db, day);
+        var checklist = Limit(checklistRows, 24, "checklist").Select(t => new { title = Clip(t.Title), t.Done }).ToArray();
+        var pendingRows = await DailyPlanningEndpoints.PendingAsync(db, day);
+        var pendingCarryForward = Limit(pendingRows, 8, "pendingCarryForward")
+            .Select(t => new { title = Clip(t.Title), originalDate = t.Date }).ToArray();
+
+        var focus = await db.SkillGoals.AsNoTracking().Where(g => g.Placement == "focus" && g.DoneOn == null && !g.Habit!.Archived)
+            .OrderBy(g => g.Habit!.Name).ThenBy(g => g.Id)
+            .Select(g => new { g.Title, Habit = g.Habit!.Name, g.Horizon, g.CountValue, g.CountTarget, g.CountUnit,
+                g.InvestedMinutes, NextStep = g.Steps.Where(s => s.DoneOn == null).OrderBy(s => s.Position)
+                    .ThenBy(s => s.Id).Select(s => s.Title).FirstOrDefault() })
+            .Take(21).ToListAsync(ct);
+        var focusedGoals = Limit(focus, 20, "focusedGoals").Select(g => new {
+            title = Clip(g.Title), habit = Clip(g.Habit), g.Horizon, g.CountValue, g.CountTarget,
+            countUnit = Clip(g.CountUnit), g.InvestedMinutes, nextStep = Clip(g.NextStep)
+        }).ToArray();
+
+        var (events, syncedAt, notice) = await PersonalBrief.CalendarAsync(db, config, day, ct, null, clock);
+        var source = "saved calendar sync";
+        // An 8am brief can contain a newer direct personal-feed read than the calendar sync.
+        // Reuse it only for the same day window and while a personal feed is still configured.
+        var sameDayWindow = clock.TodayStartUtc == TimeZoneInfo.ConvertTimeToUtc(day.ToDateTime(TimeOnly.MinValue), WorkCalendar.Dublin)
+            && clock.TodayEndUtc == TimeZoneInfo.ConvertTimeToUtc(day.AddDays(1).ToDateTime(TimeOnly.MinValue), WorkCalendar.Dublin);
+        if (sameDayWindow && work?.Day == day && work.Personal is { CalendarSyncedAt: { } briefSync } saved
+            && (syncedAt == null || briefSync > syncedAt) && !string.Equals(notice, PersonalBrief.NoCalendar, StringComparison.Ordinal))
+        {
+            events = saved.Calendar;
+            syncedAt = briefSync;
+            notice = saved.CalendarNotice;
+            source = "saved daily brief";
+            if (saved.Truncated.Contains("calendar")) truncatedSections.Add("personalCalendar.events");
+        }
+        var personalCalendar = new { source, syncedAt, notice = Clip(notice, 240),
+            events = Limit(events, 16, "personalCalendar.events").Select(e => new {
+                title = Clip(e.Title), e.StartsAt, e.EndsAt, e.AllDay
+            }).ToArray() };
+
+        return new { dashboardDate = day, localTime = TimeOnly.FromDateTime(clock.LocalNow),
+            utcOffsetMinutes = -clock.OffsetMinutes, readAt = clock.UtcNow, workBrief, habitsToday, routine,
+            openTodos, checklist, pendingCarryForward, focusedGoals, personalCalendar, truncatedSections };
+    }
+
+    internal static object? WorkItem(BriefItem? item) => item == null ? null : new {
+        title = Clip(item.Title), reason = Clip(item.Reason, 220), requestedReview = item.IsRequestedReview,
+        agent = Clip(item.AgentLog?.Agent, 80), ticket = Clip(item.AgentLog?.Ticket, 48),
+        handoff = Clip(item.AgentLog?.Note, 200), updatedAt = item.AgentLog?.At
+    };
+
+    private static string? Clip(string? text, int limit = 180) =>
+        text == null || text.Length <= limit ? text : text[..(limit - 1)] + "…";
+}
