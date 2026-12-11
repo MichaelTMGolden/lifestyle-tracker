@@ -4,6 +4,8 @@ import type { SeasonRow } from './seasons'
 export type { SeasonRow }
 export type HevySyncResult = { ok: boolean; error: string | null; created: number; updated: number; deleted: number }
 export type WorkoutHabits = { strength: number | null; run: number | null; other: number | null }
+export type PractiseHabits = { voice: number | null; guitar: number | null }
+export type PractiseHubStatus = { hasKey: boolean; lastReceivedAt: string | null; sessions: number; path: string; habits: PractiseHabits }
 export type RecentWorkout = {
   id: number; type: string; title: string | null; startedAt: string; endedAt: string | null; durationMinutes: number
   distanceMeters: number | null; calories: number | null; averageHeartRate: number | null; source: string
@@ -624,6 +626,11 @@ export const api = {
   /** A new upload key, returned this once. */
   healthNewKey: () => post<{ key: string; path: string }>('/api/connections/health/key'),
   healthRevokeKey: () => send<void>('DELETE', '/api/connections/health/key'),
+  practiseHubStatus: () => get<PractiseHubStatus>('/api/connections/practise-hub'),
+  /** A new key for the Practise Hub desktop app, returned this once. */
+  practiseHubNewKey: () => post<{ key: string; path: string }>('/api/connections/practise-hub/key'),
+  practiseHubRevokeKey: () => send<void>('DELETE', '/api/connections/practise-hub/key'),
+  setPractiseHabits: (h: PractiseHabits) => send<PractiseHabits>('PUT', '/api/connections/practise-hub/habits', h),
   workoutHabits: () => get<WorkoutHabits>('/api/connections/workouts/habits'),
   setWorkoutHabits: (h: WorkoutHabits) => send<void>('PUT', '/api/connections/workouts/habits', h),
   recentWorkouts: (days = 90) => get<RecentWorkout[]>(`/api/workouts/recent?days=${days}`),
