@@ -26,6 +26,8 @@ public class AppDbContext : DbContext
     public DbSet<AppSecret> AppSecrets => Set<AppSecret>();
     public DbSet<WorkBriefConnection> WorkBriefConnections => Set<WorkBriefConnection>();
     public DbSet<WorkBriefNote> WorkBriefNotes => Set<WorkBriefNote>();
+    public DbSet<AgentLogEvent> AgentLogEvents => Set<AgentLogEvent>();
+    public DbSet<AgentLogTask> AgentLogTasks => Set<AgentLogTask>();
     public DbSet<WeeklyReview> WeeklyReviews => Set<WeeklyReview>();
     public DbSet<Goal> Goals => Set<Goal>();
     public DbSet<GoalSource> GoalSources => Set<GoalSource>();
@@ -87,6 +89,23 @@ public class AppDbContext : DbContext
         b.Entity<WorkBriefNote>().Property(x => x.ItemKey).HasMaxLength(96);
         b.Entity<WorkBriefNote>().Property(x => x.Text).HasMaxLength(500);
         b.Entity<WorkBriefNote>().HasIndex(x => new { x.Scope, x.Day });
+        b.Entity<AgentLogEvent>().HasKey(x => x.EventId);
+        b.Entity<AgentLogEvent>().Property(x => x.EventId).ValueGeneratedNever();
+        b.Entity<AgentLogEvent>().HasIndex(x => new { x.TaskId, x.Status }).IsUnique().HasFilter("\"Status\" <> 'update'");
+        b.Entity<AgentLogEvent>().HasIndex(x => x.OccurredAt);
+        b.Entity<AgentLogEvent>().Property(x => x.Actor).HasMaxLength(60);
+        b.Entity<AgentLogEvent>().Property(x => x.Note).HasMaxLength(300);
+        b.Entity<AgentLogEvent>().Property(x => x.Status).HasMaxLength(8);
+        b.Entity<AgentLogEvent>().HasOne(x => x.Task).WithMany().HasForeignKey(x => x.TaskId);
+        b.Entity<AgentLogTask>().HasKey(x => x.TaskId);
+        b.Entity<AgentLogTask>().Property(x => x.TaskId).ValueGeneratedNever();
+        b.Entity<AgentLogTask>().HasIndex(x => new { x.Status, x.OccurredAt });
+        b.Entity<AgentLogTask>().Property(x => x.Title).HasMaxLength(160);
+        b.Entity<AgentLogTask>().Property(x => x.Agent).HasMaxLength(60);
+        b.Entity<AgentLogTask>().Property(x => x.Actor).HasMaxLength(60);
+        b.Entity<AgentLogTask>().Property(x => x.Note).HasMaxLength(300);
+        b.Entity<AgentLogTask>().Property(x => x.Status).HasMaxLength(8);
+        b.Entity<AgentLogTask>().Property(x => x.Ticket).HasMaxLength(48);
         b.Entity<WeeklyReview>().HasIndex(x => x.WeekStart).IsUnique();
         // New column backfills to true for existing habits (so they stay in quick actions).
         b.Entity<Habit>().Property(h => h.ShowInQuickActions).HasDefaultValue(true);

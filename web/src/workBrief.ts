@@ -7,7 +7,10 @@ export const workTrackers = ['github', 'jira'] as const
 export const workSourceNames = { gmail: 'Work Gmail', calendar: 'Work calendar', slack: 'Slack', github: 'GitHub', jira: 'Jira' }
 type WorkTrackerSetup = Partial<Record<typeof workTrackers[number], boolean>>
 export type WorkConnections = Partial<Record<WorkSource, { configured: boolean; connected: boolean; viaPersonalAccount?: boolean }>>
-export type BriefItem = { key: string; title: string; reason: string; sources: { label: string; url: string }[] }
+export type BriefItem = {
+  key: string; title: string; reason: string; sources: { label: string; url: string }[]
+  agentLog?: { agent: string; ticket: string | null; at: string; note?: string | null; actor?: string | null } | null
+}
 export type PersonalBrief = {
   calendar: { title: string; startsAt: string; endsAt: string; allDay: boolean }[]
   todos: { title: string; date: string; kind: 'due' | 'planned' | 'checklist' }[]
@@ -21,6 +24,7 @@ export type WorkBrief = {
   day: string; first: BriefItem | null; owe: BriefItem[]; waiting: BriefItem[]; inProgress?: BriefItem[]
   warnings: string[]; calendarEventCount?: number | null; personal?: PersonalBrief | null
   refreshedAt?: string | null; workRefreshedAt?: string | null
+  agentFinished?: BriefItem[]; agentLogRevision?: number
 }
 export type WorkFeedback = {
   id: number
@@ -51,6 +55,7 @@ export const workBriefApi = {
   connect: (source: WorkSource) => send<{ url: string }>('POST', base + '/connections/' + source + '/start', undefined, workWrite),
   disconnect: (source: WorkSource) => send<void>('DELETE', base + '/connections/' + source, undefined, workWrite),
   latest: (signal?: AbortSignal) => get<WorkBrief | null>(base + '/latest', { ...workRead, signal }),
+  agentLogRevision: (signal?: AbortSignal) => get<number>(base + '/agent-log/revision', { ...workRead, signal }),
   generate: () => send<WorkBrief>('POST', base + '/generate', undefined, workWrite),
   feedback: () => get<WorkFeedback[]>(base + '/feedback', workRead),
   saveFeedback: (id: number | null, input: FeedbackInput) => id == null

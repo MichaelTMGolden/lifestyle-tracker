@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useOutletContext } from 'react-router-dom'
 import { Button, Card, Icon, SectionHead, Tabs } from '../../ui'
@@ -19,10 +19,22 @@ function Sources({ item }: { item: BriefItem }) {
     <a key={source.url} className="wb-link" href={source.url} target="_blank" rel="noopener noreferrer">{source.label} ↗</a>)}</div>
 }
 
+function AgentHandoff({ item }: { item: BriefItem }) {
+  const log = item.agentLog
+  if (!log?.note) return null
+  return <p className="wb-handoff"><small>Handoff from {log.actor || log.agent}</small>{log.note}</p>
+}
+
 function FollowUp({ item, onFeedback }: { item: BriefItem; onFeedback: () => void }) {
+  const labels = item.sources.map(s => s.label)
+  if (item.agentLog) {
+    labels.unshift(item.agentLog.agent)
+    if (item.agentLog.ticket) labels.push(item.agentLog.ticket)
+    labels.push(briefTimestamp(item.agentLog.at))
+  }
   return <details className="wb-item">
-    <summary><Icon name="review" size={17} /><span><b>{item.title}</b><small>{item.sources.map(s => s.label).join(' · ')}</small></span><Icon name="chevron" size={16}/></summary>
-    <div className="wb-item-body"><p>{item.reason}</p><Sources item={item}/><Button size="sm" variant="quiet" onClick={onFeedback}>Feedback</Button></div>
+    <summary><Icon name="review" size={17} /><span><b>{item.title}</b><small>{labels.join(' · ')}</small></span><Icon name="chevron" size={16}/></summary>
+    <div className="wb-item-body"><p>{item.reason}</p><AgentHandoff item={item}/>{item.sources.length > 0 && <><Sources item={item}/><Button size="sm" variant="quiet" onClick={onFeedback}>Feedback</Button></>}</div>
   </details>
 }
 
@@ -35,6 +47,13 @@ export function WorkBriefSection() {
   const brief = useQuery({ queryKey: workResultKey, queryFn: ({ signal }) => workBriefApi.latest(signal),
     refetchOnMount: 'always', refetchOnWindowFocus: 'always', refetchInterval: query => nextBriefRead(query.state.data?.refreshedAt),
     retry: false, gcTime: 30 * 60_000, networkMode: 'always' })
+  const revision = useQuery({ queryKey: ['work-brief-agent-log-revision'], queryFn: ({ signal }) => workBriefApi.agentLogRevision(signal),
+    refetchInterval: 60_000, refetchIntervalInBackground: false, refetchOnWindowFocus: false, retry: false })
+  const savedRevision = brief.data?.agentLogRevision ?? 0
+  const { isFetched, refetch } = brief
+  useEffect(() => {
+    if (isFetched && (revision.data ?? 0) > savedRevision) void refetch({ cancelRefetch: false })
+  }, [isFetched, revision.data, revision.dataUpdatedAt, savedRevision, refetch])
   const refresh = useMutation({
     mutationFn: workBriefApi.generate,
     onMutate: () => feedbackRevision,
@@ -65,7 +84,7 @@ export function WorkBriefSection() {
       {!data && brief.isSuccess && <Card as="div"><p className="wb-note">Your daily brief runs at 8 am Dublin time, including weekends. Choose Refresh brief to prepare it now.</p></Card>}
       {data &&
             <div className="wb-card">
-              <p className="wb-saved-time">{stale ? `Last saved brief · ${briefDate(data.day)}` : 'Today’s brief'}
+              <p className="wb-saved-time">{!data.refreshedAt ? 'Agent activity' : stale ? `Last saved brief · ${briefDate(data.day)}` : 'Today’s brief'}
                 <span>Daily at 8 am Dublin time</span>
                 {data.refreshedAt && <span>Updated <time dateTime={data.refreshedAt}>{briefTimestamp(data.refreshedAt)}</time></span>}
               </p>
@@ -88,6 +107,13 @@ export function WorkBriefSection() {
                 {visibleItems.length ? visibleItems.map(item => <FollowUp key={item.key} item={item} onFeedback={() => openFeedback({item, day: data.day})}/>) :
                   <p className="td-hint wb-empty">{emptyListText[list]}</p>}
               </div>
+              {!!data.agentFinished?.length && <details className="wb-agent-finished">
+                <summary>Finished by agents · {data.agentFinished.length}</summary>
+                <p className="wb-hint">Past seven days</p>
+                <ul>{data.agentFinished.map(item => <li key={item.key}><b>{item.title}</b>
+                  {item.agentLog && <small>{[item.agentLog.agent, item.agentLog.ticket, briefTimestamp(item.agentLog.at)].filter(Boolean).join(' · ')}</small>}
+                  <AgentHandoff item={item}/></li>)}</ul>
+              </details>}
               {data.warnings.length > 0 && <div className="wb-warnings" role="status">{data.warnings.map(note => <p key={note}>{note}</p>)}</div>}
               {appliedFeedback !== feedbackRevision && <p className="wb-revision" role="status">Feedback changed. Refresh this brief to apply it.</p>}
               <div className="wb-toolbar"><Button size="sm" variant="quiet" onClick={() => openFeedback({day:data.day})}>Give feedback</Button>

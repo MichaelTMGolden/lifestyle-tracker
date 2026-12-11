@@ -1,15 +1,19 @@
 namespace PersonalDashboard.Api.WorkBrief;
 
 public sealed record BriefSource(string Label, string Url);
+public sealed record BriefAgentActivity(string Agent, string? Ticket, DateTimeOffset At, string? Note, string? Actor);
 public sealed record BriefItem(string Key, string Title, string Reason, List<BriefSource> Sources)
 {
     public string[] TrackerReferences { get; init; } = [];
     public bool IsRequestedReview { get; init; }
+    public BriefAgentActivity? AgentLog { get; init; }
 }
 public sealed record WorkBriefResult(DateOnly Day, BriefItem? First, List<BriefItem> Owe,
     List<BriefItem> Waiting, List<string> Warnings, int? CalendarEventCount = null)
 {
     public List<BriefItem> InProgress { get; init; } = [];
+    public List<BriefItem> AgentFinished { get; init; } = [];
+    public int AgentLogRevision { get; init; }
     public PersonalBriefData? Personal { get; init; }
     public DateTimeOffset? RefreshedAt { get; init; }
     public DateTimeOffset? WorkRefreshedAt { get; init; }

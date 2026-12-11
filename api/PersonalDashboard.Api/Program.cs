@@ -200,7 +200,9 @@ app.Use(async (ctx, next) =>
         // The phone's workout upload checks its own key (exact path only).
         && !string.Equals(path, PersonalDashboard.Api.Endpoints.WorkoutEndpoints.IngestPath, StringComparison.OrdinalIgnoreCase)
         // Practise Hub's session upload checks its own key too (exact path only).
-        && !string.Equals(path, PersonalDashboard.Api.Endpoints.PractiseHubEndpoints.IngestPath, StringComparison.OrdinalIgnoreCase))
+        && !string.Equals(path, PersonalDashboard.Api.Endpoints.PractiseHubEndpoints.IngestPath, StringComparison.OrdinalIgnoreCase)
+        && !(HttpMethods.IsPost(ctx.Request.Method) && string.Equals(path, AgentLogStore.IngestPath, StringComparison.Ordinal))
+        && !(HttpMethods.IsGet(ctx.Request.Method) && string.Equals(path, AgentLogStore.TodayPath, StringComparison.Ordinal)))
     {
         if (ctx.Request.Cookies["pd_auth"] != AuthToken(appPassword!))
         {
@@ -245,6 +247,7 @@ app.MapGet("/healthz", () => Results.Ok(new { status = "ok", service = "personal
 app.MapApiEndpoints();
 PersonalDashboard.Api.Endpoints.WorkoutEndpoints.MapIngest(app);
 PersonalDashboard.Api.Endpoints.PractiseHubEndpoints.MapIngest(app);
+AgentLogStore.MapIngest(app);
 app.MapGroup("/api").MapTodayBundleEndpoints();
 var dashboardApi = app.MapGroup("/api");
 dashboardApi.MapWorkBrief();

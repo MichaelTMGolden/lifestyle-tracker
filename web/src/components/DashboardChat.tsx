@@ -97,6 +97,7 @@ export function DashboardChat({ open, onClose, onFeedbackSaved }: { open: boolea
         cache: 'no-store', headers: { 'X-Dashboard-Action': '1' },
       })
       resolveAction(action.token, saved.message)
+      void queryClient.invalidateQueries({ queryKey: ['work-brief-agent-log-revision'] })
       if (action.kind === 'propose_log_minutes') notifyChange()
       if (action.kind === 'propose_remember_feedback') {
         onFeedbackSaved()
@@ -126,7 +127,7 @@ export function DashboardChat({ open, onClose, onFeedbackSaved }: { open: boolea
     labelledBy="assistant-chat-title" className="assistant-panel">
     <div ref={log} className="assistant-log" role="log" aria-label="Conversation">
       {ready && !history.length && !pending && <p className="assistant-intro">
-        Ask about today’s meetings, add a to-do, log practice, or lighten your day.
+        Ask about today’s meetings or agent handoffs, add a to-do, log practice, or lighten your day.
       </p>}
       {history.map((message, index) => <div key={index}>
         <ChatMessage message={message} />

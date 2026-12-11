@@ -19,15 +19,17 @@ public static class WorkBriefEndpoints
             }
         }));
         brief.MapPost("/generate", Generate);
+        brief.MapGet("/agent-log/revision", async (AppDbContext db, CancellationToken ct) =>
+            Results.Ok(await AgentLogStore.RevisionAsync(db, ct)));
         brief.MapGet("/latest", async (DailyBriefRefresh refresh, IHttpClientFactory clients,
-            IConfiguration config, CancellationToken ct) =>
+            AppDbContext db, IConfiguration config, CancellationToken ct) =>
         {
             var saved = await refresh.LatestAsync(ct);
-            if (saved == null) return Results.NoContent();
-            var result = saved.Brief;
-            if (result.Day == WorkBriefGenerator.Today)
+            var result = saved?.Brief;
+            if (result?.Day == WorkBriefGenerator.Today)
                 result = await BriefActionStatus.RecheckAsync(result, clients, config, ct);
-            return Results.Ok(result);
+            result = await AgentBriefOverlay.ReadAsync(result, db, ct);
+            return result == null ? Results.NoContent() : Results.Ok(result);
         });
         brief.MapGet("/feedback", async (AppDbContext db, CancellationToken ct) =>
             Results.Ok(await db.WorkBriefNotes.AsNoTracking().OrderByDescending(n => n.UpdatedAt)
@@ -43,11 +45,12 @@ public static class WorkBriefEndpoints
         });
     }
 
-    private static async Task<IResult> Generate(DailyBriefRefresh refresh, CancellationToken ct)
+    private static async Task<IResult> Generate(DailyBriefRefresh refresh, AppDbContext db, CancellationToken ct)
     {
         try
         {
-            return Results.Ok(await refresh.RefreshAsync(scheduled: false, ct));
+            var saved = await refresh.RefreshAsync(scheduled: false, ct);
+            return Results.Ok(await AgentBriefOverlay.ReadAsync(saved, db, ct));
         }
         catch (WorkBriefException e)
         {

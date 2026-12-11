@@ -8,6 +8,18 @@ Opening today's saved brief also checks the current status of tickets and pull r
 
 **Refresh brief** checks the connected sources again. The dashboard reuses the work suggestions when the same day's evidence, saved feedback and relevant time context still match. If the work refresh fails and an earlier work brief is available from today, a warning shows when that work section was last checked.
 
+## Agent activity from Obsidian
+
+Each agent uses the writer to record a start, update or finish. Agents on the PC and the hosted dashboard assistant share one Markdown note per Dublin day. The writer sends structured events and reads the shared day back. A handoff can include a short outcome, blocker or next step. The writer only manages its generated daily files in the chosen folder. On rollover it removes earlier generated notes and carries forward open tasks. A PC that was asleep catches up on the next sync.
+
+Use the same task ID for the start and finish. Include the Jira key as soon as it is known at the start. In-progress claims and recent finishes appear on Today. A finish describes the agent's task; a linked Jira issue or pull request can still be open. Current tracker review requests remain visible.
+
+Dashboard chat can read the shared log on request and preview a start, update or finish by task ID, exact title or unique Jira key. Confirmed dashboard actions post a short activity description. The daily brief applies activity directly without a model call. When the owner asks the chat assistant about agent activity, selected log entries are sent to its configured model so it can answer.
+
+Configure `AGENT_LOG_KEY_SHA256` on the server with the SHA-256 digest printed by the writer during setup. The secret itself stays with the writer. The key permits reading the current agent log and sending agent events. Removing its digest revokes that writer. The dashboard assistant uses its existing authenticated server session.
+
+See the [shared log writer commands](../tools/agent-log.md) for setup, handoffs and sync.
+
 ## Set up the server
 
 Create a project API key in the OpenAI account that should pay for dashboard chat and work briefs. Check that the project has API billing or credits available. OpenAI bills API requests separately from a ChatGPT subscription. [OpenAI API keys](https://platform.openai.com/api-keys) · [API and ChatGPT billing](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform)
