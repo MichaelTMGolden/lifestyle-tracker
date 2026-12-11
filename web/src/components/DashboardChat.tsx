@@ -85,7 +85,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
       void queryClient.invalidateQueries({ queryKey: workResultKey })
       if (oweItemKey) void queryClient.invalidateQueries({ queryKey: oweDetailKey(oweItemKey) })
     }
-    if (goalHabitId && ['step_done', 'backlog_add', 'switch_focus'].includes(kind)) void refreshFocusGoals(queryClient, goalHabitId, true)
+    if (goalHabitId && ['step_done', 'backlog_add', 'switch_focus', 'focus_goal'].includes(kind)) void refreshFocusGoals(queryClient, goalHabitId, true)
   }
 
   async function submit() {
