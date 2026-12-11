@@ -125,8 +125,8 @@ export function Progress({ value, max, label }: { value: number; max: number; la
 
 /* ---------- Sheet ---------- */
 /** Bottom sheet on phones, centred panel on wider screens. Escape and a tap outside close it. */
-export function Sheet({ open, onClose, title, children, labelledBy }: {
-  open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; labelledBy?: string
+export function Sheet({ open, onClose, title, children, labelledBy, className }: {
+  open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; labelledBy?: string; className?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = labelledBy ?? 'ui-sheet-title'
@@ -143,7 +143,7 @@ export function Sheet({ open, onClose, title, children, labelledBy }: {
     if (!open || !d || !toastHost) return
     return toastHost.register(d)
   }, [open, toastHost])
-  return <dialog ref={ref} className="ui-sheet" aria-labelledby={titleId} onClose={onClose}
+  return <dialog ref={ref} className={cx('ui-sheet', className)} aria-labelledby={titleId} onClose={onClose}
     onClick={e => { if (e.target === e.currentTarget) onClose() }}>
     <div className="ui-sheet__grip" aria-hidden="true" />
     <div className="ui-sheet__head">

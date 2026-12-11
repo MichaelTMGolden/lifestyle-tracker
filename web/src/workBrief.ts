@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 export type WorkSource = 'gmail' | 'calendar' | 'slack'
 export const workSources: WorkSource[] = ['gmail', 'calendar', 'slack']
 export const workSourceNames = { gmail: 'Work Gmail', calendar: 'Work calendar', slack: 'Slack' }
-export type WorkConnections = Partial<Record<WorkSource, { configured: boolean; connected: boolean }>>
+export type WorkConnections = Partial<Record<WorkSource, { configured: boolean; connected: boolean; viaPersonalAccount?: boolean }>>
 export type BriefItem = { key: string; title: string; reason: string; sources: { label: string; url: string }[] }
 export type WorkBrief = { day: string; first: BriefItem | null; owe: BriefItem[]; waiting: BriefItem[]; warnings: string[]; calendarEventCount?: number | null }
 export type WorkFeedback = {

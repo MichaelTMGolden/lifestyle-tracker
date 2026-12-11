@@ -1044,6 +1044,9 @@ namespace PersonalDashboard.Api.Migrations
                     b.Property<string>("Details")
                         .HasColumnType("text");
 
+                    b.Property<bool>("RestInstead")
+                        .HasColumnType("boolean");
+
                     b.Property<int>("ScheduleBlockId")
                         .HasColumnType("integer");
 

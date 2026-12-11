@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.StaticFiles;
 using PersonalDashboard.Api.Alerts;
+using PersonalDashboard.Api.AssistantChat;
 using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Domain;
@@ -78,6 +79,9 @@ builder.Services.AddSingleton<ReviewSynthesisService>();
 builder.Services.AddScoped<WorkConnections>();
 builder.Services.AddScoped<IWorkTokenSource>(sp => sp.GetRequiredService<WorkConnections>());
 builder.Services.AddScoped<WorkBriefGenerator>();
+builder.Services.AddScoped<AssistantChatService>();
+builder.Services.AddDataProtection();
+builder.Services.AddScoped<ChatActions>();
 builder.Services.AddHttpClient("work-oauth", client => client.Timeout = TimeSpan.FromSeconds(30))
     .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddHttpClient("WorkBriefHttp", client =>
@@ -174,7 +178,8 @@ app.Use(async (ctx, next) =>
 {
     var path = ctx.Request.Path.Value ?? "";
     var workBrief = ctx.Request.Path.StartsWithSegments("/api/work-brief");
-    if (workBrief)
+    var assistantChat = ctx.Request.Path.StartsWithSegments("/api/assistant");
+    if (workBrief || assistantChat)
     {
         ctx.Response.Headers.CacheControl = "private, no-store";
         ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
@@ -182,7 +187,7 @@ app.Use(async (ctx, next) =>
             && ctx.Connection.RemoteIpAddress is { } address && System.Net.IPAddress.IsLoopback(address)))
         {
             ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-            await ctx.Response.WriteAsJsonAsync(new { error = "Configure dashboard sign-in to use the work brief." });
+            await ctx.Response.WriteAsJsonAsync(new { error = "Configure dashboard sign-in to use this feature." });
             return;
         }
     }
@@ -199,8 +204,8 @@ app.Use(async (ctx, next) =>
             return;
         }
     }
-    if (workBrief && !HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method)
-        && ctx.Request.Headers["X-Work-Brief"] != "1")
+    if ((workBrief || assistantChat) && !HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method)
+        && ctx.Request.Headers[workBrief ? "X-Work-Brief" : "X-Dashboard-Action"] != "1")
     {
         ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
         await ctx.Response.WriteAsJsonAsync(new { error = "Open the dashboard to perform this action." });
@@ -235,9 +240,10 @@ app.MapGet("/healthz", () => Results.Ok(new { status = "ok", service = "personal
 app.MapApiEndpoints();
 PersonalDashboard.Api.Endpoints.WorkoutEndpoints.MapIngest(app);
 app.MapGroup("/api").MapTodayBundleEndpoints();
-var workApi = app.MapGroup("/api");
-workApi.MapWorkBrief();
-workApi.MapWorkConnections();
+var dashboardApi = app.MapGroup("/api");
+dashboardApi.MapWorkBrief();
+dashboardApi.MapWorkConnections();
+dashboardApi.MapAssistantChat();
 app.MapSettingsEndpoints();
 app.MapSkillProgressEndpoints();
 app.MapExportEndpoints();

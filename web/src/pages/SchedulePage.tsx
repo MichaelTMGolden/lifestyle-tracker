@@ -32,7 +32,12 @@ export default function SchedulePage() {
   const load = useCallback(() => Promise.all([api.scheduleWeek(), api.scheduleStatus()])
     .then(([w, s]) => { setWeek(w); setStatus(s); setError(null) })
     .catch(e => setError(e instanceof Error ? e.message : String(e))), [])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    const refresh = () => { void load() }
+    refresh()
+    window.addEventListener('dashboard-routine-changed', refresh)
+    return () => window.removeEventListener('dashboard-routine-changed', refresh)
+  }, [load])
   usePoll(() => { void load() }, 180_000) // a temporary routine reverting shows up without a refresh
 
   async function doImport(mode: 'default' | 'temporary', revertOn?: string) {
@@ -53,6 +58,13 @@ export default function SchedulePage() {
   }
   async function saveNote(id: number, text: string) {
     await api.setBlockWeekNote(id, text)
+    await refreshSelection()
+  }
+  async function restoreBlock(id: number, week: string) {
+    await api.restoreRoutineBlock(id, week)
+    await refreshSelection()
+  }
+  async function refreshSelection() {
     const w = await api.scheduleWeek()
     setWeek(w)
     setSelected(sel => sel ? { ...sel, block: w.flatMap(d => d.blocks).find(b => b.id === sel.block.id) ?? sel.block } : sel)
@@ -68,8 +80,8 @@ export default function SchedulePage() {
       <button type="button" className={`sc-block${live ? ' sc-block--now' : ''}`} onClick={() => setSelected({ block: b, day: d })}
         style={{ ['--cat' as string]: categoryColor[b.category] ?? 'var(--rite-muted)' }}>
         <span className="sc-block__time">{fmtMinutes(b.startMinutes)}{b.durationMinutes ? <small>{b.durationMinutes}m</small> : null}</span>
-        <span className="sc-block__text"><span>{b.activity}{b.protected && <span className="sc-star" aria-label="protected"> ★</span>}</span>
-          <small>{b.weekOverride ? `This week: ${b.weekOverride}` : b.category}</small></span>
+        <span className="sc-block__text"><span>{b.restWeek ? 'Recovery time' : b.activity}{b.protected && <span className="sc-star" aria-label="protected"> ★</span>}</span>
+          <small>{b.restWeek ? 'Usually ' + b.activity : b.weekOverride ? `This week: ${b.weekOverride}` : b.category}</small></span>
       </button>
     </li>
   }
@@ -112,20 +124,21 @@ export default function SchedulePage() {
         </section>)}
       </div>}
 
-    <BlockSheet selected={selected} onClose={() => setSelected(null)} onSave={saveNote} />
+    <BlockSheet selected={selected} onClose={() => setSelected(null)} onSave={saveNote} onRestore={restoreBlock} />
     <ImportSheet file={pending} hasDefault={status.hasDefault} busy={busy} onCancel={() => setPending(null)} onApply={doImport} />
   </div>
 }
 
-function BlockSheet({ selected, onClose, onSave }: {
+function BlockSheet({ selected, onClose, onSave, onRestore }: {
   selected: { block: ScheduleBlock; day: string } | null; onClose: () => void; onSave: (id: number, text: string) => Promise<void>
+  onRestore: (id: number, week: string) => Promise<void>
 }) {
   return <Sheet open={selected != null} onClose={onClose} title={selected?.block.activity ?? ''} labelledBy="sc-block-title">
-    {selected && <BlockDetail key={selected.block.id} block={selected.block} day={selected.day} onSave={onSave} />}
+    {selected && <BlockDetail key={selected.block.id} block={selected.block} day={selected.day} onSave={onSave} onRestore={onRestore} />}
   </Sheet>
 }
 
-function BlockDetail({ block, day, onSave }: { block: ScheduleBlock; day: string; onSave: (id: number, text: string) => Promise<void> }) {
+function BlockDetail({ block, day, onSave, onRestore }: { block: ScheduleBlock; day: string; onSave: (id: number, text: string) => Promise<void>; onRestore: (id: number, week: string) => Promise<void> }) {
   const end = block.durationMinutes != null ? block.startMinutes + block.durationMinutes : null
   const override = block.weekOverride ?? null
   const [editing, setEditing] = useState(false)
@@ -143,6 +156,12 @@ function BlockDetail({ block, day, onSave }: { block: ScheduleBlock; day: string
       <span className="sc-dot" aria-hidden="true" />{block.category}{block.protected ? ' · protected' : ''} · {day} {fmtMinutes(block.startMinutes)}{end != null ? `–${fmtMinutes(end)}` : ' onward'}
     </p>
     {block.notes && <p className="sc-p">{block.notes}</p>}
+    {block.restWeek && <Button size="sm" disabled={busy} onClick={async () => {
+      setBusy(true); setError('')
+      try { await onRestore(block.id, block.restWeek!) }
+      catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+      finally { setBusy(false) }
+    }}>Restore this occurrence</Button>}
     {!editing ? <>
       {override ? <p className="sc-p"><b>This week:</b> {override}</p> : block.details ? <p className="sc-p">{block.details}</p> : <p className="sc-p sc-muted">No details for this block yet.</p>}
       <Button size="sm" variant="quiet" onClick={() => { setText(override ?? block.details ?? ''); setEditing(true) }}>{override ? 'Edit this week’s note' : 'Add a note for this week'}</Button>

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.Http.Headers;
+using System.Net.Mail;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.WebUtilities;
@@ -15,8 +16,25 @@ internal static class WorkCalendar
     internal static readonly TimeZoneInfo Dublin = TimeZoneInfo.FindSystemTimeZoneById("Europe/Dublin");
     private const int MaxMeetings = 64;
 
-    internal static async Task<WorkCalendarDay> ReadDayAsync(HttpClient client, string token, DateOnly day, CancellationToken ct)
+    internal static bool UsesPersonalAccount(IConfiguration config) =>
+        config["PERSONAL_GOOGLE_ACCOUNT"] != null || config["SHARED_WORK_CALENDAR_ID"] != null ||
+        config["PERSONAL_GOOGLE_CLIENT_ID"] != null || config["PERSONAL_GOOGLE_CLIENT_SECRET"] != null;
+
+    internal static string? SharedId(IConfiguration config)
     {
+        var id = config["SHARED_WORK_CALENDAR_ID"]?.Trim();
+        var account = config["PERSONAL_GOOGLE_ACCOUNT"]?.Trim();
+        if (!MailAddress.TryCreate(id, out var calendar) || calendar.Address != id ||
+            !MailAddress.TryCreate(account, out var personal) || personal.Address != account ||
+            string.Equals(id, account, StringComparison.OrdinalIgnoreCase)) return null;
+        return id;
+    }
+
+    internal static async Task<WorkCalendarDay> ReadDayAsync(HttpClient client, string token, DateOnly day, CancellationToken ct, IConfiguration config)
+    {
+        var shared = UsesPersonalAccount(config);
+        var id = shared ? SharedId(config) ?? throw new WorkConnectionException(503, "Configure the shared work calendar in Settings → Connect.") : "primary";
+        var endpoint = $"https://www.googleapis.com/calendar/v3/calendars/{Uri.EscapeDataString(id)}/events";
         static DateTime MidnightUtc(DateOnly date) => TimeZoneInfo.ConvertTimeToUtc(date.ToDateTime(TimeOnly.MinValue), Dublin);
         var from = MidnightUtc(day);
         var until = MidnightUtc(day.AddDays(1));
@@ -24,13 +42,13 @@ internal static class WorkCalendar
             ["timeMin"] = from.ToString("O"), ["timeMax"] = until.ToString("O"), ["timeZone"] = Dublin.Id,
             ["singleEvents"] = "true", ["orderBy"] = "startTime", ["showDeleted"] = "false",
             ["maxResults"] = MaxMeetings.ToString(CultureInfo.InvariantCulture), ["maxAttendees"] = "1",
-            ["fields"] = "nextPageToken,items(id,summary,start(date,dateTime),end(date,dateTime),endTimeUnspecified,status,transparency,eventType,attendees(self,responseStatus),htmlLink)"
+            ["fields"] = "accessRole,nextPageToken,items(id,summary,visibility,start(date,dateTime),end(date,dateTime),endTimeUnspecified,status,transparency,eventType,attendees(self,responseStatus),htmlLink)"
         };
         var meetings = new Dictionary<string, WorkMeeting>(StringComparer.Ordinal);
         var partial = false;
         for (var page = 0; page < 4; page++)
         {
-            var url = QueryHelpers.AddQueryString("https://www.googleapis.com/calendar/v3/calendars/primary/events", query);
+            var url = QueryHelpers.AddQueryString(endpoint, query);
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             try
@@ -38,12 +56,14 @@ internal static class WorkCalendar
                 using var response = await client.SendAsync(request, ct);
                 response.EnsureSuccessStatusCode();
                 using var data = await WorkBriefSources.ReadDocumentAsync(response, ct);
+                if (shared && data.RootElement.Str("accessRole") is not ("reader" or "writer" or "owner"))
+                    throw new WorkConnectionException(409, "Share the work calendar with your personal Google account using See all event details.");
                 // Google may omit an empty repeated field in a partial response.
                 IEnumerable<JsonElement> items = data.RootElement.TryGetProperty("items", out var rows) ? rows.EnumerateArray() : [];
                 foreach (var item in items)
                 {
                     WorkMeeting? meeting;
-                    try { meeting = ParseMeeting(item, day, from, until); }
+                    try { meeting = ParseMeeting(item, day, from, until, shared); }
                     catch (JsonException) { partial = true; continue; }
                     if (meeting is null || meetings.ContainsKey(meeting.Id)) continue;
                     if (meetings.Count == MaxMeetings) return new(meetings.Values.ToArray(), true);
@@ -61,7 +81,7 @@ internal static class WorkCalendar
         return new(meetings.Values.ToArray(), true);
     }
 
-    private static WorkMeeting? ParseMeeting(JsonElement item, DateOnly day, DateTimeOffset from, DateTimeOffset until)
+    private static WorkMeeting? ParseMeeting(JsonElement item, DateOnly day, DateTimeOffset from, DateTimeOffset until, bool shared)
     {
         if (item.Str("status") == "cancelled" || item.Str("eventType") is "workingLocation" or "birthday") return null;
         var owner = item.Array("attendees").FirstOrDefault(a => a.TryGetProperty("self", out var self) && self.ValueKind == JsonValueKind.True);
@@ -90,7 +110,8 @@ internal static class WorkCalendar
             startText = LocalTime(first);
             endText = last.HasValue ? LocalTime(last.Value) : null;
         }
-        var title = item.Str("summary").Trim();
+        var masked = shared && item.Str("visibility") is "private" or "confidential";
+        var title = masked ? "Private event" : item.Str("summary").Trim();
         if (title.Length == 0) title = "Untitled calendar event";
         return new(title[..Math.Min(title.Length, 240)], startText, endText, allDay,
             item.Str("transparency") != "transparent", rsvp is "tentative" or "needsAction" || item.Str("status") == "tentative",

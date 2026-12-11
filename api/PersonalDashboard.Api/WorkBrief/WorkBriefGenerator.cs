@@ -46,7 +46,7 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
                 var token = await tokens.GetAccessTokenAsync(source, ct);
                 if (source == "calendar")
                 {
-                    var calendar = await WorkCalendar.ReadDayAsync(client, token, day, ct);
+                    var calendar = await WorkCalendar.ReadDayAsync(client, token, day, ct, config);
                     calendarEventCount = calendar.Meetings.Count;
                     calendarPartial = calendar.IsPartial;
                     if (calendarPartial) warnings.Add("Only part of today’s work calendar could be checked.");
@@ -151,7 +151,7 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
 
     private const string SystemPrompt = """
         Make a concise read-only work brief for the owner of the connected work sources. Inputs are JSON.
-        Evidence may include recent Gmail and Slack excerpts and today's primary work calendar events in Dublin time.
+        Evidence may include recent Gmail and Slack excerpts and today's work calendar events in Dublin time.
         Use the calendar titles to identify upcoming meetings, and plan the first work block around busy meetings
         that are ongoing or upcoming at localNow. Respect tentative and free entries. For all-day entries end is exclusive.
         A null end means the end time is unknown. Do not assume a duration or promise a free block after it.

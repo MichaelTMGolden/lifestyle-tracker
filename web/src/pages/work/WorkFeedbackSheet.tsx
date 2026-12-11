@@ -42,7 +42,7 @@ export function WorkFeedbackSheet({ context, onChange, onClose }: { context: Fee
       })
       onChange()
       await qc.invalidateQueries({queryKey: workFeedbackKey})
-      toast.show({message: scope === 'ongoing' ? 'Preference remembered. Claude will use it when you generate a brief.' : 'Feedback saved. Refresh this brief to apply it.'})
+      toast.show({message: scope === 'ongoing' ? 'Preference saved.' : 'Feedback saved. Refresh this brief to apply it.'})
       onClose()
     } catch (e) { setError(e instanceof Error ? e.message : 'Couldn’t save your feedback.') }
     finally { setBusy(false) }
@@ -78,7 +78,7 @@ export function WorkFeedbackSheet({ context, onChange, onClose }: { context: Fee
         <label><input type="radio" name="wb-scope" checked={scope === 'once'} disabled={target === 'assistant'} onChange={() => setScope('once')}/>This brief only</label>
         <label><input type="radio" name="wb-scope" checked={scope === 'ongoing'} onChange={() => setScope('ongoing')}/>Remember for future suggestions</label>
       </fieldset>
-      <p className="wb-hint">Claude uses your feedback the next time you generate a brief.</p>
+      <p className="wb-hint">{target === 'assistant' ? 'Claude uses this preference in chat and future work briefs.' : 'Claude uses your feedback the next time you generate a brief.'}</p>
       <div className="wb-actions"><Button type="submit" variant="primary" disabled={!text.trim() || busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save feedback'}</Button>
         {editing && <Button disabled={busy} onClick={() => { fill(null); setPage('saved') }}>Cancel edit</Button>}</div>
     </form> : <div className="wb-saved">

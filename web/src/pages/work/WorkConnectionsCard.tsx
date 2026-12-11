@@ -8,7 +8,7 @@ import './workBrief.css'
 const returnMessages: Record<string, string> = {
   connected: 'Connection completed.', denied: 'Authorization was cancelled.',
   retry: 'Connection could not be completed. Try connecting again.',
-  'wrong-account': 'Choose the configured work account or Slack workspace and try again.',
+  'wrong-account': 'Choose the Google account or Slack workspace configured for this connection.',
 }
 
 export function WorkConnectionsCard() {
@@ -47,7 +47,8 @@ export function WorkConnectionsCard() {
               <div><b>{workSourceNames[source]}</b><small>Available after the dashboard server updates</small></div>
             </div>
             return <div key={source} className="wb-connection">
-              <div><b>{workSourceNames[source]}</b><small>{!data.configured ? 'Server setup required' : data.connected ? 'Connected · Read-only' : 'Ready to connect'}</small></div>
+              <div><b>{workSourceNames[source]}</b><small>{!data.configured ? 'Server setup required' : data.connected ? 'Connected · Read-only' : 'Ready to connect'}</small>
+                {data.viaPersonalAccount && <small>Shared calendar · Personal Google account</small>}</div>
               {(data.configured || data.connected) && <Button size="sm" variant={data.connected ? 'quiet' : 'ghost'} disabled={!!busy}
                 aria-label={(data.connected ? 'Disconnect ' : 'Connect ') + workSourceNames[source]} onClick={() => void change(source,data.connected)}>
                 {busy === source ? 'Working…' : data.connected ? 'Disconnect' : 'Connect'}</Button>}

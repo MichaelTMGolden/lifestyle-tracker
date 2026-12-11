@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Configuration;
 using PersonalDashboard.Api.WorkBrief;
 using Xunit;
 
@@ -8,6 +9,8 @@ namespace PersonalDashboard.Api.Tests;
 
 public class WorkCalendarTests
 {
+    private static readonly IConfiguration WorkAccount = new ConfigurationBuilder().Build();
+
     [Theory]
     [InlineData("2026-03-29", "2026-03-29T00:00:00Z", "2026-03-29T23:00:00Z")]
     [InlineData("2026-10-25", "2026-10-24T23:00:00Z", "2026-10-26T00:00:00Z")]
@@ -23,7 +26,7 @@ public class WorkCalendarTests
             Assert.DoesNotContain("email", query["fields"].ToString());
             return new { items = Array.Empty<object>() };
         }));
-        var result = await WorkCalendar.ReadDayAsync(client, "test", DateOnly.Parse(date), default);
+        var result = await WorkCalendar.ReadDayAsync(client, "test", DateOnly.Parse(date), default, WorkAccount);
         Assert.False(result.IsPartial);
         Assert.Empty(result.Meetings);
     }
@@ -49,7 +52,7 @@ public class WorkCalendarTests
                 new { id = "cancelled", start, end, status = "cancelled" }
             } };
         }));
-        var result = await WorkCalendar.ReadDayAsync(client, "test", new(2026, 4, 5), default);
+        var result = await WorkCalendar.ReadDayAsync(client, "test", new(2026, 4, 5), default, WorkAccount);
         Assert.False(result.IsPartial);
         Assert.Collection(result.Meetings, overnight => {
             Assert.Equal("Night handover", overnight.Title);
@@ -74,7 +77,7 @@ public class WorkCalendarTests
                 end = new { dateTime = "2026-04-05T14:00:00Z" }, endTimeUnspecified = true
             } } };
         }));
-        var result = await WorkCalendar.ReadDayAsync(client, "test", new(2026, 4, 5), default);
+        var result = await WorkCalendar.ReadDayAsync(client, "test", new(2026, 4, 5), default, WorkAccount);
         var meeting = Assert.Single(result.Meetings);
         Assert.Equal("2026-04-05T14:00:00+01:00", meeting.Start);
         Assert.Null(meeting.End);
@@ -89,9 +92,35 @@ public class WorkCalendarTests
                 new { id = "one", summary = "Review", start = new { date = "2026-12-10" }, end = new { date = "2026-12-11" } }
             } };
         }));
-        var result = await WorkCalendar.ReadDayAsync(client, "test", new(2026, 12, 10), default);
+        var result = await WorkCalendar.ReadDayAsync(client, "test", new(2026, 12, 10), default, WorkAccount);
         Assert.True(result.IsPartial);
         Assert.Single(result.Meetings);
+    }
+
+    [Fact]
+    public async Task Personal_connection_reads_only_the_shared_calendar_and_masks_private_titles()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+            ["PERSONAL_GOOGLE_ACCOUNT"] = "personal@example.test", ["SHARED_WORK_CALENDAR_ID"] = "work@example.test"
+        }).Build();
+        var role = "reader";
+        using var client = new HttpClient(new Feed(request => {
+            Assert.Equal("/calendar/v3/calendars/work@example.test/events", Uri.UnescapeDataString(request.RequestUri!.AbsolutePath));
+            Assert.Equal("test", request.Headers.Authorization?.Parameter);
+            var start = new { date = "2026-12-10" };
+            var end = new { date = "2026-12-11" };
+            return new { accessRole = role, items = new[] {
+                new { id = "shared", visibility = "default", summary = "Team meeting", start, end },
+                new { id = "masked", visibility = "private", summary = "Sensitive title", start, end }
+            }};
+        }));
+        var day = new DateOnly(2026, 12, 10);
+        var result = await WorkCalendar.ReadDayAsync(client, "test", day, default, config);
+        Assert.Equal(new[] { "Team meeting", "Private event" }, result.Meetings.Select(m => m.Title));
+        role = "freeBusyReader";
+        await Assert.ThrowsAsync<WorkConnectionException>(() => WorkCalendar.ReadDayAsync(client, "test", day, default, config));
+        config["SHARED_WORK_CALENDAR_ID"] = null;
+        await Assert.ThrowsAsync<WorkConnectionException>(() => WorkCalendar.ReadDayAsync(client, "test", day, default, config));
     }
 
     private sealed class Feed(Func<HttpRequestMessage, object> read) : HttpMessageHandler

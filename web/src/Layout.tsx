@@ -9,6 +9,7 @@ import { SKILL_GOALS_KEY } from './pages/habits/useSkillGoals'
 import { SKILL_GOALS_CHANGED } from './skillGoals'
 import { SessionWatcher } from './pages/focus/SessionWatcher'
 import { MobileActionBar } from './components/MobileActionBar'
+import { AssistantLauncher, DashboardChat } from './components/DashboardChat'
 import { QuickLogSheet } from './components/QuickLog'
 import { RouteErrorBoundary } from './components/RouteErrorBoundary'
 import { Icon, ListRow, Sheet, ToastProvider } from './ui'
@@ -56,6 +57,8 @@ export default function Layout() {
   const navigate = useNavigate()
   const [moreOpen, setMoreOpen] = useState(false)
   const [quickOpen, setQuickOpen] = useState(false)
+  const [chatOpen, setChatOpen] = useState(false)
+  const openChat = () => setChatOpen(true)
   const [feedback, setFeedback] = useState<FeedbackContext | null>(null)
   const [feedbackRevision, setFeedbackRevision] = useState(0)
   const openFeedback = (context: FeedbackContext = {}) => setFeedback(context)
@@ -127,7 +130,7 @@ export default function Layout() {
 
         <div className="shell-content">
           <main id="main-content" ref={main} tabIndex={-1}>
-            <RouteErrorBoundary key={location.pathname}><div className="route-view"><Outlet context={{openFeedback, feedbackRevision}} /></div></RouteErrorBoundary>
+            <RouteErrorBoundary key={location.pathname}><div className="route-view"><Outlet context={{openFeedback, feedbackRevision, openChat}} /></div></RouteErrorBoundary>
           </main>
         </div>
 
@@ -156,6 +159,8 @@ export default function Layout() {
         </Sheet>
       </div>
       <MobileActionBar />
+      <AssistantLauncher onOpen={openChat} />
+      <DashboardChat open={chatOpen} onClose={() => setChatOpen(false)} onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />
       {feedback && <WorkFeedbackSheet context={feedback} onChange={() => setFeedbackRevision(version => version + 1)}
         onClose={() => setFeedback(current => current === feedback ? null : current)}/>}
       {/* Desktop entry point; on phones the action bar opens its own. */}

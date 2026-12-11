@@ -139,6 +139,7 @@ export interface ScheduleBlock {
   notes: string | null
   details?: string | null
   weekOverride?: string | null
+  restWeek?: string | null
   category: string
   protected: boolean
   overlapped?: boolean
@@ -601,6 +602,7 @@ export const api = {
     return res.json() as Promise<{ blocks: number; days: number; mode: string; revertOn: string | null }>
   },
   setBlockWeekNote: (id: number, details: string) => send<{ id: number; weekOverride: string | null }>('PUT', `/api/schedule/blocks/${id}/week-note`, { details }),
+  restoreRoutineBlock: (id: number, week: string) => send<void>('DELETE', `/api/schedule/blocks/${id}/rest/${week}`),
   scheduleStatus: () => get<{ hasDefault: boolean; revertOn: string | null }>('/api/schedule/status'),
   restoreDefaultSchedule: () => post<{ blocks: number }>('/api/schedule/restore-default'),
   workouts: () => get<Workout[]>('/api/workouts'),
