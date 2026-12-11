@@ -113,7 +113,7 @@ public static class PractiseProgress
                 var k = points.Count >= 4 ? 2 : 1;
                 var from = points.Take(k).Average(p => p.Value);
                 var to = points.TakeLast(k).Average(p => p.Value);
-                if (from != 0) change = (int)Math.Round((higher ? to - from : from - to) / Math.Abs(from) * 100);
+                if (from != 0) change = (int)Math.Clamp(Math.Round((higher ? to - from : from - to) / Math.Abs(from) * 100), -999, 999);
             }
             out_.Add(new PractiseSkill(last.Activity, last.Name ?? last.Activity, last.Area, last.Kind, last.Unit, higher,
                 xs.Count, points.Count, Shown(xs[0]), Shown(last), Shown(best), change, last.RecordedOn, points));
@@ -138,7 +138,7 @@ public static class PractiseProgress
                 if (top is null || Better(s.Value!.Value, top.Value!.Value, s.HigherIsBetter!.Value)) top = s;
             }
         }
-        // Newest first, and only the latest best for each activity.
-        return bests.OrderByDescending(b => b.Date).GroupBy(b => b.Activity).Select(g => g.First()).Take(6).ToList();
+        // Each activity's bests were added oldest first, so its last one is the latest (even on one day).
+        return bests.GroupBy(b => b.Activity).Select(g => g.Last()).OrderByDescending(b => b.Date).Take(6).ToList();
     }
 }

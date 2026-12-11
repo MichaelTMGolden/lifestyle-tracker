@@ -29,13 +29,17 @@ function delta(now: number, before: number, unit: string) {
   return { text: 'same as the 7 before', tone: undefined }
 }
 
-/** Shows only on the habit Practise Hub sends this instrument's minutes to. */
+/** Shows only on the habit(s) Practise Hub sends minutes to; both instruments when they share one habit. */
 export function PractiseProgressSection({ habitId }: { habitId: number }) {
-  const status = useQuery({ queryKey: ['practise-hub-status'], queryFn: api.practiseHubStatus, staleTime: 5 * 60_000 })
+  const status = useQuery({ queryKey: ['practise-hub-status'], queryFn: api.practiseHubStatus })
   const habits = status.data?.habits
-  const instrument: PractiseInstrument | null = habits?.voice === habitId ? 'voice' : habits?.guitar === habitId ? 'guitar' : null
-  const progress = useQuery({ queryKey: ['practise-progress', instrument], queryFn: () => api.practiseProgress(instrument!), enabled: !!instrument })
-  if (!instrument || !progress.data?.hasData) return null
+  const instruments = (['voice', 'guitar'] as const).filter(i => habits?.[i] === habitId)
+  return <>{instruments.map(i => <InstrumentProgress key={i} instrument={i} />)}</>
+}
+
+function InstrumentProgress({ instrument }: { instrument: PractiseInstrument }) {
+  const progress = useQuery({ queryKey: ['practise-progress', instrument], queryFn: () => api.practiseProgress(instrument) })
+  if (!progress.data?.hasData) return null
   return <Section p={progress.data} />
 }
 
@@ -49,8 +53,9 @@ function Section({ p }: { p: Progress }) {
   const areaMax = Math.max(1, ...p.areas.map(a => a.minutes30))
   const quiet = p.quietAreas.map(areaLabel)
 
-  return <section className="pp" aria-labelledby="pp-title">
-    <h3 id="pp-title" className="hb-sheet__label">Practise Hub · {p.instrument === 'voice' ? 'voice' : 'guitar'} skills</h3>
+  const titleId = `pp-title-${p.instrument}`
+  return <section className="pp" aria-labelledby={titleId}>
+    <h3 id={titleId} className="hb-sheet__label">Practise Hub · {p.instrument === 'voice' ? 'voice' : 'guitar'} skills</h3>
 
     <div className="hb-sheet__stats">
       <Stat label="Last 7 days" value={p.thisWeek.minutes} unit="min" sub={week.text} tone={week.tone} />

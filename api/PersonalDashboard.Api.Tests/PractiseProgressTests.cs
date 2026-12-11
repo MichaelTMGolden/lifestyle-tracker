@@ -103,6 +103,14 @@ public class PractiseProgressTests
     }
 
     [Fact]
+    public void Two_bests_on_one_day_show_the_later_one()
+    {
+        var rows = new[] { S(5, value: 40), S(1, value: 45), S(1, value: 50) };
+        var b = Assert.Single(PractiseProgress.Build("voice", rows, Today).RecentBests);
+        Assert.Equal(("50%", "45%"), (b.Display, b.PreviousDisplay));
+    }
+
+    [Fact]
     public void Recent_bests_skip_first_runs_and_keep_the_latest_per_activity()
     {
         var rows = new[]
