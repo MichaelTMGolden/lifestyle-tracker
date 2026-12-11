@@ -17,6 +17,7 @@
 .wb-evidence summary::-webkit-details-marker,.wb-item summary::-webkit-details-marker { display:none; }
 .wb-followups { padding: var(--rite-3) var(--rite-4) 0; border-top: 1px solid var(--rite-border); }
 .wb-followups .ui-tabs { width: fit-content; max-width: 100%; margin-bottom: 5px; }
+.wb-followups .ui-tabs button { padding-block: 4px; line-height: 1.25; }
 .wb-item + .wb-item, .wb-toolbar { border-top: 1px solid var(--rite-border); }
 .wb-item summary { display: grid; grid-template-columns: 19px minmax(0,1fr) 16px; align-items: center; gap: 10px; min-height: 54px; padding: 6px 0; cursor:pointer; }
 .wb-item summary b { font-size:14px; font-weight:500; }

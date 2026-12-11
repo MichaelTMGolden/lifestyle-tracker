@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { Button, Card, Pill } from '../../ui'
-import { useWorkSetup, workBriefApi, workResultKey, workSetupKey, workSourceNames, workSources, type WorkSource } from '../../workBrief'
+import { useWorkSetup, workBriefApi, workResultKey, workSetupKey, workSourceNames, workSources, workTrackers, type WorkSource } from '../../workBrief'
 import './workBrief.css'
 
 const returnMessages: Record<string, string> = {
@@ -37,7 +37,7 @@ export function WorkConnectionsCard() {
   }
   return <section id="work-brief" aria-labelledby="wb-connect-title">
     <Card title={<span id="wb-connect-title">Work brief</span>} as="div">
-      <p className="cn-muted">When you generate a brief, the dashboard sends meeting titles and times from your connected work calendar to OpenAI. Connecting Gmail or Slack adds recent message excerpts.</p>
+      <p className="cn-muted">When you generate a brief, the dashboard sends OpenAI selected message excerpts, meeting details and work-item titles and statuses from your configured sources.</p>
       {returned && returnResult && Object.hasOwn(returnMessages,returnResult) && <p className="cn-p" role="status">{workSourceNames[returned]} · {returnMessages[returnResult]}</p>}
       {setup.isPending ? <p className="cn-muted" role="status">Checking setup…</p> :
         setup.isError ? <><p className="cn-error" role="alert">{setup.error.message}</p><Button size="sm" onClick={() => void setup.refetch()}>Retry</Button></> : <>
@@ -54,10 +54,17 @@ export function WorkConnectionsCard() {
                 {busy === source ? 'Working…' : data.connected ? 'Disconnect' : 'Connect'}</Button>}
             </div>
           })}
+          {workTrackers.map(tracker => {
+            const configured = setup.data.trackerSetup?.[tracker]
+            return <div key={tracker} className="wb-connection">
+              <div><b>{workSourceNames[tracker]}</b><small>{tracker === 'github' ? 'Issues and pull requests in selected repositories' : 'Issues in selected projects'}</small></div>
+              <Pill tone={configured ? 'good' : undefined}>{configured == null ? 'Waiting for server update' : configured ? 'Configured · Read-only' : 'Server setup required'}</Pill>
+            </div>
+          })}
           <div className="wb-connection"><div><b>OpenAI</b><small>Dashboard chat and work briefs</small></div>
             <Pill tone={setup.data.assistantConfigured ? 'good' : undefined}>{setup.data.assistantConfigured === undefined ? 'Waiting for server update' : setup.data.assistantConfigured ? 'Key configured' : 'Server setup required'}</Pill></div>
           {setup.data.assistantConfigured === false && <p className="cn-muted">Save your project key as <code>OPENAI_API_KEY</code> in Render’s environment settings. <a className="wb-link" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">OpenAI API keys ↗</a></p>}
-          {(!setup.data.assistantConfigured || workSources.some(s => !setup.data.connections[s]?.configured)) &&
+          {(!setup.data.assistantConfigured || workSources.some(s => !setup.data.connections[s]?.configured) || workTrackers.some(s => !setup.data.trackerSetup?.[s])) &&
             <a className="wb-link" href="https://github.com/MichaelTMGolden/lifestyle-tracker/blob/main/docs/work-brief.md" target="_blank" rel="noopener noreferrer">Work brief setup guide ↗</a>}
         </>}
       {error && <p className="cn-error" role="alert">{error}</p>}

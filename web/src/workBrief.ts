@@ -3,10 +3,12 @@ import { useQuery } from '@tanstack/react-query'
 
 export type WorkSource = 'gmail' | 'calendar' | 'slack'
 export const workSources: WorkSource[] = ['gmail', 'calendar', 'slack']
-export const workSourceNames = { gmail: 'Work Gmail', calendar: 'Work calendar', slack: 'Slack' }
+export const workTrackers = ['github', 'jira'] as const
+export const workSourceNames = { gmail: 'Work Gmail', calendar: 'Work calendar', slack: 'Slack', github: 'GitHub', jira: 'Jira' }
+type WorkTrackerSetup = Partial<Record<typeof workTrackers[number], boolean>>
 export type WorkConnections = Partial<Record<WorkSource, { configured: boolean; connected: boolean; viaPersonalAccount?: boolean }>>
 export type BriefItem = { key: string; title: string; reason: string; sources: { label: string; url: string }[] }
-export type WorkBrief = { day: string; first: BriefItem | null; owe: BriefItem[]; waiting: BriefItem[]; warnings: string[]; calendarEventCount?: number | null }
+export type WorkBrief = { day: string; first: BriefItem | null; owe: BriefItem[]; waiting: BriefItem[]; inProgress?: BriefItem[]; warnings: string[]; calendarEventCount?: number | null }
 export type WorkFeedback = {
   id: number
   scope: 'once' | 'ongoing'
@@ -29,7 +31,7 @@ export const workBriefApi = {
   async setup() {
     const [connections, status] = await Promise.all([
       get<WorkConnections>(base + '/connections', workRead),
-      get<{ assistantConfigured?: boolean }>(base + '/status', workRead),
+      get<{ assistantConfigured?: boolean; trackerSetup?: WorkTrackerSetup }>(base + '/status', workRead),
     ])
     return { connections, ...status }
   },
