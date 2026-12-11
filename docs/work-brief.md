@@ -53,7 +53,14 @@ For an approved integration, configure `https://YOUR-DASHBOARD/api/work-brief/co
 
 For GitHub, create a fine-grained personal access token under your work GitHub identity, select the repository owner and choose **Only select repositories**. Grant read access to Issues and Pull requests. Add the token and the same exact repository names in Render. For Jira, create a scoped API token for your Atlassian account, then add your site hostname, cloud ID, project keys, email and token in Render. You can find your site's cloud ID by opening `https://YOUR-SITE.atlassian.net/_edge/tenant_info`. The app limits Jira requests to your selected projects. The Jira token's provider permissions can be broader than that list. [GitHub token settings](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) · [Atlassian scoped API tokens](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/)
 
-After you save and deploy in Render, **Settings → Connect → Work brief** shows each tracker’s configuration status. **Generate** and **Refresh** check open GitHub issues assigned to the token owner, their open pull requests, requests for their review, and their assigned Jira issues in To Do or In Progress. The brief also checks references to individual issues and pull requests in its other sources within the selected repositories and projects. Completed work is omitted. If a tracker cannot be read, the brief reports the gap.
+After you save and deploy in Render, **Settings → Connect → Work brief** shows each tracker’s configuration status. **Generate** and **Refresh** search within the selected repositories and projects, taking the most recently updated items in each group.
+
+| Source | Active work checked per refresh |
+| --- | --- |
+| GitHub | Up to 20 open issues assigned to you, 20 open pull requests you authored and 20 pull requests awaiting your review. |
+| Jira | Up to 50 issues assigned to you in the In Progress status category and 20 assigned issues in To Do. In Review is included when your Jira workflow maps it to In Progress. |
+
+The brief also checks references to individual issues and pull requests in its other sources. Completed work is omitted. If a tracker cannot be read, the brief reports the gap.
 
 OpenAI receives the selected item’s title, reference, state and how the owner is involved. Tracker file contents, diffs, descriptions and comment bodies are excluded from the model input. To stop using a tracker, remove its token from the Render environment and deploy. You can also revoke the token in the provider's account settings.
 

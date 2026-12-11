@@ -380,6 +380,10 @@ public class WorkBriefGenerationTests
                     status = new { name = "To Do", statusCategory = new { key = "new" } } } };
                 if (uri.AbsolutePath.EndsWith("/search/jql"))
                 {
+                    var jql = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query)["jql"].ToString();
+                    var active = jql.Contains("statusCategory = \"In Progress\"");
+                    Assert.True(active || jql.Contains("statusCategory = \"To Do\""));
+                    if (active == (JiraCount == 1)) return Json(new { issues = Array.Empty<object>(), isLast = true });
                     if (JiraCount == 1) return Json(new { issues = new[] { ticket }, isLast = true });
                     var issues = Enumerable.Range(1, JiraCount).Select(n => new { key = $"TEST-{n}",
                         fields = new { summary = $"Work item {n}", status = new { name = "In progress", statusCategory = new { key = "indeterminate" } } } });
