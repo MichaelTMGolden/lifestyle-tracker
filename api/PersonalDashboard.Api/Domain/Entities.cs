@@ -580,6 +580,7 @@ public class ScheduleOverride
     public long Id { get; set; }
     public int ScheduleBlockId { get; set; }
     public ScheduleBlock? ScheduleBlock { get; set; }
+    public bool RestInstead { get; set; }
     public DateOnly WeekStart { get; set; }   // Monday of the week this applies to
     public string? Details { get; set; }
 }

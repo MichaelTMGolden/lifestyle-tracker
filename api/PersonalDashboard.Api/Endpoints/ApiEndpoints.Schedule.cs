@@ -30,7 +30,7 @@ public static partial class ApiEndpoints
     }
 
     /// <summary>If a temporary schedule's revert date has arrived, restore the saved default.</summary>
-    private static async Task EnsureScheduleCurrentAsync(AppDbContext db, DateOnly today)
+    internal static async Task EnsureScheduleCurrentAsync(AppDbContext db, DateOnly today)
     {
         var revertRaw = await GetSecretAsync(db, "schedule.revertOn");
         if (revertRaw is null || !DateOnly.TryParse(revertRaw, out var revert) || today < revert) return;
@@ -52,10 +52,7 @@ public static partial class ApiEndpoints
         var todayEnd = clock.TodayEndUtc;
         var dow = clock.DayOfWeek;
 
-        var blocks = await db.ScheduleBlocks.AsNoTracking()
-            .Where(b => b.Day == dow)
-            .OrderBy(b => b.StartMinutes)
-            .ToListAsync();
+        var blocks = await RoutineRest.BlocksForDayAsync(db, clock.Today);
 
         var events = await db.CalendarEvents.AsNoTracking()
             .Where(e => e.StartsAt < todayEnd && e.EndsAt > todayStart)
@@ -93,7 +90,7 @@ public static partial class ApiEndpoints
             // This week's one-off description overrides, keyed by block.
             var overrides = await db.ScheduleOverrides.AsNoTracking()
                 .Where(o => o.WeekStart == weekStart)
-                .ToDictionaryAsync(o => o.ScheduleBlockId, o => o.Details);
+                .ToDictionaryAsync(o => o.ScheduleBlockId);
             return blocks
                 .GroupBy(b => b.Day)
                 .OrderBy(g => ((int)g.Key + 6) % 7) // Monday-first
@@ -104,7 +101,8 @@ public static partial class ApiEndpoints
                     {
                         b.Id, b.StartMinutes, b.DurationMinutes, b.Activity, b.Notes, b.Details,
                         category = b.Category.ToString(), b.Protected,
-                        weekOverride = overrides.TryGetValue(b.Id, out var d) ? d : null,
+                        weekOverride = overrides.GetValueOrDefault(b.Id)?.Details,
+                        restWeek = overrides.GetValueOrDefault(b.Id)?.RestInstead == true && RoutineRest.IsFlexible(b) ? weekStart : (DateOnly?)null,
                     }),
                 })
                 .ToList();
@@ -122,12 +120,21 @@ public static partial class ApiEndpoints
             var row = await db.ScheduleOverrides.FirstOrDefaultAsync(o => o.ScheduleBlockId == id && o.WeekStart == weekStart);
             if (text is null)
             {
-                if (row is not null) db.ScheduleOverrides.Remove(row);
+                if (row?.RestInstead == true) row.Details = null;
+                else if (row is not null) db.ScheduleOverrides.Remove(row);
             }
             else if (row is null) db.ScheduleOverrides.Add(new ScheduleOverride { ScheduleBlockId = id, WeekStart = weekStart, Details = text });
             else row.Details = text;
             await db.SaveChangesAsync();
             return Results.Ok(new { id, weekOverride = text });
+        });
+
+        api.MapDelete("/schedule/blocks/{id:int}/rest/{weekStart}", async (int id, DateOnly weekStart, AppDbContext db) =>
+        {
+            // Restore only the occurrence the client opened, even if the week has rolled over.
+            await db.ScheduleOverrides.Where(o => o.ScheduleBlockId == id && o.WeekStart == weekStart && o.RestInstead)
+                .ExecuteUpdateAsync(set => set.SetProperty(o => o.RestInstead, false));
+            return Results.NoContent();
         });
 
         // --- Today's schedule with calendar precedence ---

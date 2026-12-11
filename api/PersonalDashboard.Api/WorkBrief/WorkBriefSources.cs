@@ -122,13 +122,16 @@ internal sealed class WorkBriefSources(HttpClient client, IConfiguration config)
         using var account = await FetchAsync(check, ct);
         var auth = account.RootElement;
         var user = auth.Str("user_id");
-        if (!SlackOk(auth) || !Regex.IsMatch(user, @"^[UW][A-Z0-9]+$") || auth.Str("team_id") != config["WORK_SLACK_TEAM_ID"])
+        var team = auth.Str("team_id");
+        var expectedUser = config["WORK_SLACK_USER_ID"]?.Trim();
+        if (!SlackOk(auth) || !Regex.IsMatch(user, @"^[UW][A-Z0-9]+$") || team != config["WORK_SLACK_TEAM_ID"]?.Trim() ||
+            (!string.IsNullOrEmpty(expectedUser) && user != expectedUser))
             throw new HttpRequestException("Slack identity unavailable.");
         var result = new List<BriefEvidence>();
         var failed = new List<string>();
         foreach (var mentions in new[] { false, true })
         {
-            try { result.AddRange(await SearchSlackAsync(token, user, since, mentions, ct)); }
+            try { result.AddRange(await SearchSlackAsync(token, user, team, since, mentions, ct)); }
             catch (Exception ex) when (IsReadFailure(ex, ct)) { failed.Add(mentions ? "channel mentions" : "direct messages"); }
         }
         if (failed.Count == 2) throw new HttpRequestException("Slack search unavailable.");
@@ -136,7 +139,7 @@ internal sealed class WorkBriefSources(HttpClient client, IConfiguration config)
         return result.DistinctBy(e => e.Key).ToList();
     }
 
-    private async Task<List<BriefEvidence>> SearchSlackAsync(string token, string user, DateTimeOffset since, bool mentions, CancellationToken ct)
+    private async Task<List<BriefEvidence>> SearchSlackAsync(string token, string user, string team, DateTimeOffset since, bool mentions, CancellationToken ct)
     {
         using var search = Authorized(HttpMethod.Post, "https://slack.com/api/assistant.search.context", token);
         search.Content = JsonContent.Create(new {
@@ -155,6 +158,8 @@ internal sealed class WorkBriefSources(HttpClient client, IConfiguration config)
         var evidence = new List<BriefEvidence>();
         foreach (var hit in result.RootElement.GetProperty("results").Array("messages").Take(SlackMatches))
         {
+            // Enterprise installations can return results from multiple workspaces.
+            if (hit.Str("team_id") != team) continue;
             var content = hit.Str("content");
             if (string.IsNullOrWhiteSpace(content) || (mentions && !content.Contains($"<@{user}>", StringComparison.Ordinal)
                 && !content.Contains($"<@{user}|", StringComparison.Ordinal))) continue;

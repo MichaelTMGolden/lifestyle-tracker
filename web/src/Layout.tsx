@@ -160,7 +160,7 @@ export default function Layout() {
       </div>
       <MobileActionBar />
       <AssistantLauncher onOpen={openChat} />
-      <DashboardChat open={chatOpen} onClose={() => setChatOpen(false)} />
+      <DashboardChat open={chatOpen} onClose={() => setChatOpen(false)} onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />
       {feedback && <WorkFeedbackSheet context={feedback} onChange={() => setFeedbackRevision(version => version + 1)}
         onClose={() => setFeedback(current => current === feedback ? null : current)}/>}
       {/* Desktop entry point; on phones the action bar opens its own. */}

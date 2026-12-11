@@ -96,6 +96,18 @@ public sealed class WorkConnectionTests : IDisposable
     }
 
     [Fact]
+    public async Task Unexpected_refreshed_Gmail_scopes_require_reconnection()
+    {
+        var start = await work.BeginAsync("gmail", default);
+        GmailGrant(expires:1);
+        Assert.Equal("connected", await work.CompleteAsync("gmail", State(start), start.BrowserNonce, "code", false, default));
+        http.Responses.Enqueue(new { scope = GmailScope + " https://www.googleapis.com/auth/gmail.send", access_token = "expanded", expires_in = 3600 });
+        var failure = await Assert.ThrowsAsync<WorkConnectionException>(() => work.GetAccessTokenAsync("gmail", default));
+        Assert.Equal(409, failure.StatusCode);
+        Assert.False((await work.StatusAsync(default))["gmail"].Connected);
+    }
+
+    [Fact]
     public async Task Calendar_uses_existing_google_callback_but_separate_consent_identity_refresh_and_storage()
     {
         var mail = await work.BeginAsync("gmail", default);
@@ -151,6 +163,44 @@ public sealed class WorkConnectionTests : IDisposable
         await work.RemoveAsync("slack", default);
         Assert.Equal("retry", await work.CompleteAsync("slack", State(replacement), replacement.BrowserNonce, "code", false, default));
         Assert.Empty(http.Requests);
+    }
+
+    [Fact]
+    public async Task Personal_calendar_grant_is_pinned_to_the_shared_calendar_identity_and_read_only_scope()
+    {
+        config["PERSONAL_GOOGLE_ACCOUNT"] = "personal@example.test";
+        Assert.False((await work.StatusAsync(default))["calendar"].Configured);
+        config["PERSONAL_GOOGLE_CLIENT_ID"] = "personal-client";
+        config["PERSONAL_GOOGLE_CLIENT_SECRET"] = "test-secret";
+        config["SHARED_WORK_CALENDAR_ID"] = "primary";
+        Assert.False((await work.StatusAsync(default))["calendar"].Configured);
+        config["SHARED_WORK_CALENDAR_ID"] = "personal@example.test";
+        Assert.False((await work.StatusAsync(default))["calendar"].Configured);
+        config["SHARED_WORK_CALENDAR_ID"] = "owner@example.test";
+        const string scopes = "https://www.googleapis.com/auth/calendar.events.readonly openid email";
+        async Task<string> Connect(string email, string returnedScopes)
+        {
+            var start = await work.BeginAsync("calendar", default);
+            var query = QueryHelpers.ParseQuery(new Uri(start.Url).Query);
+            Assert.Equal("personal-client", query["client_id"].Single());
+            Assert.Equal("personal@example.test", query["login_hint"].Single());
+            Assert.Contains("calendar.events.readonly", query["scope"].Single());
+            http.Responses.Enqueue(new { scope = returnedScopes, access_token = "shared-access", refresh_token = "refresh", expires_in = 3600 });
+            if (returnedScopes == scopes) http.Responses.Enqueue(new { email, email_verified = true });
+            return await work.CompleteAsync("calendar", State(start), start.BrowserNonce, "code", false, default);
+        }
+
+        Assert.Equal("wrong-account", await Connect("owner@example.test", scopes));
+        Assert.Equal("retry", await Connect("personal@example.test", scopes + " https://www.googleapis.com/auth/calendar.events"));
+        Assert.Equal("connected", await Connect("personal@example.test", scopes));
+        var status = (await work.StatusAsync(default))["calendar"];
+        Assert.True(status.ViaPersonalAccount);
+        Assert.True(status.Connected);
+        Assert.Equal("shared-access", await work.GetAccessTokenAsync("calendar", default));
+        Assert.False((await work.StatusAsync(default))["gmail"].Connected);
+        config["SHARED_WORK_CALENDAR_ID"] = "other@example.test";
+        Assert.False((await work.StatusAsync(default))["calendar"].Connected);
+        await Assert.ThrowsAsync<WorkConnectionException>(() => work.GetAccessTokenAsync("calendar", default));
     }
 
     private void SlackGrant(string team = "T-EXPECTED", string user = "U-OWNER", int expires = 43200) =>

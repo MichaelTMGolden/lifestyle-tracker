@@ -13,7 +13,7 @@ public sealed class WorkConnectionException(int statusCode, string message) : Ex
     public int StatusCode => statusCode;
 }
 
-public sealed record WorkConnectionStatus(bool Configured, bool Connected);
+public sealed record WorkConnectionStatus(bool Configured, bool Connected, bool ViaPersonalAccount = false);
 public sealed record WorkAuthorizationStart(string Url, string BrowserNonce);
 
 /// <summary>OAuth grants for the dashboard's single owner. Only server-side consumers can read an access token.</summary>
@@ -22,14 +22,15 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
     internal const string GmailScope = "https://www.googleapis.com/auth/gmail.readonly";
     internal const string CalendarScope = "https://www.googleapis.com/auth/calendar.events.owned.readonly";
     private const string GoogleEmailScope = "https://www.googleapis.com/auth/userinfo.email";
-    private const string CalendarScopes = CalendarScope + " openid " + GoogleEmailScope;
+    private const string SharedCalendarScope = "https://www.googleapis.com/auth/calendar.events.readonly";
+    private const string CalendarIdentity = " openid " + GoogleEmailScope;
     private const string CalendarStatePrefix = "calendar.";
     internal const string SlackScopes = "search:read.public,search:read.private,search:read.im,search:read.mpim";
     private static readonly TimeSpan FlowLifetime = TimeSpan.FromMinutes(10);
     internal static readonly string[] Sources = ["gmail", "slack", "calendar"];
-    private sealed record Provider(string Id, string Secret, string Account, string? User, string Callback);
-    private sealed record Flow(string Binding, string Verifier, DateTimeOffset ExpiresAt);
-    private sealed record Grant(string Access, string? Refresh, DateTimeOffset? ExpiresAt, string Account, string? User, string ClientId);
+    private sealed record Provider(string Id, string Secret, string Account, string? User, string Callback, string? SharedCalendar);
+    private sealed record Flow(string Binding, string Verifier, DateTimeOffset ExpiresAt, string? SharedCalendar = null);
+    private sealed record Grant(string Access, string? Refresh, DateTimeOffset? ExpiresAt, string Account, string? User, string ClientId, string? SharedCalendar = null);
 
     public string? PublicOrigin
     {
@@ -59,13 +60,17 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
     {
         var google = IsGoogle(source);
         if (!google && source != "slack") return null;
-        var id = config[google ? "WORK_GOOGLE_CLIENT_ID" : "WORK_SLACK_CLIENT_ID"];
-        var secret = config[google ? "WORK_GOOGLE_CLIENT_SECRET" : "WORK_SLACK_CLIENT_SECRET"];
-        var account = config[google ? "WORK_GMAIL_ACCOUNT" : "WORK_SLACK_TEAM_ID"]?.Trim();
+        var personal = source == "calendar" && WorkCalendar.UsesPersonalAccount(config);
+        var prefix = personal ? "PERSONAL_GOOGLE" : google ? "WORK_GOOGLE" : "WORK_SLACK";
+        var id = config[prefix + "_CLIENT_ID"];
+        var secret = config[prefix + "_CLIENT_SECRET"];
+        var account = config[personal ? "PERSONAL_GOOGLE_ACCOUNT" : google ? "WORK_GMAIL_ACCOUNT" : "WORK_SLACK_TEAM_ID"]?.Trim();
+        var calendar = personal ? WorkCalendar.SharedId(config) : null;
+        if (personal && calendar == null) return null;
         if (PublicOrigin is not string origin || EncryptionKey() is null || string.IsNullOrWhiteSpace(id) ||
             string.IsNullOrWhiteSpace(secret) || string.IsNullOrWhiteSpace(account)) return null;
         return new(id, secret, account, google ? null : config["WORK_SLACK_USER_ID"]?.Trim(),
-            $"{origin}/api/work-brief/connections/{(google ? "gmail" : "slack")}/callback");
+            $"{origin}/api/work-brief/connections/{(google ? "gmail" : "slack")}/callback", calendar);
     }
 
     private Provider RequiredSettings(string source) => Settings(source) ??
@@ -94,7 +99,8 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
             var provider = Settings(source);
             var row = rows.Find(r => r.Source == source);
             var grant = provider != null && row != null ? Unseal<Grant>(row) : null;
-            return new WorkConnectionStatus(provider != null, grant != null && Matches(provider!, grant));
+            return new WorkConnectionStatus(provider != null, grant != null && Matches(provider!, grant),
+                source == "calendar" && WorkCalendar.UsesPersonalAccount(config));
         });
     }
 
@@ -104,7 +110,7 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
         var state = (source == "calendar" ? CalendarStatePrefix : "") + Nonce();
         var browser = Nonce();
         var verifier = Nonce();
-        var flow = new Flow(Binding(state, browser), verifier, DateTimeOffset.UtcNow + FlowLifetime);
+        var flow = new Flow(Binding(state, browser), verifier, DateTimeOffset.UtcNow + FlowLifetime, provider.SharedCalendar);
         await Locked(source, async db => {
             await Store(db, Pending(source), flow, ct);
             return true;
@@ -118,7 +124,7 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
         {
             authorize = "https://accounts.google.com/o/oauth2/v2/auth";
             args["response_type"] = "code";
-            args["scope"] = source == "calendar" ? CalendarScopes : GmailScope;
+            args["scope"] = RequiredScopes(source, provider);
             args["access_type"] = "offline";
             args["prompt"] = "consent";
             args["login_hint"] = provider.Account;
@@ -145,7 +151,7 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
             if (flow == null || !CryptographicOperations.FixedTimeEquals(
                 Encoding.ASCII.GetBytes(flow.Binding), Encoding.ASCII.GetBytes(Binding(state, browser)))) return "retry";
             db.Remove(row!);
-            if (flow.ExpiresAt <= DateTimeOffset.UtcNow) return "retry";
+            if (flow.ExpiresAt <= DateTimeOffset.UtcNow || flow.SharedCalendar != provider.SharedCalendar) return "retry";
             if (denied) return "denied";
             if (string.IsNullOrWhiteSpace(code) || code.Length > 4096) return "retry";
             try
@@ -183,8 +189,9 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
                 var response = await Exchange(source, provider, new() { ["grant_type"] = "refresh_token", ["refresh_token"] = grant.Refresh });
                 var access = Text(response, "access_token") ?? throw Unavailable(source);
                 if (source == "slack" && Text(response, "token_type") != "user") throw Unavailable(source);
-                if (source == "calendar" && Text(response, "scope") is string scopes && !ScopesMatch(source, scopes))
-                    throw Unavailable(source);
+                if (IsGoogle(source) && response.TryGetProperty("scope", out var returnedScope) &&
+                    (returnedScope.ValueKind != JsonValueKind.String || !ScopesMatch(source, returnedScope.GetString()!, provider)))
+                    throw Reconnect(source);
                 var refresh = Text(response, "refresh_token") ?? (IsGoogle(source) ? grant.Refresh : null);
                 if (refresh == null) throw Unavailable(source);
                 var updated = grant with { Access = access, Refresh = refresh, ExpiresAt = Expiry(response, source, required:true) };
@@ -202,7 +209,7 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
 
     private static bool Matches(Provider provider, Grant grant) =>
         string.Equals(grant.Account, provider.Account, StringComparison.OrdinalIgnoreCase) && grant.ClientId == provider.Id &&
-        (string.IsNullOrEmpty(provider.User) || grant.User == provider.User);
+        (string.IsNullOrEmpty(provider.User) || grant.User == provider.User) && provider.SharedCalendar == grant.SharedCalendar;
 
     private async Task<Grant> ReadNewGrant(string source, JsonElement response, Provider provider)
     {
@@ -218,7 +225,7 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
         }
         else account = "";
         var access = Text(token, "access_token") ?? throw Unavailable(source);
-        if (!ScopesMatch(source, Text(token, "scope") ?? "")) throw Unavailable(source);
+        if (!ScopesMatch(source, Text(token, "scope") ?? "", provider)) throw Unavailable(source);
         var refresh = Text(token, "refresh_token");
         var expires = Expiry(token, source, required:IsGoogle(source));
         if (expires.HasValue && refresh == null) throw Unavailable(source);
@@ -233,12 +240,17 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
                 || verified.ValueKind != JsonValueKind.True)) throw Unavailable(source);
             account = Text(me, source == "calendar" ? "email" : "emailAddress") ?? throw Unavailable(source);
         }
-        return new(access, refresh, expires, account, user, provider.Id);
+        return new(access, refresh, expires, account, user, provider.Id, provider.SharedCalendar);
     }
 
-    private static bool ScopesMatch(string source, string scopes)
+    private static string RequiredScopes(string source, Provider provider) => source switch {
+        "gmail" => GmailScope, "calendar" => (provider.SharedCalendar == null ? CalendarScope : SharedCalendarScope) + CalendarIdentity,
+        _ => SlackScopes
+    };
+
+    private static bool ScopesMatch(string source, string scopes, Provider provider)
     {
-        var required = source switch { "gmail" => GmailScope, "calendar" => CalendarScopes, _ => SlackScopes };
+        var required = RequiredScopes(source, provider);
         var granted = scopes.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries)
             .Select(scope => source == "calendar" && scope == "email" ? GoogleEmailScope : scope);
         return required.Split([' ', ',']).ToHashSet(StringComparer.Ordinal).SetEquals(granted);

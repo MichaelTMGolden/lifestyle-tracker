@@ -70,10 +70,8 @@ public static partial class ApiEndpoints
         var readinessLabel = readinessResult.Label;
 
         // Next-up from the schedule (current block if now is inside one, else the next).
-        var dow = clock.DayOfWeek;
         await EnsureScheduleCurrentAsync(db, todayOnly);
-        var todays = await db.ScheduleBlocks.AsNoTracking().Where(b => b.Day == dow)
-            .OrderBy(b => b.StartMinutes).ToListAsync();
+        var todays = await RoutineRest.BlocksForDayAsync(db, todayOnly);
         var appointments = await db.CalendarEvents.AsNoTracking()
             .Where(e => e.StartsAt < todayEnd.AddDays(1) && e.EndsAt > todayStart).ToListAsync();
         var agenda = DayAgenda.Build(todays, appointments, todayStart);
@@ -81,10 +79,7 @@ public static partial class ApiEndpoints
         var next = agenda.FirstOrDefault(b => b.StartMinutes > nowMinutes);
 
         // Tomorrow's first block (for the evening wind-down preview).
-        var tomorrowDow = (DayOfWeek)(((int)dow + 1) % 7);
-        var tomorrowBlocks = await db.ScheduleBlocks.AsNoTracking()
-            .Where(b => b.Day == tomorrowDow).OrderBy(b => b.StartMinutes)
-            .ToListAsync();
+        var tomorrowBlocks = await RoutineRest.BlocksForDayAsync(db, todayOnly.AddDays(1));
         var tomorrowFirst = DayAgenda.Build(tomorrowBlocks, appointments, todayEnd).FirstOrDefault();
 
         return new

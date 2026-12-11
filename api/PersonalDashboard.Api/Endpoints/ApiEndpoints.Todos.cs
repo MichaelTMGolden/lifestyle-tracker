@@ -34,6 +34,19 @@ public static partial class ApiEndpoints
             .OrderBy(t => t.CompletedAt != null).ThenBy(t => t.SortOrder)
             .ThenBy(t => t.Priority).ThenBy(t => t.DueAt).ToListAsync();
 
+    internal static async Task CreateInboxTodoAsync(AppDbContext db, TodoItem input, CancellationToken ct = default)
+    {
+        input.Id = 0;
+        input.Title = input.Title.Trim();
+        input.CreatedAt = DateTimeOffset.UtcNow;
+        input.CompletedAt = null;
+        input.PlannedFor = null;
+        input.IsPriority = false;
+        input.SortOrder = (await db.TodoItems.MaxAsync(t => (int?)t.SortOrder, ct) ?? 0) + 1;
+        db.TodoItems.Add(input);
+        await db.SaveChangesAsync(ct);
+    }
+
     private static void MapTodos(RouteGroupBuilder api)
     {
         // --- Todos ---
@@ -42,17 +55,7 @@ public static partial class ApiEndpoints
         api.MapPost("/todos", async (TodoItem input, AppDbContext db) =>
         {
             if (string.IsNullOrWhiteSpace(input.Title)) return Results.BadRequest(new { error = "A title is required." });
-            input.Id = 0;
-            input.Title = input.Title.Trim();
-            input.CreatedAt = DateTimeOffset.UtcNow;
-            input.CompletedAt = null;
-            // Daily planning must go through the validated three-priority endpoint.
-            input.PlannedFor = null;
-            input.IsPriority = false;
-            // New tasks land at the bottom of the manual order.
-            input.SortOrder = (await db.TodoItems.MaxAsync(t => (int?)t.SortOrder) ?? 0) + 1;
-            db.TodoItems.Add(input);
-            await db.SaveChangesAsync();
+            await CreateInboxTodoAsync(db, input);
             return Results.Created($"/api/todos/{input.Id}", input);
         });
 

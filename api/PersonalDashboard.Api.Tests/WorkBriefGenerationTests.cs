@@ -192,6 +192,7 @@ public class WorkBriefGenerationTests
                 {
                     hits.Add(Hit("D123", "example.slack.com", "I am reviewing your request."));
                     hits.Add(Hit("D456", "example.slack.com.example.invalid", "EXCLUDED false permalink"));
+                    hits.Add(Hit("D789", "other.slack.com", "EXCLUDED other workspace", "TOTHER"));
                 }
                 if (!Empty && !isDm)
                 {
@@ -233,8 +234,8 @@ public class WorkBriefGenerationTests
         };
         private static object Part(string name, string text) => new { filename = name, mimeType = "text/plain",
             body = new { data = Convert.ToBase64String(Encoding.UTF8.GetBytes(text)).TrimEnd('=').Replace('+', '-').Replace('/', '_') } };
-        private static object Hit(string channel, string host, string content) => new {
-            channel_id = channel, author_user_id = "UCOLLEAGUE", author_name = "Colleague", message_ts = "1720000000.000001", content,
+        private static object Hit(string channel, string host, string content, string team = "TEXAMPLE") => new {
+            channel_id = channel, team_id = team, author_user_id = "UCOLLEAGUE", author_name = "Colleague", message_ts = "1720000000.000001", content,
             permalink = $"https://{host}/archives/{channel}/p1720000000000001",
             context_messages = new { after = new[] { new { user_id = "UOWNER", ts = "1720000010.123456",
                 text = channel.StartsWith('D') ? "I will follow up." : "EXCLUDED channel context" } } }

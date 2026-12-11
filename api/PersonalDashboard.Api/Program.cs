@@ -80,6 +80,8 @@ builder.Services.AddScoped<WorkConnections>();
 builder.Services.AddScoped<IWorkTokenSource>(sp => sp.GetRequiredService<WorkConnections>());
 builder.Services.AddScoped<WorkBriefGenerator>();
 builder.Services.AddScoped<AssistantChatService>();
+builder.Services.AddDataProtection();
+builder.Services.AddScoped<ChatActions>();
 builder.Services.AddHttpClient("work-oauth", client => client.Timeout = TimeSpan.FromSeconds(30))
     .RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddHttpClient("WorkBriefHttp", client =>

@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useQuery } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { get, send } from '../api'
+import { useTimer } from '../timer/useTimer'
+import { workFeedbackKey } from '../workBrief'
 import { Button, Icon, Sheet } from '../ui'
 import './DashboardChat.css'
 
-type Message = { role: 'user' | 'assistant'; content: string }
+type Preview = { kind: string; token: string; title: string; details: string[]; confirmLabel: string }
+type Message = { role: 'user' | 'assistant'; content: string; action?: Preview; outcome?: string }
+const historyText = (message: Message) => message.outcome ? `${message.content}\n${message.outcome}` : message.content
 type Status = { configured: boolean; capabilities: string[] }
 
 const endpoint = '/api/assistant'
@@ -20,11 +25,16 @@ export function AssistantLauncher({ onOpen }: { onOpen: () => void }) {
   </button>
 }
 
-export function DashboardChat({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function DashboardChat({ open, onClose, onFeedbackSaved }: { open: boolean; onClose: () => void; onFeedbackSaved: () => void }) {
+  const queryClient = useQueryClient()
+  const { notifyChange } = useTimer()
   const [history, setHistory] = useState<Message[]>([])
   const [draft, setDraft] = useState('')
   const [pending, setPending] = useState<Message | null>(null)
   const [error, setError] = useState('')
+  const [savingAction, setSavingAction] = useState(false)
+  const [actionError, setActionError] = useState('')
+  const actionInFlight = useRef(false)
   const activeRequest = useRef<AbortController | null>(null)
   const log = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -34,9 +44,9 @@ export function DashboardChat({ open, onClose }: { open: boolean; onClose: () =>
   })
   const ready = !status.isError && status.data?.configured && status.data.capabilities.includes('chat')
   const content = draft.trim()
-  const total = history.reduce((length, message) => length + message.content.length, content.length)
+  const total = history.reduce((length, message) => length + historyText(message).length, content.length)
   const chatFull = history.length + 1 > messageLimit || total > historyLimit
-  const canSend = ready && content.length > 0 && content.length <= userLimit && !chatFull && !pending
+  const canSend = ready && content.length > 0 && content.length <= userLimit && !chatFull && !pending && !savingAction
 
   useEffect(() => () => activeRequest.current?.abort(), [])
   useEffect(() => {
@@ -47,19 +57,23 @@ export function DashboardChat({ open, onClose }: { open: boolean; onClose: () =>
   }, [open, history, pending, error])
 
   async function submit() {
-    if (!canSend || activeRequest.current) return
+    if (!canSend || activeRequest.current || actionInFlight.current) return
     const request = new AbortController()
     activeRequest.current = request
     const message: Message = { role: 'user', content }
-    const messages = [...history, message]
+    const messages = [...history, message].map(m => ({
+      role: m.role, content: historyText(m),
+    }))
     setPending(message)
     setError('')
+    setActionError('')
     try {
-      const { reply } = await send<{ reply: string }>('POST', endpoint + '/chat', { messages }, {
+      const { reply, action } = await send<{ reply: string; action?: Preview }>('POST', endpoint + '/chat', { messages }, {
         cache: 'no-store', headers: { 'X-Dashboard-Action': '1' }, signal: request.signal,
       })
       if (typeof reply !== 'string' || !reply.trim()) throw new Error('The assistant returned an empty reply.')
-      setHistory([...messages, { role: 'assistant', content: reply }])
+      setHistory(previous => [...previous.map(m => m.action && !m.outcome ? { ...m, outcome: 'Superseded.' } : m),
+        message, { role: 'assistant', content: reply, action }])
       setDraft('')
     } catch (e) {
       if (!request.signal.aborted) setError(e instanceof Error ? e.message : 'Please try again.')
@@ -69,10 +83,41 @@ export function DashboardChat({ open, onClose }: { open: boolean; onClose: () =>
     }
   }
 
+  function resolveAction(token: string, outcome: string) {
+    setHistory(previous => previous.map(m => m.action?.token === token ? { ...m, outcome } : m))
+  }
+
+  async function confirmAction(action: Preview) {
+    if (actionInFlight.current || activeRequest.current) return
+    actionInFlight.current = true
+    setSavingAction(true)
+    setActionError('')
+    try {
+      const saved = await send<{ message: string }>('POST', endpoint + '/actions/confirm', { token: action.token }, {
+        cache: 'no-store', headers: { 'X-Dashboard-Action': '1' },
+      })
+      resolveAction(action.token, saved.message)
+      if (action.kind === 'propose_log_minutes') notifyChange()
+      if (action.kind === 'propose_remember_feedback') {
+        onFeedbackSaved()
+        void queryClient.invalidateQueries({ queryKey: workFeedbackKey })
+      }
+      if (action.kind === 'propose_lighten_today') window.dispatchEvent(new Event('dashboard-routine-changed'))
+      if (action.kind === 'propose_add_todo' || action.kind === 'propose_lighten_today')
+        for (const key of ['todos', 'today-bundle']) void queryClient.invalidateQueries({ queryKey: [key] })
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Couldn’t save. Try again.')
+    } finally {
+      actionInFlight.current = false
+      setSavingAction(false)
+    }
+  }
+
   function newChat() {
-    if (activeRequest.current) return
+    if (activeRequest.current || actionInFlight.current) return
     setHistory([])
     setError('')
+    setActionError('')
     input.current?.focus()
   }
 
@@ -81,16 +126,33 @@ export function DashboardChat({ open, onClose }: { open: boolean; onClose: () =>
     labelledBy="assistant-chat-title" className="assistant-panel">
     <div ref={log} className="assistant-log" role="log" aria-label="Conversation">
       {ready && !history.length && !pending && <p className="assistant-intro">
-        Ask about today’s work meetings, plan your day, or draft a message.
+        Ask about today’s meetings, add a to-do, log practice, or lighten your day.
       </p>}
-      {history.map((message, index) => <ChatMessage key={index} message={message} />)}
+      {history.map((message, index) => <div key={index}>
+        <ChatMessage message={message} />
+        {message.action && <section className="assistant-preview" aria-label="Proposed change">
+          <strong>{message.action.title}</strong>
+          <ul>{message.action.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul>
+          {message.outcome ? <p role="status">{message.outcome}</p> : <>
+            <div className="assistant-preview__buttons">
+              <Button size="sm" variant="primary" disabled={savingAction || !!pending} onClick={() => void confirmAction(message.action!)}>
+                {savingAction ? 'Saving…' : message.action.confirmLabel}
+              </Button>
+              <Button size="sm" variant="quiet" disabled={savingAction || !!pending} onClick={() => {
+                resolveAction(message.action!.token, 'Cancelled.'); setActionError('')
+              }}>Cancel</Button>
+            </div>
+            {actionError && <p className="assistant-error" role="alert">{actionError}</p>}
+          </>}
+        </section>}
+      </div>)}
       {pending && <><ChatMessage message={pending} /><p className="assistant-wait">Waiting for a reply…</p></>}
     </div>
     {!ready && <div className="assistant-setup">
       <p role="status">{status.isPending ? 'Checking chat availability…'
         : status.isError ? status.error.message
         : status.data.configured ? 'Chat is currently unavailable.'
-        : <>Set <code>ANTHROPIC_API_KEY</code> on the dashboard server to enable chat.</>}</p>
+        : <>Set <code>ANTHROPIC_API_KEY</code> on the dashboard server to enable chat. <Link to="/settings/connect#work-brief" onClick={onClose}>Connection settings</Link></>}</p>
       {!status.isPending && <Button size="sm" onClick={() => void status.refetch()} disabled={status.isFetching}>
         {status.isFetching ? 'Checking…' : 'Check again'}
       </Button>}
@@ -109,7 +171,7 @@ export function DashboardChat({ open, onClose }: { open: boolean; onClose: () =>
           }
         }} />
       <div className="assistant-actions">
-        <Button variant="quiet" disabled={!history.length || !!pending} onClick={newChat}>New chat</Button>
+        <Button variant="quiet" disabled={!history.length || !!pending || savingAction} onClick={newChat}>New chat</Button>
         <Button type="submit" variant="primary" disabled={!canSend}>{error ? 'Try again' : 'Send'}</Button>
       </div>
     </form>
