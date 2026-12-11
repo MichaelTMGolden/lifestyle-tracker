@@ -10,7 +10,7 @@ public record PractiseSkill(
     int Runs, int Days, string? FirstDisplay, string? LatestDisplay, string? BestDisplay,
     /// <summary>+ = better, as a percentage of where it started (null when the start was 0).</summary>
     int? ChangePct, DateOnly LastPractised, IReadOnlyList<PractisePoint> Points);
-public record PractiseBest(string Activity, string Name, string? Display, string? PreviousDisplay, DateOnly Date);
+public record PractiseBest(string Kind, string Activity, string Name, string? Display, string? PreviousDisplay, DateOnly Date);
 public record PractiseTotals(int Minutes, int Sessions, int ActiveDays, DateOnly? FirstDay);
 public record PractiseCompare(int Minutes, int Sessions, int Days);
 public record PractiseProgressResult(
@@ -137,11 +137,11 @@ public static class PractiseProgress
             foreach (var s in g.OrderBy(s => s.RecordedAt))
             {
                 if (top is not null && Better(s.Value!.Value, top.Value!.Value, s.HigherIsBetter!.Value) && s.RecordedOn > today.AddDays(-30))
-                    bests.Add(new PractiseBest(s.Activity, s.Name ?? s.Activity, Shown(s), Shown(top), s.RecordedOn));
+                    bests.Add(new PractiseBest(s.Kind, s.Activity, s.Name ?? s.Activity, Shown(s), Shown(top), s.RecordedOn));
                 if (top is null || Better(s.Value!.Value, top.Value!.Value, s.HigherIsBetter!.Value)) top = s;
             }
         }
-        // Each activity's bests were added oldest first, so its last one is the latest (even on one day).
-        return (bests.GroupBy(b => b.Activity).Select(g => g.Last()).OrderByDescending(b => b.Date).Take(6).ToList(), bests.Count);
+        // Each test (a kind and activity, as with skills) is scanned oldest first, so its last best is the latest.
+        return (bests.GroupBy(b => (b.Kind, b.Activity)).Select(g => g.Last()).OrderByDescending(b => b.Date).Take(6).ToList(), bests.Count);
     }
 }

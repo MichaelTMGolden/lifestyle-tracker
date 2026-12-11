@@ -76,7 +76,7 @@ function Section({ p }: { p: Progress }) {
     {p.recentBests.length > 0 && <>
       <h4 className="pp-sub">Recent personal bests</h4>
       <ul className="pp-bests">
-        {p.recentBests.map(b => <li key={b.activity}>
+        {p.recentBests.map(b => <li key={`${b.kind}|${b.activity}`}>
           <span className="pp-bests__name">{b.name}</span>
           <span><b>{b.display}</b>{b.previousDisplay && <small> · beat {b.previousDisplay}</small>}</span>
           <small className="pp-muted">{shortDate(b.date)}</small>

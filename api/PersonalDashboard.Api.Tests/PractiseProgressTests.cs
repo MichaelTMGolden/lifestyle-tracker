@@ -94,6 +94,18 @@ public class PractiseProgressTests
     }
 
     [Fact]
+    public void Session_and_benchmark_bests_of_one_activity_are_listed_separately()
+    {
+        var rows = new[]
+        {
+            S(10, value: 40), S(2, value: 50),
+            S(9, value: 20, kind: "bench"), S(5, value: 30, kind: "bench"),
+        };
+        var r = PractiseProgress.Build("voice", rows, Today);
+        Assert.Equal([("session", "50%"), ("bench", "30%")], r.RecentBests.Select(b => (b.Kind, b.Display)));
+    }
+
+    [Fact]
     public void Counts_every_recent_best_beyond_the_six_listed()
     {
         var rows = Enumerable.Range(0, 8).SelectMany(i => new[] { S(40, activity: $"games:g{i}", value: 10), S(2, activity: $"games:g{i}", value: 20) }).ToArray();

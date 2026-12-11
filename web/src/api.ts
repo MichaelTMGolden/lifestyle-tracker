@@ -23,7 +23,7 @@ export type PractiseProgress = {
   areas: { area: string; minutes30: number; minutesPrev30: number; sessions30: number; lastPractised: string | null }[]
   focusArea: string | null; quietAreas: string[]
   skills: PractiseSkill[]
-  recentBests: { activity: string; name: string; display: string | null; previousDisplay: string | null; date: string }[]
+  recentBests: { kind: string; activity: string; name: string; display: string | null; previousDisplay: string | null; date: string }[]
   /** Every record broken in the last 30 days; recentBests lists only the latest per activity. */
   personalBests30: number
 }
