@@ -84,7 +84,7 @@ OpenAI receives the selected item’s title, reference, state and how the owner 
 
 ## Chat and actions
 
-The chat button opens a conversation from any dashboard page. Try “What should I do first today?” to see the saved **First work block** alongside your schedule and work already underway. “How much Writing have I logged today?” looks up the minutes recorded against that habit. The assistant can also check your calendars, due to-dos, checklist and focused goals. Questions about work use the saved brief. **Refresh brief** reads Gmail and Slack again.
+The chat button opens a conversation from any dashboard page. Ask “What should I do next?” for one suggestion that fits the current time. Chat checks both calendars, the routine, work already underway, completed tasks and practice, focused goals, and recent habit activity against your current focus and cadence. If a calendar is unavailable, the time estimate is conditional. Ask “What’s my First work block?” for the priority from the saved work brief, or “How much Writing have I logged today?” for the minutes recorded against that habit. **Refresh brief** reads Gmail and Slack again.
 
 Each message sends the conversation and preferences saved for **All assistant suggestions** to OpenAI. When a question needs dashboard records, the app sends the relevant lookup results too. Ask specifically about health, sleep or workouts to include records from those areas. Closing the panel keeps the conversation in the current tab. **New chat** or a page reload clears it.
 

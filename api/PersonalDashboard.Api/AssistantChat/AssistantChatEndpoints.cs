@@ -9,7 +9,7 @@ public static class AssistantChatEndpoints
         var group = api.MapGroup("/assistant");
         group.MapGet("/status", (AssistantChatService chat) => Results.Ok(new {
             configured = chat.Configured,
-            capabilities = chat.Configured ? new[] { "chat", AssistantChatService.DayTool, ChatDashboardArea.ToolName,
+            capabilities = chat.Configured ? new[] { "chat", AssistantChatService.DayTool, AssistantChatService.NextActivityTool, ChatDashboardArea.ToolName,
                 ChatWorkItems.Name, AssistantChatService.MeetingTool, AssistantChatService.AgentLogTool, "action_previews" } : Array.Empty<string>()
         }));
         // Allows the full 48,000-character history even if every UTF-16 unit is JSON-escaped.

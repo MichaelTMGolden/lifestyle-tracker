@@ -37,6 +37,39 @@ internal static partial class AgentBriefOverlay
     private static IEnumerable<BriefItem> Actions(WorkBriefResult brief) =>
         brief.First == null ? brief.Owe : brief.Owe.Prepend(brief.First);
 
+    internal sealed record Claim(string Title, string? Ticket, bool Active, DateTimeOffset At);
+
+    // Use the same ownership rules for the work brief and for personal dashboard tasks.
+    internal sealed class Claims
+    {
+        private readonly ILookup<string, Claim> byTitle;
+        private readonly HashSet<string> activeTickets;
+        private readonly DateTimeOffset since;
+
+        internal Claims(IReadOnlyCollection<Claim> claims, DateOnly today)
+        {
+            byTitle = claims.ToLookup(t => TaskTitle(t.Title), StringComparer.OrdinalIgnoreCase);
+            activeTickets = claims.Where(t => t.Active).Select(t => t.Ticket).OfType<string>()
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            since = RecentSince(today);
+        }
+
+        internal bool Covers(BriefItem item) => !item.IsRequestedReview && Covers(item.Title, Tickets(item));
+
+        internal bool Covers(string title) => Covers(title, TicketSet(title));
+
+        private bool Covers(string title, HashSet<string> tickets)
+        {
+            if (MatchesTitle(TaskTitle(title), tickets)) return true;
+            // Replies, decisions and approvals can remain due while implementation is in progress.
+            return tickets.Count == 1 && activeTickets.Contains(tickets.Single()) && !SeparateObligation().IsMatch(title.Trim());
+        }
+
+        internal bool MatchesTitle(string title, HashSet<string> tickets, bool finishedOnly = false) =>
+            title.Length > 0 && byTitle[title].Any(t => (!finishedOnly || !t.Active) &&
+                (t.Ticket != null && tickets.Count > 0 ? tickets.Contains(t.Ticket) : t.Active || t.At >= since));
+    }
+
     // Apply after loading or persisting the base snapshot. A finish can then withdraw a
     // synthetic in-progress item immediately without writing over the model's source data.
     internal static WorkBriefResult Apply(WorkBriefResult? saved, IReadOnlyList<AgentLogEntry> tasks, DateOnly today)
@@ -46,32 +79,14 @@ internal static partial class AgentBriefOverlay
         var since = RecentSince(today);
         var active = tasks.Where(t => t.Status == "started").ToList();
         var finished = tasks.Where(t => t.Status == "finished" && t.OccurredAt >= since).Select(LogItem).ToList();
-        var activeTickets = active.Select(t => t.Ticket).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var tasksByTitle = tasks.ToLookup(t => TaskTitle(t.Title), StringComparer.OrdinalIgnoreCase);
-
-        bool SameScope(AgentLogEntry task, HashSet<string> tickets) =>
-            task.Ticket != null && tickets.Count > 0 ? tickets.Contains(task.Ticket) :
-            task.Status == "started" || task.OccurredAt >= since;
-
-        bool StillActionable(BriefItem item)
-        {
-            if (item.IsRequestedReview) return true;
-            var tickets = Tickets(item);
-            var title = TaskTitle(item.Title);
-            // A finish closes this agent task only. The Jira ticket can still have other work.
-            if (title.Length > 0 && tasksByTitle[title].Any(t => SameScope(t, tickets)))
-                return false;
-            // Replies, decisions and approvals can remain due while implementation is in progress.
-            return tickets.Count != 1 || !activeTickets.Contains(tickets.Single()) || SeparateObligation().IsMatch(item.Title.Trim());
-        }
-
-        var actions = Actions(brief).Where(StillActionable).ToList();
+        var claims = new Claims(tasks.Select(t => new Claim(t.Title, t.Ticket, t.Status == "started", t.OccurredAt)).ToList(), today);
+        var actions = Actions(brief).Where(item => !claims.Covers(item)).ToList();
         var progress = active.Select(LogItem).ToList();
         foreach (var existing in brief.InProgress)
         {
             var title = TaskTitle(existing.Title);
             var tickets = Tickets(existing);
-            if (title.Length > 0 && tasksByTitle[title].Any(t => t.Status == "finished" && SameScope(t, tickets)) &&
+            if (claims.MatchesTitle(title, tickets, finishedOnly: true) &&
                 !existing.Sources.Any(s => s.Label.StartsWith("Jira · ", StringComparison.Ordinal) || s.Label.StartsWith("GitHub", StringComparison.Ordinal)))
                 continue;
             var same = title.Length == 0 ? -1 : progress.FindIndex(p => p.AgentLog != null && p.Sources.Count == 0 &&
@@ -98,10 +113,13 @@ internal static partial class AgentBriefOverlay
         // Prefer the candidate's actual tracker references and title. General email and
         // Slack sources can mention other tickets in the same thread.
         var text = item.Title + " " + string.Join(' ', item.TrackerReferences.Where(r => !r.Contains('#')));
-        var result = TicketKey().Matches(text).Select(m => m.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var result = TicketSet(text);
         if (result.Count > 0) return result;
         foreach (var source in item.Sources.Where(s => s.Label.StartsWith("Jira · ", StringComparison.Ordinal)))
             foreach (Match match in TicketKey().Matches(source.Label)) result.Add(match.Value);
         return result;
     }
+
+    private static HashSet<string> TicketSet(string text) =>
+        TicketKey().Matches(text).Select(m => m.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
 }
