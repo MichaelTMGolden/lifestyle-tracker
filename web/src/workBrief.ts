@@ -10,6 +10,7 @@ export type WorkConnections = Partial<Record<WorkSource, { configured: boolean; 
 export type BriefItem = {
   key: string; title: string; reason: string; sources: { label: string; url: string }[]
   requestedBy?: string | null
+  isTrackedQuestion?: boolean; askedAt?: string | null
   agentLog?: { agent: string; ticket: string | null; at: string; note?: string | null; actor?: string | null } | null
 }
 export type PersonalBrief = {
@@ -30,6 +31,7 @@ export type WorkBrief = {
   warnings: string[]; calendarEventCount?: number | null; personal?: PersonalBrief | null
   refreshedAt?: string | null; workRefreshedAt?: string | null
   workCalendar?: BriefWorkCalendar | null
+  questionScan?: Record<string, number> | null
   agentFinished?: BriefItem[]; agentLogRevision?: number
 }
 export type WorkFeedback = {
@@ -63,6 +65,7 @@ export const workBriefApi = {
   latest: (signal?: AbortSignal) => get<WorkBrief | null>(base + '/latest', { ...workRead, signal }),
   agentLogRevision: (signal?: AbortSignal) => get<number>(base + '/agent-log/revision', { ...workRead, signal }),
   generate: () => send<WorkBrief>('POST', base + '/generate', undefined, workWrite),
+  markQuestionDone: (key: string) => send<void>('POST', base + '/questions/' + encodeURIComponent(key) + '/done', undefined, workWrite),
   feedback: () => get<WorkFeedback[]>(base + '/feedback', workRead),
   saveFeedback: (id: number | null, input: FeedbackInput) => id == null
     ? send<unknown>('POST', base + '/feedback', input, workWrite)

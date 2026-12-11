@@ -54,7 +54,9 @@ internal static partial class AgentBriefOverlay
             since = RecentSince(today);
         }
 
-        internal bool Covers(BriefItem item) => Covers(item.Title, Tickets(item), DirectWorkActions.IsIndependent(item));
+        internal bool Covers(BriefItem item) =>
+            !(item.IsTrackedQuestion && DirectWorkActions.IsIndependent(item)) &&
+            Covers(item.Title, Tickets(item), DirectWorkActions.IsIndependent(item));
 
         // A personal to-do is already an explicit owner instruction. Recognize distinct
         // replies and decisions, while any code review on the agent's ticket stays covered.

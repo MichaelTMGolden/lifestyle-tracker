@@ -174,6 +174,7 @@ public sealed class WorkConnections(IServiceScopeFactory scopes, IConfiguration 
         db.RemoveRange(rows);
         var saved = await db.AppSecrets.FindAsync([DailyBriefRefresh.StorageKey], ct);
         if (saved != null) db.Remove(saved);
+        await WorkQuestionInbox.ClearAsync(db, source, ct);
         return true;
     }, ct, disconnecting: true);
 

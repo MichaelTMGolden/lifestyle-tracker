@@ -8,6 +8,10 @@ The personal section includes today's personal calendar, due or planned to-dos, 
 
 Opening today's saved brief also checks the current status of tickets and pull requests linked to suggested actions. This check can move work into **In progress** or remove a finished item without a full refresh or OpenAI call. For this to catch an agent starting a task, have the agent mark its ticket **In Progress** when it starts.
 
+The first search for older unanswered questions covers the previous 90 days of work Gmail and Slack. Each morning or manual refresh checks another batch and checks saved questions for replies. Gmail includes archived mail addressed or copied to you. Slack checks direct messages and channel mentions within your existing access. Each question shows who asked, when, and a link back to its source.
+
+A saved question stays in **You owe** across days, including after it passes the 90-day discovery window. A verified reply closes it on refresh. Choose **Mark done** to remove it immediately, including when you answered elsewhere. A new question in the same conversation can appear separately. If a conversation cannot be checked, its existing question stays open. Disconnecting a source clears its saved questions and completion marks.
+
 **Refresh brief** checks the connected sources again. The dashboard reuses the work suggestions when the same day's evidence, saved feedback and relevant time context still match. If the work refresh fails and an earlier work brief is available from today, a warning shows when that work section was last checked.
 
 ## Agent activity from Obsidian
@@ -61,7 +65,7 @@ The iCal subscriptions on Today and Plan have their own permissions. To use the 
 
 The Gmail connection can use a web client in a personally owned Google Cloud project. Enable the Gmail API, register the same callback above, and set `WORK_GOOGLE_CLIENT_ID`, `WORK_GOOGLE_CLIENT_SECRET` and `WORK_GMAIL_ACCOUNT` on Render. Choose **Work Gmail → Connect** and authorize the **work mailbox**. Workspace app-access policies apply to that sign-in. Calendar sharing grants no mailbox access. [Gmail API scopes](https://developers.google.com/workspace/gmail/api/auth/scopes)
 
-The Gmail grant can read the mailbox. On a scheduled or manual refresh, the dashboard requests up to 20 recent threads from the last seven days in Inbox and Sent, excludes spam, trash, drafts, promotions and social messages, and selects short excerpts for the work brief.
+The Gmail grant can read the mailbox. In addition to older-question discovery and reply checks, each refresh reads up to 20 recent threads from the last seven days in Inbox and Sent. It excludes spam, trash, drafts, promotions and social messages and selects short excerpts for the work brief.
 
 ## Optional Slack
 

@@ -19,6 +19,7 @@ public static class WorkBriefEndpoints
             }
         }));
         brief.MapPost("/generate", Generate);
+        brief.MapPost("/questions/{key}/done", WorkQuestionCompletion.MarkDoneAsync);
         brief.MapGet("/agent-log/revision", async (AppDbContext db, CancellationToken ct) =>
             Results.Ok(await AgentLogStore.RevisionAsync(db, ct)));
         brief.MapGet("/latest", async (IHttpClientFactory clients,
@@ -48,15 +49,18 @@ public static class WorkBriefEndpoints
         var result = saved?.Brief;
         if (result != null)
             result = await BriefActionStatus.RecheckAsync(result, clients, config, ct, trackerTimeout);
-        return await AgentBriefOverlay.ReadAsync(result, db, ct);
+        return await VisibleAsync(result, db, ct);
     }
+
+    private static async Task<WorkBriefResult?> VisibleAsync(WorkBriefResult? brief, AppDbContext db, CancellationToken ct) =>
+        await WorkQuestionCompletion.FilterAsync(await AgentBriefOverlay.ReadAsync(brief, db, ct), db, ct);
 
     private static async Task<IResult> Generate(DailyBriefRefresh refresh, AppDbContext db, CancellationToken ct)
     {
         try
         {
             var saved = await refresh.RefreshAsync(scheduled: false, ct);
-            return Results.Ok(await AgentBriefOverlay.ReadAsync(saved, db, ct));
+            return Results.Ok(await VisibleAsync(saved, db, ct));
         }
         catch (WorkBriefException e)
         {

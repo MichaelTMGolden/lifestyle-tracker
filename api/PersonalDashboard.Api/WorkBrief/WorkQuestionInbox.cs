@@ -1,0 +1,201 @@
+using System.Text.Json;
+using PersonalDashboard.Api.Data;
+using PersonalDashboard.Api.Domain;
+using PersonalDashboard.Api.Integrations;
+
+namespace PersonalDashboard.Api.WorkBrief;
+
+// Keep one encrypted inbox per connection. Refresh owns the daily-brief database lock for
+// the whole read/classify/save cycle. Manual completions have independent, idempotent keys.
+internal sealed class WorkQuestionInbox
+{
+    internal sealed record Entry(BriefItem Item, QuestionPointer Pointer, DateTimeOffset LastAttempt);
+    internal sealed class ProviderState
+    {
+        public string? Cursor { get; set; }
+        public List<Entry> Open { get; set; } = [];
+        public Dictionary<string, DateTimeOffset> Answered { get; set; } = [];
+    }
+
+    private readonly Dictionary<string, ProviderState> states = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string?> candidateCursors = [];
+    private readonly Dictionary<string, QuestionPointer> pointers = [];
+    private readonly Dictionary<string, BriefSource> bookmarks = [];
+    private readonly HashSet<string> unavailableBookmarks = [];
+    private readonly List<BriefItem> newQuestions = [];
+    private readonly Dictionary<string, int> scanned = [];
+    private bool classified;
+    internal Func<QuestionPointer, CancellationToken, Task<(QuestionPointer Pointer, BriefSource Link)>>? ResolveSlackBookmark { private get; set; }
+    private readonly HashSet<string> done;
+    internal List<string> Warnings { get; } = [];
+    private DateTimeOffset Now { get; }
+    private WorkQuestionInbox(DateTimeOffset now, HashSet<string> doneKeys) { Now = now; done = doneKeys; }
+
+    private static string StorageKey(string provider) => "daily-brief.questions.v1." + provider.ToLowerInvariant();
+
+    internal static async Task<WorkQuestionInbox> LoadAsync(AppDbContext db, DateTimeOffset now, CancellationToken ct)
+    {
+        var inbox = new WorkQuestionInbox(now, await WorkQuestionCompletion.DoneAsync(db, ct));
+        foreach (var provider in new[] { "Gmail", "Slack" })
+        {
+            var row = await db.AppSecrets.FindAsync([StorageKey(provider)], ct);
+            var state = row == null ? new ProviderState() :
+                JsonSerializer.Deserialize<ProviderState>(SecretCrypto.Decrypt(row.Value)
+                    ?? throw new InvalidOperationException("The saved question inbox could not be read."))
+                    ?? throw new InvalidOperationException("The saved question inbox is incomplete.");
+            state.Open.RemoveAll(e => inbox.done.Contains(e.Item.Key));
+            // Closed keys only guard against rediscovery. Open questions have no expiry.
+            foreach (var key in state.Answered.Where(kv => kv.Value < now.AddDays(-91)).Select(kv => kv.Key).ToList())
+                state.Answered.Remove(key);
+            inbox.states.Add(provider, state);
+        }
+        return inbox;
+    }
+
+    internal QuestionHistoryRequest Request(string provider)
+    {
+        var state = states[provider];
+        var watches = state.Open.OrderBy(e => e.LastAttempt).ThenBy(e => e.Item.Key, StringComparer.Ordinal)
+            .Take(provider == "Slack" ? 2 : 12).Select(e => new QuestionWatch(e.Item.Key, e.Pointer)).ToList();
+        return new(Now, Now.AddDays(-90), state.Cursor, watches);
+    }
+
+    internal void Received(string provider, QuestionHistoryRequest request, QuestionHistoryRead read)
+    {
+        var state = states[provider];
+        var attempted = request.Open.Select(w => w.Key).ToHashSet();
+        var savedKeys = state.Open.Select(e => e.Item.Key).ToHashSet();
+        foreach (var key in read.AnsweredKeys.Where(savedKeys.Contains))
+            state.Answered[key] = Now;
+        state.Open.RemoveAll(e => state.Answered.ContainsKey(e.Item.Key));
+        for (int i = 0; i < state.Open.Count; i++)
+            if (attempted.Contains(state.Open[i].Item.Key))
+                state.Open[i] = state.Open[i] with { LastAttempt = Now };
+        candidateCursors[provider] = read.Cursor;
+        if (read.Scanned.HasValue) scanned[provider] = read.Scanned.Value;
+        Warnings.AddRange(read.Warnings);
+        if (state.Open.Any(e => !attempted.Contains(e.Item.Key)))
+            Warnings.Add($"More saved {provider} questions will be checked for replies on the next refresh.");
+    }
+
+    internal void Observe(IEnumerable<BriefEvidence> offered)
+    {
+        foreach (var statement in offered.SelectMany(e => e.DirectStatements))
+            if (!statement.IsOwner && statement.Pointer is { } pointer)
+                pointers[statement.Key] = pointer;
+    }
+
+    internal async Task ClassifyHistoryAsync(HttpClient client, IConfiguration config, IEnumerable<BriefEvidence> history,
+        WorkBriefTrackers trackers, IReadOnlyList<BriefFeedbackInput> feedback, DateOnly day, CancellationToken ct)
+    {
+        var known = states.Values.SelectMany(s => s.Open.Select(o => o.Item.Key).Concat(s.Answered.Keys)).Concat(done).ToHashSet();
+        var candidates = history.Where(e => e.DirectStatements.Count == 1 && !known.Contains(e.DirectStatements[0].Key))
+            .DistinctBy(e => e.DirectStatements[0].Key).ToList();
+        try
+        {
+            var items = await WorkQuestionClassifier.ClassifyAsync(client, config, candidates, feedback, day, ct);
+            var sources = candidates.ToDictionary(e => e.DirectStatements[0].Key);
+            foreach (var item in items)
+            {
+                var source = sources[item.Key];
+                if (!trackers.TryResolveRow([source.Key], item.Title, item.Reason, out var verified)) continue;
+                var refs = trackers.ActionReferences(verified, item.Title, item.Reason, [source]);
+                if (refs.Length > 0 && (verified.Count == 0 || verified.Any(t => t.State != "open")) &&
+                    !DirectWorkActions.IsIndependent(item)) continue;
+                newQuestions.Add(item with { TrackerReferences = refs });
+            }
+            classified = true;
+        }
+        catch (Exception ex) when (ex is WorkBriefException || WorkBriefSources.IsReadFailure(ex, ct))
+        {
+            foreach (var (provider, cursor) in candidateCursors)
+                if (!candidates.Any(e => e.Provider == provider)) states[provider].Cursor = cursor;
+            Warnings.Add("The older questions on this page could not be assessed. The next refresh will retry them.");
+        }
+    }
+
+    internal async Task PrepareAsync(WorkBriefResult brief, CancellationToken ct)
+    {
+        var slack = states["Slack"];
+        var actions = brief.First == null ? brief.Owe : brief.Owe.Prepend(brief.First);
+        foreach (var item in actions.Concat(newQuestions).Where(i => i.IsTrackedQuestion).DistinctBy(i => i.Key))
+        {
+            if (!pointers.TryGetValue(item.Key, out var pointer) || pointer.Provider != "Slack" ||
+                slack.Answered.ContainsKey(item.Key) || done.Contains(item.Key)) continue;
+            var existing = slack.Open.FirstOrDefault(e => e.Item.Key == item.Key);
+            if (existing != null)
+            {
+                bookmarks[item.Key] = existing.Item.Sources[0];
+                pointers[item.Key] = existing.Pointer;
+                continue;
+            }
+            try
+            {
+                if (ResolveSlackBookmark == null) throw new InvalidOperationException();
+                var canonical = await ResolveSlackBookmark(pointer, ct);
+                pointers[item.Key] = canonical.Pointer;
+                bookmarks[item.Key] = canonical.Link;
+            }
+            catch (Exception ex) when (WorkBriefSources.IsReadFailure(ex, ct))
+            {
+                unavailableBookmarks.Add(item.Key);
+                candidateCursors.Remove("Slack");
+                Warnings.Add("A Slack message link could not be verified. The question will be checked again.");
+            }
+        }
+        if (classified) AcceptPages();
+    }
+
+    internal void AcceptPages()
+    {
+        foreach (var (provider, cursor) in candidateCursors) states[provider].Cursor = cursor;
+    }
+
+    internal WorkBriefResult Apply(WorkBriefResult brief, IEnumerable<BriefFeedbackInput>? feedback = null)
+    {
+        var open = new Dictionary<string, BriefItem>();
+        var closed = states.Values.SelectMany(s => s.Answered.Keys).Concat(done).ToHashSet();
+        var actions = brief.First == null ? brief.Owe : brief.Owe.Prepend(brief.First);
+        foreach (var candidate in actions.Concat(newQuestions).Where(i => !closed.Contains(i.Key) && !unavailableBookmarks.Contains(i.Key)))
+        {
+            var item = bookmarks.TryGetValue(candidate.Key, out var link) ? candidate with { Sources = [link] } : candidate;
+            open.TryAdd(item.Key, item);
+            if (!item.IsTrackedQuestion || !pointers.TryGetValue(item.Key, out var pointer)) continue;
+            var saved = states[pointer.Provider].Open;
+            var index = saved.FindIndex(e => e.Item.Key == item.Key);
+            if (index < 0) saved.Add(new(item, pointer, Now));
+            else saved[index] = saved[index] with { Item = item };
+        }
+        foreach (var entry in states.Values.SelectMany(s => s.Open).OrderBy(e => e.Item.AskedAt).ThenBy(e => e.Item.Key, StringComparer.Ordinal))
+            if (!closed.Contains(entry.Item.Key)) open.TryAdd(entry.Item.Key, entry.Item);
+        // The existing one-day “Already handled” feedback still hides a reminder for that day.
+        // Mark done is the separate permanent, message-specific disposition.
+        var hiddenToday = (feedback ?? []).Where(n => n.Scope == "once" && n.Target == "item" &&
+            string.Equals(n.Text.Trim().TrimEnd('.'), "Already handled", StringComparison.OrdinalIgnoreCase))
+            .Select(n => n.ItemKey).ToHashSet();
+        var visible = open.Values.Where(i => !hiddenToday.Contains(i.Key)).ToList();
+        return brief with { First = visible.FirstOrDefault(), Owe = visible.Skip(1).ToList(), QuestionScan = scanned,
+            Warnings = brief.Warnings.Concat(Warnings).Distinct().ToList() };
+    }
+
+    internal async Task SaveAsync(AppDbContext db, CancellationToken ct)
+    {
+        foreach (var (provider, state) in states)
+        {
+            var key = StorageKey(provider);
+            var row = await db.AppSecrets.FindAsync([key], ct);
+            if (row == null && state.Cursor == null && state.Open.Count == 0 && state.Answered.Count == 0) continue;
+            var value = SecretCrypto.Encrypt(JsonSerializer.Serialize(state));
+            if (row == null) db.AppSecrets.Add(new AppSecret { Key = key, Value = value });
+            else row.Value = value;
+        }
+    }
+
+    internal static async Task ClearAsync(AppDbContext db, string source, CancellationToken ct)
+    {
+        if (source is not ("gmail" or "slack")) return;
+        var row = await db.AppSecrets.FindAsync([StorageKey(source)], ct);
+        if (row != null) db.AppSecrets.Remove(row);
+        await WorkQuestionCompletion.ClearAsync(db, source, ct);
+    }
+}

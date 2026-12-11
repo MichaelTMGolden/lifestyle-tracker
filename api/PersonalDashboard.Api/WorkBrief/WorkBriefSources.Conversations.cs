@@ -6,11 +6,17 @@ namespace PersonalDashboard.Api.WorkBrief;
 
 internal sealed record BriefConversation(string Audience, string LatestAuthor, bool OwnerReplied, bool LatestAfterOwner,
     bool AutomatedOnly, bool Partial);
-internal sealed record BriefDirectStatement(string Actor, string Text, bool IsOwner, [property: JsonIgnore] string Key);
+internal sealed record BriefDirectStatement(string Actor, string Text, bool IsOwner, [property: JsonIgnore] string Key)
+{
+    [JsonIgnore] public QuestionPointer? Pointer { get; init; }
+}
 
 internal sealed partial class WorkBriefSources
 {
-    private sealed record MessageTurn(decimal Time, string Actor, string Text, bool IsOwner, bool Automated, string Audience, bool Directed, string Key);
+    private sealed record MessageTurn(decimal Time, string Actor, string Text, bool IsOwner, bool Automated, string Audience, bool Directed, string Key)
+    {
+        public QuestionPointer? Pointer { get; init; }
+    }
 
     private static BriefConversation ConversationFacts(List<MessageTurn> turns, bool partial)
     {
@@ -31,7 +37,7 @@ internal sealed partial class WorkBriefSources
         // later owner response cannot, on their own, establish that a reply is outstanding.
         var outbound = human.Take(ownerAt + 1).Reverse().TakeWhile(t => t.IsOwner).Take(2).Reverse();
         return outbound.Concat(human.Skip(ownerAt + 1).Where(t => t.Directed).TakeLast(3))
-            .Select(t => new BriefDirectStatement(t.Actor, Clip(t.Text, 1000), t.IsOwner, t.Key)).ToArray();
+            .Select(t => new BriefDirectStatement(t.Actor, Clip(t.Text, 1000), t.IsOwner, t.Key) { Pointer = t.Pointer }).ToArray();
     }
 
     private static MailAddress[] Addresses(string value)

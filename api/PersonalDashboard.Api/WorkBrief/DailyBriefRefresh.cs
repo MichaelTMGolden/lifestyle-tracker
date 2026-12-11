@@ -49,13 +49,14 @@ public sealed class DailyBriefRefresh(AppDbContext db, WorkBriefGenerator genera
 
             var day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, WorkCalendar.Dublin).DateTime);
             var feedback = await WorkBriefEndpoints.ActiveFeedback(db, day).ToListAsync(token);
+            var inbox = await WorkQuestionInbox.LoadAsync(db, now, token);
             var prior = previous?.Brief.Day == day ? previous : null;
             WorkBriefResult brief;
             string? fingerprint;
             try
             {
                 (brief, fingerprint) = await generator.GenerateOrReuseAsync(feedback, prior?.Brief,
-                    prior?.Fingerprint, token);
+                    prior?.Fingerprint, inbox, token);
                 brief = brief with { WorkRefreshedAt = DateTimeOffset.UtcNow };
             }
             catch (WorkBriefException e)
@@ -75,6 +76,9 @@ public sealed class DailyBriefRefresh(AppDbContext db, WorkBriefGenerator genera
                 brief = brief with { WorkCalendar = e.WorkCalendar ?? BriefWorkCalendar.AfterFailedRead(day, prior?.Brief.WorkCalendar) };
             }
 
+            await inbox.PrepareAsync(brief, token);
+            brief = inbox.Apply(brief, feedback);
+            await inbox.SaveAsync(db, token);
             var personal = await PersonalBrief.ReadAsync(db, config, brief.Day, token, clients);
             brief = brief with { Personal = personal, RefreshedAt = DateTimeOffset.UtcNow };
             var encrypted = SecretCrypto.Encrypt(JsonSerializer.Serialize(new Snapshot(brief, fingerprint)));
