@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.Domain;
+using PersonalDashboard.Api.Schedule;
 
 namespace PersonalDashboard.Api.Data;
 
@@ -17,6 +18,7 @@ public class AppDbContext : DbContext
     public DbSet<HabitLog> HabitLogs => Set<HabitLog>();
     public DbSet<Season> Seasons => Set<Season>();
     public DbSet<DayNote> DayNotes => Set<DayNote>();
+    public DbSet<LightDay> LightDays => Set<LightDay>();
     public DbSet<SkillGoal> SkillGoals => Set<SkillGoal>();
     public DbSet<SkillGoalStep> SkillGoalSteps => Set<SkillGoalStep>();
     public DbSet<HabitTimer> HabitTimers => Set<HabitTimer>();

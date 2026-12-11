@@ -26,6 +26,7 @@ public static class WorkBriefEndpoints
         brief.MapPost("/owe/{key}/handled", WorkOweItems.HandleAsync);
         brief.MapPost("/owe/{key}/promises", WorkOweItems.TrackAsync);
         brief.MapPost("/promises/{id}/done", WorkOweItems.CompletePromiseAsync);
+        brief.MapPost("/tracked-links/{id}/done", WorkTrackedLinks.CompleteAsync);
         brief.MapDelete("/items/{key}/done", WorkQuestionCompletion.UndoAsync);
         brief.MapGet("/agent-log/revision", async (AppDbContext db, CancellationToken ct) =>
             Results.Ok(await AgentLogStore.RevisionAsync(db, ct)));
@@ -63,8 +64,13 @@ public static class WorkBriefEndpoints
     {
         var visible = await WorkQuestionCompletion.FilterAsync(await AgentBriefOverlay.ReadAsync(brief, db, ct), db, ct);
         var promises = await WorkOweItems.OpenPromisesAsync(db, ct);
-        if (visible == null && promises.Count == 0) return null;
-        return (visible ?? new WorkBriefResult(WorkBriefGenerator.Today, null, [], [], [])) with { Promises = promises };
+        var trackedLinks = await WorkTrackedLinks.OpenAsync(db, ct);
+        if (visible == null && promises.Count == 0 && trackedLinks.Count == 0) return null;
+        var result = visible ?? new WorkBriefResult(WorkBriefGenerator.Today, null, [], [], []);
+        if (result.Personal != null && result.Day == WorkBriefGenerator.Today &&
+            await Schedule.LightDayPlan.ReadModeAsync(db, result.Day, ct) != null)
+            result = result with { Personal = await PersonalBrief.RefreshTodosAsync(db, result.Personal, result.Day, ct) };
+        return result with { Promises = promises, TrackedLinks = trackedLinks };
     }
 
     private static async Task<IResult> Generate(DailyBriefRefresh refresh, AppDbContext db, CancellationToken ct)

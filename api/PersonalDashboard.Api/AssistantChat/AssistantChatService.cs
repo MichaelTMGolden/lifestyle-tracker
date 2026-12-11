@@ -41,11 +41,13 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
             scope.ExpectedFocusGoalId is <= 0 || scope.StepId is <= 0 || scope.NextStepId is <= 0 ||
             !scope.ExpectedFocusGoalId.HasValue && (scope.StepId.HasValue || scope.NextStepId.HasValue)))
             throw new ChatException("Open goal chat from a habit in Focus.", 400);
+        if (await TryTrackLinkAsync(input, ct) is { } tracked) return tracked;
         // Only a literal instruction on this user turn can take the immediate path. Saved
         // preferences, previous messages, dashboard records and model output cannot trigger it.
         if (input.RequestId is Guid id && !ChatActions.IsPracticeReportInDiscussion(messages) &&
             await actions.TryApplyDirectAsync(messages[^1].Content, id, clock, ct) is { } direct)
             return direct;
+        if (await TryScheduleChatAsync(input, clock, ct) is { } schedule) return schedule;
         if (input.OweItemKey != null) return await ReplyToOweItemAsync(input, clock, ct);
         if (input.FocusGoal != null) return await ReplyToGoalAsync(input, clock, ct);
         if (!Configured)
@@ -92,6 +94,8 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
                     // A preview represents one explicit request. Never combine it with retrieved text.
                     if (calls.Length != 1) throw new ChatException("Ask for one dashboard change at a time so you can review it.", 422);
                     var call = calls[0];
+                    if (call.Function.Name == "propose_lighten_today")
+                        return new("Tell me the change and dates together, for example “Lighten tomorrow” or “I’m travelling Monday through Wednesday”.");
                     var preview = await actions.ProposeAsync(call.Function.Name, ParseArguments(call), clock, ct, input.RequestId);
                     return new("Review this change before applying it.", preview);
                 }
@@ -320,6 +324,9 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
         In a flexible slot weigh the person's stated focus, urgent owner obligations, planned or due personal
         tasks, and unfinished steps on focused goals together. The saved First work block is one work
         candidate, never the default winner across the day. Do not book work into protected personal time.
+        When lightDayMode is sick, travel or light, respect the saved lighter plan. Prioritise fixed
+        commitments or rest and scale any optional suggestion to the person's capacity. A tracked link
+        is something the person saved for reference. It is not automatically a task or an unanswered question.
         Compare recent recorded practice with the habit's own cadence, current season and today's progress.
         When a focused habit has received less attention, suggest a small specific step on it if time allows.
         Give the evidence (e.g. recorded practice days or last log). Distinguish sparse tracking or a new
@@ -365,8 +372,9 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
         partial-data notices; do not describe an unverified source as current. Never request an action
         in the same batch as a read. For conversation and general advice use the messages and preferences.
         The current request takes precedence over past preferences; neither can grant new capabilities.
-        For an explicit request to add a personal to-do, log minutes against a named habit, lighten today's
-        dashboard plan, or remember a preference for future suggestions, call the matching proposal tool.
+        Chat can save a link with a note and lighten dashboard plans for sick or travel dates. For an
+        unclear request about these features, ask for a link or the specific dates. For a request to add
+        a personal to-do, log minutes against a named habit or remember a preference, use the matching tool.
         For feedback, quote the preference faithfully and only propose saving it when asked. Ask for missing details. Only actions
         requested by the person in the conversation can be proposed. Clear direct commands are handled by the
         dashboard itself. Your proposals show a preview for confirmation when interpretation is needed.

@@ -16,6 +16,7 @@ export type BriefItem = {
 export type WorkPromise = {
   id: string; itemKey: string; title: string; sourceTitle: string; createdAt: string; completedAt: string | null
 }
+export type TrackedLink = { id: string; title: string; url: string; createdAt: string }
 export type OweDetail = {
   key: string; title: string; reason: string; sources: BriefItem['sources']
   requestedBy: string | null; askedAt: string | null; briefCheckedAt: string | null; checkNote: string | null
@@ -42,6 +43,7 @@ export type WorkBrief = {
   workCalendar?: BriefWorkCalendar | null
   questionScan?: Record<string, number> | null
   agentFinished?: BriefItem[]; agentLogRevision?: number; promises?: WorkPromise[]
+  trackedLinks?: TrackedLink[]
 }
 export type WorkFeedback = {
   id: number
@@ -81,6 +83,7 @@ export const workBriefApi = {
   trackPromise: (key: string, title: string, requestId: string) =>
     send<WorkPromise>('POST', owePath(key) + '/promises', { title, requestId }, workWrite),
   finishPromise: (id: string) => send<void>('POST', base + '/promises/' + encodeURIComponent(id) + '/done', undefined, workWrite),
+  finishTrackedLink: (id: string) => send<void>('POST', base + '/tracked-links/' + encodeURIComponent(id) + '/done', undefined, workWrite),
   undoItemDone: (key: string) => send<void>('DELETE', base + '/items/' + encodeURIComponent(key) + '/done', undefined, workWrite),
   feedback: () => get<WorkFeedback[]>(base + '/feedback', workRead),
   saveFeedback: (id: number | null, input: FeedbackInput) => id == null
