@@ -130,6 +130,7 @@ public sealed class WorkQuestionRefreshTests
         var answered = await Service(reopened).RefreshAsync(false, default);
         Assert.Null(answered.First);
         Assert.Empty(answered.Owe);
+        Assert.Equal(Title, Assert.Single(answered.VerifiedSlackFollowUps).Question);
         Assert.Equal(1, provider.PermalinkReads);
     }
 
@@ -159,6 +160,12 @@ public sealed class WorkQuestionRefreshTests
             {
                 var payload = await req.Content!.ReadFromJsonAsync<JsonElement>(ct);
                 var schema = payload.GetProperty("response_format").GetProperty("json_schema");
+                if (schema.Str("name") == "slack_answer_evidence")
+                {
+                    var decision = JsonSerializer.Serialize(new { p1 = new { answered = true,
+                        askQuote = "layout", replyQuote = "Use the compact layout." } });
+                    return Json(new { choices = new[] { new { finish_reason = "stop", message = new { role = "assistant", content = decision } } } });
+                }
                 Assert.Equal("older_work_questions", schema.GetProperty("name").GetString());
                 ClassifierCalls++;
                 var content = JsonSerializer.Serialize(new { q1 = new { kind = "decision", title = Title,
@@ -178,12 +185,13 @@ public sealed class WorkQuestionRefreshTests
                 var body = await req.Content!.ReadFromJsonAsync<JsonElement>(ct);
                 var filter = body.Str("query");
                 var hits = new List<object>();
-                if (filter.StartsWith("with:") && body.TryGetProperty("before", out _) && !Replied)
+                if (filter.StartsWith("with:") && body.TryGetProperty("before", out _) &&
+                    (!Replied || filter.Contains("in:<#DTEST>", StringComparison.Ordinal)))
                     hits.Add(new { author_user_id = "UMAYA", author_name = "Maya", team_id = "TTEST", channel_id = "DTEST",
                         message_ts = AskTs, thread_ts = ThreadTs, content = Ask, permalink = OfficialSlackLink });
                 if (filter.StartsWith("from:") && Replied)
                     hits.Add(new { author_user_id = "UOWNER", team_id = "TTEST", channel_id = "DTEST",
-                        message_ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(), thread_ts = ThreadTs, content = "Use the compact layout." });
+                        message_ts = body.GetProperty("before").GetInt64() - 1 + ".000000", thread_ts = ThreadTs, content = "Use the compact layout." });
                 return Json(new { ok = true, results = new { messages = hits } });
             }
             Assert.Equal("gmail.googleapis.com", uri.Host);

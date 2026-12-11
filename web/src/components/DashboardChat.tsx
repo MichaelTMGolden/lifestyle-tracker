@@ -6,6 +6,7 @@ import { get, send } from '../api'
 import { useTimer } from '../timer/useTimer'
 import { workFeedbackKey } from '../workBrief'
 import { Button, Icon, Sheet } from '../ui'
+import { slackCitations } from './slackCitations'
 import './DashboardChat.css'
 
 type Preview = { kind: string; token: string; title: string; details: string[]; confirmLabel: string }
@@ -182,6 +183,8 @@ export function DashboardChat({ open, onClose, onFeedbackSaved }: { open: boolea
 function ChatMessage({ message }: { message: Message }) {
   return <div className={'assistant-message assistant-message--' + message.role}>
     <span>{message.role === 'user' ? 'You' : 'Assistant'}</span>
-    <p>{message.content}</p>
+    <p>{message.role === 'assistant' ? slackCitations(message.content).map((part, index) =>
+      typeof part === 'string' ? part : <a key={index} href={part.href} target="_blank" rel="noopener noreferrer">{part.label}</a>
+    ) : message.content}</p>
   </div>
 }

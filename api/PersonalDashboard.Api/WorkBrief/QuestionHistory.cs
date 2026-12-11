@@ -8,9 +8,11 @@ internal sealed record QuestionPointer(string Provider, string ConversationId, s
     public DateTimeOffset AskedOn => DateTimeOffset.FromUnixTimeMilliseconds(
         (long)(Provider == "Gmail" ? AskedAt : AskedAt * 1000));
 }
-internal sealed record QuestionWatch(string Key, QuestionPointer Pointer);
+internal sealed record QuestionWatch(string Key, QuestionPointer Pointer, string Topic = "", string? RequestedBy = null);
 internal sealed record QuestionHistoryRequest(DateTimeOffset Now, DateTimeOffset Oldest, string? Cursor, IReadOnlyList<QuestionWatch> Open);
 internal sealed record QuestionHistoryRead(List<BriefEvidence> Evidence, List<string> AnsweredKeys, string? Cursor, List<string> Warnings)
 {
     public int? Scanned { get; init; }
+    public Dictionary<string, QuestionPointer> ReplyPointers { get; init; } = [];
+    public List<BriefEvidence> FollowUpCommitments { get; init; } = [];
 }

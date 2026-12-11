@@ -83,6 +83,7 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
                                 : await sources.SlackQuestionsAsync(token, history, ct);
                             inbox.Received(label, history, read);
                             historical.AddRange(read.Evidence);
+                            evidence.AddRange(read.FollowUpCommitments);
                             if (!sourcesRead.Contains(label)) sourcesRead.Add(label);
                         }
                         catch (Exception ex) when (WorkBriefSources.IsReadFailure(ex, ct))

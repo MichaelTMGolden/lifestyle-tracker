@@ -26,5 +26,6 @@ public sealed record WorkBriefResult(DateOnly Day, BriefItem? First, List<BriefI
     public DateTimeOffset? RefreshedAt { get; init; }
     public DateTimeOffset? WorkRefreshedAt { get; init; }
     public Dictionary<string, int>? QuestionScan { get; init; }
+    public List<VerifiedSlackFollowUp> VerifiedSlackFollowUps { get; init; } = [];
 }
 public sealed record BriefFeedbackInput(string Scope, string Target, string? ItemKey, string Text);

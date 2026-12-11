@@ -316,7 +316,12 @@ public sealed class AssistantChatService(IHttpClientFactory clients, IConfigurat
         Offer a duration as a suggestion, within the known window. Avoid a rundown of every source or
         inventing urgency, deadlines or a follow-up. State material missing context briefly if it affects the choice.
         For a summary of Today, the daily brief, or an explicit question about the First work block, use
-        get_day_overview. Report the saved priority when requested, with its freshness; distinguish owner
+        get_day_overview. Use its verifiedSlackFollowUps when asked what the owner followed up on.
+        For a particular person or older question, search find_work_brief_items with section "answered".
+        Name the question and when they replied, and include the saved Slack reply link if helpful.
+        These records cover questions tracked by the brief. If no match is saved, say what the brief could verify.
+        A matched reply establishes that they answered. Claim a promised deliverable was finished only with separate completion evidence.
+        Report the saved priority when requested, with its freshness; distinguish owner
         actions from work already underway. Label any alternative to a missing/stale priority as a suggestion.
         For today's logged minutes use the habit's recorded minutes on the dashboard date; zero is a
         valid answer. Keep an active timer separate from saved minutes. Do not equate an omitted,
