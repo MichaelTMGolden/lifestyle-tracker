@@ -41,13 +41,13 @@ export function PractiseHubCard() {
   const row = (kind: keyof PractiseHabits, label: string) => <label className="cn-map">
     <span>{label}</span>
     <select className="cn-input cn-input--sm" value={st?.habits[kind] ?? ''} disabled={!st} onChange={e => void change(kind, e.target.value)}>
-      <option value="">Nothing</option>
+      <option value="">Automatic (by name)</option>
       {habits.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}
     </select>
   </label>
 
   return <Card title="Practise Hub" aside={<Pill tone={st?.hasKey ? 'good' : undefined}>{st?.hasKey ? 'Receiving' : 'Off'}</Pill>}>
-    <p className="cn-muted cn-sub">Voice and guitar sessions from the Practise Hub app on your computer: each game, exercise and test with its score, and its minutes added to the habit below (sessions from the last 7 days).</p>
+    <p className="cn-muted cn-sub">Voice and guitar sessions from the Practise Hub app on your computer: each game, exercise and test with its score, and its minutes added to the habit below (sessions from the last 7 days; Automatic picks the habit named Singing/Voice or Guitar).</p>
     {st?.hasKey && <p className="cn-p">{st.sessions.toLocaleString()} {st.sessions === 1 ? 'session' : 'sessions'} · last received {ago(st.lastReceivedAt, 'not yet')}</p>}
     {fresh && <div className="cn-key" role="status">
       <p><b>Your sync key</b>, shown only now. In Practise Hub open <b>Settings → Sync to dashboard</b> and paste it with this address:</p>

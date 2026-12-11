@@ -195,7 +195,9 @@ app.Use(async (ctx, next) =>
         && path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)
         && !path.StartsWith("/api/auth/", StringComparison.OrdinalIgnoreCase)
         // The phone's workout upload checks its own key (exact path only).
-        && !string.Equals(path, PersonalDashboard.Api.Endpoints.WorkoutEndpoints.IngestPath, StringComparison.OrdinalIgnoreCase))
+        && !string.Equals(path, PersonalDashboard.Api.Endpoints.WorkoutEndpoints.IngestPath, StringComparison.OrdinalIgnoreCase)
+        // Practise Hub's session upload checks its own key too (exact path only).
+        && !string.Equals(path, PersonalDashboard.Api.Endpoints.PractiseHubEndpoints.IngestPath, StringComparison.OrdinalIgnoreCase))
     {
         if (ctx.Request.Cookies["pd_auth"] != AuthToken(appPassword!))
         {
