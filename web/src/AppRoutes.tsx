@@ -50,6 +50,7 @@ if (import.meta.env.PROD) {
   else window.addEventListener('load', later, { once: true })
 }
 const KitPage = lazy(() => import('./pages/KitPage'))
+const ChatAuditPage = lazy(() => import('./pages/ChatAuditPage'))
 const loading = <p className="route-loading" role="status">Loading your dashboard…</p>
 
 function LegacyRedirect({ pathname }: { pathname: string }) {
@@ -75,6 +76,7 @@ export default function AppRoutes() {
       <Route path="/schedule" element={<Suspense fallback={loading}><SchedulePage /></Suspense>} />
       <Route path="/settings" element={<Suspense fallback={loading}><SettingsPage /></Suspense>} />
       <Route path="/settings/connect" element={<Suspense fallback={loading}><ConnectionsPage /></Suspense>} />
+      <Route path="/settings/chat-audit" element={<Suspense fallback={loading}><ChatAuditPage /></Suspense>} />
       <Route path="/health" element={<Suspense fallback={loading}><HealthPage /></Suspense>} />
       <Route path="/kit" element={<Suspense fallback={loading}><KitPage /></Suspense>} />
       {/* Hidden in v2 (their data stays): old links and bookmarks land on Today. */}

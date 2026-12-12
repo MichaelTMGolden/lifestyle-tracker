@@ -21,7 +21,7 @@ copy_from_old_database() {
   echo "copy: dumping $COPY_FROM_DB from $host"
   PGPASSWORD="$COPY_FROM_PASSWORD" pg_dump \
     "host=$host port=${COPY_FROM_PORT:-5432} dbname=$COPY_FROM_DB user=$COPY_FROM_USER sslmode=${COPY_FROM_SSLMODE:-require}" \
-    --no-owner --no-acl --format=custom --file=/tmp/move.dump
+    --no-owner --no-acl --exclude-table-data=public.chat_audit --format=custom --file=/tmp/move.dump
   echo "copy: restoring into this database"
   pg_restore --no-owner --no-acl --single-transaction --exit-on-error --dbname="$target" /tmp/move.dump
   rm -f /tmp/move.dump

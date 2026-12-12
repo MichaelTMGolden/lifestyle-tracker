@@ -37,6 +37,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
   const queryClient = useQueryClient()
   const { notifyChange } = useTimer()
   const [history, setHistory] = useState<Message[]>([])
+  const conversation = useRef<string | null>(null)
   const [draft, setDraft] = useState('')
   const [pending, setPending] = useState<Message | null>(null)
   const [error, setError] = useState('')
@@ -128,10 +129,12 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
     try {
       if (submitted.current?.content !== content) submitted.current = { content, id: crypto.randomUUID(),
         focusGoal: draftScope.current ?? (goalDetail.data ? focusGoalScope(goalDetail.data) : undefined) }
+      conversation.current ??= crypto.randomUUID()
       const { reply, action, appliedKind, suggestedPromise, personalInbox } = await send<{
         reply: string; action?: Preview; appliedKind?: string; suggestedPromise?: string; personalInbox?: PersonalInbox
       }>(
-        'POST', endpoint + '/chat', { messages, requestId: submitted.current.id, oweItemKey, focusGoal: submitted.current.focusGoal }, {
+        'POST', endpoint + '/chat', { messages, requestId: submitted.current.id, conversationId: conversation.current,
+          oweItemKey, focusGoal: submitted.current.focusGoal }, {
         cache: 'no-store', headers: { 'X-Dashboard-Action': '1' }, signal: request.signal,
       })
       if (typeof reply !== 'string' || !reply.trim()) throw new Error('The assistant returned an empty reply.')
@@ -183,6 +186,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
 
   function newChat() {
     if (activeRequest.current || actionInFlight.current) return
+    conversation.current = null
     submitted.current = null
     draftScope.current = undefined
     setHistory([])
@@ -194,6 +198,10 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
   // Focus mode makes the app root inert. Its launcher opens this same dialog in the top layer.
   return createPortal(<Sheet open={open} onClose={onClose} title={goalHabitId ? 'Goal chat' : 'Dashboard assistant'}
     labelledBy={goalHabitId ? 'assistant-goal-chat-title' : oweItemKey ? 'assistant-item-chat-title' : 'assistant-chat-title'} className={'assistant-panel' + (oweItemKey || goalHabitId || history.at(-1)?.personalInbox?.rows.length ? ' assistant-panel--item' : '')}>
+    <div className="assistant-audit">
+      <span>Requests and replies kept privately for 7 days</span>
+      <Link to="/settings/chat-audit" onClick={onClose}>Chat audit</Link>
+    </div>
     <div ref={log} className="assistant-log" role="log" aria-label="Conversation">
       {oweItemKey && <OweItemContext itemKey={oweItemKey} detail={detail} />}
       {goalHabitId != null && <FocusGoalContext details={goalDetail} chatBusy={!!pending || savingAction} />}

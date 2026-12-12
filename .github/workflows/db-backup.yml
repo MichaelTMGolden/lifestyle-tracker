@@ -50,7 +50,7 @@ jobs:
           # Run as the runner's own user so the dump isn't root-owned: the
           # Encrypt step (unprivileged) has to shred and delete it.
           docker run --rm --user "$(id -u):$(id -g)" -e DATABASE_URL -v "$PWD/out:/out" postgres:18 \
-            sh -c 'pg_dump --format=custom --no-owner --no-privileges --file=/out/dashboard.dump "$DATABASE_URL"'
+            sh -c 'pg_dump --format=custom --no-owner --no-privileges --exclude-table-data=public.chat_audit --file=/out/dashboard.dump "$DATABASE_URL"'
 
       - name: Check the dump is readable and has data
         run: |

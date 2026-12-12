@@ -238,9 +238,12 @@ public sealed partial class AssistantChatService
             var choice = await CompleteAsync(client, turns, allowTools: false, ct);
             if (choice.FinishReason == "stop" && choice.Message.ToolCalls is not { Length: > 0 } &&
                 choice.Message.Content is { Length: > 0 } json &&
-                JsonSerializer.Deserialize<StructuredReply>(json, JsonSerializerOptions.Web) is
-                    { UnimplementedAction: false, Reply: { Length: > 0 and <= MaxReplyLength } text })
-                return new(text.Trim());
+                JsonSerializer.Deserialize<StructuredReply>(json, JsonSerializerOptions.Web) is { } answer)
+            {
+                if (answer.UnimplementedAction == true) return new(summary) { Unsupported = true };
+                if (answer is { UnimplementedAction: false, Reply: { Length: > 0 and <= MaxReplyLength } text })
+                    return new(text.Trim());
+            }
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException ||
             ex is OperationCanceledException && !ct.IsCancellationRequested) { }

@@ -11,9 +11,12 @@ public sealed record ChatMessage(string Role, string Content);
 public sealed record FocusGoalScope(int HabitId, [property: JsonRequired] int? ExpectedFocusGoalId,
     int? StepId = null, int? NextStepId = null);
 public sealed record ChatRequest(List<ChatMessage>? Messages, Guid? RequestId = null, string? OweItemKey = null,
-    FocusGoalScope? FocusGoal = null);
+    FocusGoalScope? FocusGoal = null, Guid? ConversationId = null);
 public sealed record ChatReply(string Reply, ChatActionPreview? Action = null, string? AppliedKind = null,
-    string? SuggestedPromise = null, InboxPanel? PersonalInbox = null);
+    string? SuggestedPromise = null, InboxPanel? PersonalInbox = null)
+{
+    [JsonIgnore] internal bool Unsupported { get; init; }
+}
 
 internal sealed class ChatException(string message, int statusCode) : Exception(message)
 {
@@ -125,9 +128,9 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
             {
                 var notice = string.Join("\n", notices);
                 if (notice.Length + text.Length + 2 > MaxReplyLength) throw new JsonException();
-                return new(notice + "\n\n" + text);
+                return new(notice + "\n\n" + text) { Unsupported = unsupported };
             }
-            return new(text);
+            return new(text) { Unsupported = unsupported };
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {

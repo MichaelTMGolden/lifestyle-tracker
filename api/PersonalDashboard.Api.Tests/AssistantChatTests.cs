@@ -101,6 +101,7 @@ public sealed class AssistantChatTests : IDisposable
         provider.Respond = () => Reply(true, "Done, I sent the email.");
         var reply = await Chat().ReplyAsync(new([new("user", "Please send the email.")]), new ClientClock(0), default);
         Assert.Contains("hasn’t been implemented in chat yet", reply.Reply);
+        Assert.True(reply.Unsupported);
         Assert.DoesNotContain("I sent", reply.Reply);
         Assert.Equal(OpenAiDashboard.Model(new ConfigurationBuilder().Build()), provider.Payload.GetProperty("model").GetString());
         Assert.Equal(1, provider.Calls);

@@ -37,7 +37,8 @@ const secondary: Destination[] = [
   { path: '/settings', label: 'Settings', detail: 'Targets, baselines and connections', keywords: 'preferences configuration', icon: 'settings' },
 ]
 const connect: Destination = { path: '/settings/connect', label: 'Connect', detail: 'Connected accounts and data sources', keywords: 'integrations sync import garmin google slack email calendar hevy apple health', icon: 'connect' }
-const all = [...primary, connect, ...secondary]
+const chatAudit: Destination = { path: '/settings/chat-audit', label: 'Chat audit', detail: 'Private requests and replies from the last 7 days', keywords: 'assistant history conversations unsupported', icon: 'chat' }
+const all = [...primary, connect, chatAudit, ...secondary]
 
 const matches = (d: Destination, pathname: string) => d.path === '/' ? pathname === '/' : pathname === d.path || pathname.startsWith(`${d.path}/`)
 const sideClass = ({ isActive }: { isActive: boolean }) => isActive ? 'side-link active' : 'side-link'

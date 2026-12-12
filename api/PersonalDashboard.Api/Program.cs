@@ -86,6 +86,9 @@ builder.Services.AddScoped<DayPlanService>();
 if (!string.IsNullOrWhiteSpace(appPassword))
     builder.Services.AddHostedService<DailyBriefSchedule>();
 builder.Services.AddScoped<AssistantChatService>();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<ChatAudit>();
+builder.Services.AddHostedService<ChatAuditCleanup>();
 builder.Services.AddScoped<GmailInbox>();
 builder.Services.AddDataProtection();
 builder.Services.AddScoped<ChatActions>();

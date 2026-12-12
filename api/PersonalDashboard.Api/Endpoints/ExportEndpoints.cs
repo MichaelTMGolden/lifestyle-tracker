@@ -14,13 +14,13 @@ namespace PersonalDashboard.Api.Endpoints;
 /// exported automatically. Each row is Postgres's own <c>row_to_json</c> of the
 /// table row, so every column is included, shadow properties too, with no DTO
 /// to forget a field. Table names come from the EF model, never from the request.
-/// Credential tables are excluded from the user data export.
+/// Credentials and the short-lived chat audit are excluded from the user data export.
 /// </summary>
 public static class ExportEndpoints
 {
     public const int FormatVersion = 1;
 
-    static readonly HashSet<Type> Excluded = [typeof(AppSecret), typeof(WorkBriefConnection)];
+    static readonly HashSet<Type> Excluded = [typeof(AppSecret), typeof(WorkBriefConnection), typeof(ChatAuditRow)];
 
     public static void MapExportEndpoints(this IEndpointRouteBuilder app)
     {

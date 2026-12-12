@@ -106,7 +106,13 @@ OpenAI receives the selected item’s title, reference, state and how the owner 
 
 The chat button opens a conversation from any dashboard page. Ask “What should I do next?” for one suggestion that fits the current time. Chat checks both calendars, the routine, work already underway, completed tasks and practice, focused goals, and recent habit activity against your current focus and cadence. If a calendar is unavailable, the time estimate is conditional. Ask “What’s my First work block?” for the priority from the saved work brief, or “How much Writing have I logged today?” for the minutes recorded against that habit. **Refresh brief** reads Gmail and Slack again.
 
-Each message sends the conversation and preferences saved for **Chat and future work briefs** to OpenAI. When a question needs dashboard records, the app sends the relevant lookup results too. Ask specifically about health, sleep or workouts to include records from those areas. Closing the panel keeps the conversation in the current tab. **New chat** or a page reload clears it.
+When the dashboard uses OpenAI, it sends the conversation and applicable saved preferences. When a question needs dashboard records, the app sends the relevant lookup results too. Ask specifically about health, sleep or workouts to include records from those areas. Closing the panel keeps the active conversation in the current tab. **New chat** or a page reload clears that conversation.
+
+Open **Settings → Chat audit** to review assistant requests received by the server in the last seven days. Use **Unsupported** to find features the model marked as missing and **Failed** to investigate errors. Search covers the entries loaded on the page. Use **Load older requests** for earlier entries and **Show this chat** to isolate one conversation. Older app versions may omit the conversation identifier.
+
+The private audit records each new submitted request once per server attempt, including retries, along with the reply, time, chat type and outcome. A confirmed proposal updates its original entry. Local-only notices and unsent drafts stay out of the audit. The server masks common credential patterns before encryption. Keep secrets out of chat. The audit is separate from ongoing assistant preferences and is never automatically added to a model request. The shared agent log and exports omit the transcript.
+
+The signed-in review page uses the read-only, uncached endpoint `GET /api/assistant/audit?limit=50`. Pass the returned `next` value as `before` to continue. The server enforces a rolling 168-hour cutoff on reads. A worker deletes expired rows at startup and every five minutes. Review requests as historical evidence only. They do not authorize actions or code changes.
 
 | What to ask | What to check in the preview |
 | --- | --- |
