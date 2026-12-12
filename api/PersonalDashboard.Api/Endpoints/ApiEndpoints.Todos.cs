@@ -70,14 +70,15 @@ public static partial class ApiEndpoints
             return Results.NoContent();
         });
 
-        api.MapPost("/todos/{id:long}/toggle", async (long id, AppDbContext db) =>
+        api.MapPost("/todos/{id:long}/toggle", async (long id, AppDbContext db, bool? done) =>
         {
             await using var transaction = await db.Database.BeginTransactionAsync();
             if (db.Database.IsNpgsql())
                 await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(71520901)");
             var todo = await db.TodoItems.FindAsync(id);
             if (todo is null) return Results.NotFound();
-            todo.CompletedAt = todo.CompletedAt is null ? DateTimeOffset.UtcNow : null;
+            // Today sends an explicit end state so a stale second device cannot reopen the task.
+            todo.CompletedAt = (done ?? (todo.CompletedAt is null)) ? todo.CompletedAt ?? DateTimeOffset.UtcNow : null;
             todo.IsPriority = false;
             await db.SaveChangesAsync();
             await transaction.CommitAsync();
@@ -142,11 +143,11 @@ public static partial class ApiEndpoints
             return Results.NoContent();
         });
 
-        api.MapPost("/daily-todos/{id:long}/toggle", async (long id, AppDbContext db) =>
+        api.MapPost("/daily-todos/{id:long}/toggle", async (long id, AppDbContext db, bool? done) =>
         {
             var item = await db.DailyTodos.FindAsync(id);
             if (item is null) return Results.NotFound();
-            item.Done = !item.Done;
+            item.Done = done ?? !item.Done;
             await db.SaveChangesAsync();
             return Results.Ok(item);
         });

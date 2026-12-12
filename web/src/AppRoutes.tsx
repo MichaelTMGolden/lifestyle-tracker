@@ -52,19 +52,19 @@ if (import.meta.env.PROD) {
 const KitPage = lazy(() => import('./pages/KitPage'))
 const loading = <p className="route-loading" role="status">Loading your dashboard…</p>
 
-function LegacyConnectRedirect() {
+function LegacyRedirect({ pathname }: { pathname: string }) {
   const { search, hash } = useLocation()
-  return <Navigate to={{ pathname: '/settings/connect', search, hash }} replace />
+  return <Navigate to={{ pathname, search, hash }} replace />
 }
 
 export default function AppRoutes() {
   return <Routes>
     <Route element={<Layout />}>
       <Route path="/" element={<Suspense fallback={loading}><TodayPage /></Suspense>} />
-      <Route path="/day" element={<Suspense fallback={loading}><TodayPage details /></Suspense>} />
+      <Route path="/day" element={<LegacyRedirect pathname="/" />} />
       <Route path="/brief" element={<Suspense fallback={loading}><BriefPage /></Suspense>} />
       <Route path="/tasks" element={<Suspense fallback={loading}><TasksPage /></Suspense>} />
-      <Route path="/connect" element={<LegacyConnectRedirect />} />
+      <Route path="/connect" element={<LegacyRedirect pathname="/settings/connect" />} />
       <Route path="/habits" element={<Suspense fallback={loading}><HabitsPage /></Suspense>} />
       <Route path="/habits/:id" element={<Suspense fallback={loading}><HabitPage /></Suspense>} />
       <Route path="/goals" element={<Suspense fallback={loading}><GoalsPage /></Suspense>} />
