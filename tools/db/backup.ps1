@@ -42,7 +42,7 @@ $env:PD_BACKUP_URL = $DatabaseUrl
 try {
     Invoke-Native 'pg_dump' {
         docker run --rm -e PD_BACKUP_URL -v "${OutDir}:/backup" $script:PgImage `
-            sh -c "pg_dump --format=custom --no-owner --no-privileges --file=/backup/$partial `"`$PD_BACKUP_URL`""
+            sh -c "pg_dump --format=custom --no-owner --no-privileges --exclude-table-data=public.chat_audit --file=/backup/$partial `"`$PD_BACKUP_URL`""
     }
 
     # Sanity check: the dump must be readable and contain table data.

@@ -67,7 +67,10 @@ export default function SettingsPage() {
       <h1>Settings</h1>
       <p className="st-head__sub">Your targets and baselines. Starting values are estimates; set your own.</p>
     </header>
-    <Card as="div" flush><ListRow to="/settings/connect" icon="connect" title="Connect" meta="Manage connected accounts and data sources" /></Card>
+    <Card as="div" flush>
+      <ListRow to="/settings/connect" icon="connect" title="Connect" meta="Manage connected accounts and data sources" />
+      <ListRow to="/settings/chat-audit" icon="chat" title="Chat audit" meta="Review requests and replies from the last 7 days" />
+    </Card>
     {error && <p className="st-error" role="alert">{error} {!value && <Button size="sm" variant="quiet" onClick={() => void load()}>Try again</Button>}</p>}
     {!value && !error && <p className="st-muted" role="status">Loading settings…</p>}
     {value && <form className="st-form" onSubmit={save}>

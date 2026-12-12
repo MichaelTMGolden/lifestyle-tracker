@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using PersonalDashboard.Api.Data;
 
 namespace PersonalDashboard.Api.AssistantChat;
 
@@ -14,18 +15,37 @@ public static class AssistantChatEndpoints
         }));
         // Allows the full 48,000-character history even if every UTF-16 unit is JSON-escaped.
         group.MapPost("/chat", Reply).WithMetadata(new RequestSizeLimitAttribute(300_000));
+        group.MapGet("/audit", async (ChatAudit audit, AppDbContext db, long? before, int? limit, CancellationToken ct) =>
+        {
+            if (before is <= 0 || limit is < 1 or > 100)
+                return Results.BadRequest(new { error = "Use a valid audit cursor and a page size between 1 and 100." });
+            try { return Results.Ok(await audit.ReadAsync(db, before, limit ?? 50, ct)); }
+            catch (InvalidDataException)
+            {
+                return Results.Json(new { error = "Couldn’t open the encrypted audit. Check the dashboard encryption key." }, statusCode: 503);
+            }
+        });
         group.MapChatActionConfirmation();
     }
 
-    private static async Task<IResult> Reply(ChatRequest input, AssistantChatService chat, HttpRequest request, CancellationToken ct)
+    private static async Task<IResult> Reply(ChatRequest input, AssistantChatService chat, ChatAudit audit,
+        HttpRequest request, CancellationToken ct)
     {
         try
         {
-            return Results.Ok(await chat.ReplyAsync(input, ClientClock.From(request), ct));
+            var reply = await chat.ReplyAsync(input, ClientClock.From(request), ct);
+            await audit.CaptureAsync(input, reply);
+            return Results.Ok(reply);
         }
         catch (ChatException ex)
         {
+            await audit.CaptureAsync(input, null, ex.Message);
             return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode);
+        }
+        catch
+        {
+            await audit.CaptureAsync(input, null);
+            throw;
         }
     }
 }

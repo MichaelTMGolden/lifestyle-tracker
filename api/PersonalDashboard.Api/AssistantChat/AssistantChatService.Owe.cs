@@ -124,7 +124,7 @@ public sealed partial class AssistantChatService
                 string.IsNullOrWhiteSpace(choice.Message.Content)) throw new JsonException();
             var answer = JsonSerializer.Deserialize<ItemAnswer>(choice.Message.Content, JsonSerializerOptions.Web);
             if (answer is not { UnimplementedAction: false, Reply: { Length: > 0 and <= MaxReplyLength } text })
-                return new(asksAboutPromise ? MissingPromise : DescribeOweItem(item));
+                return new(asksAboutPromise ? MissingPromise : DescribeOweItem(item)) { Unsupported = answer?.UnimplementedAction == true };
             // A proposed title is optional and editable by hand. Never turn retrieved text into a write.
             string? suggestion = null;
             if (asksAboutPromise && answer.PromiseTitle?.Trim() is { Length: > 0 and <= 300 } title &&

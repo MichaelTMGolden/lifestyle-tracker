@@ -375,6 +375,35 @@ namespace PersonalDashboard.Api.Migrations
                     b.ToTable("ChallengeEntries");
                 });
 
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.ChatAuditRow", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Payload")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("PreviewDigest")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("At");
+
+                    b.HasIndex("PreviewDigest")
+                        .IsUnique();
+
+                    b.ToTable("chat_audit", (string)null);
+                });
+
             modelBuilder.Entity("PersonalDashboard.Api.Domain.DailyTodo", b =>
                 {
                     b.Property<long>("Id")

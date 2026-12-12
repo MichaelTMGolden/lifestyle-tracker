@@ -20,10 +20,19 @@ public static class ChatActionEndpoints
 {
     public static void MapChatActionConfirmation(this RouteGroupBuilder group)
     {
-        group.MapPost("/actions/confirm", async (ConfirmChatAction body, HttpRequest req, ChatActions actions, CancellationToken ct) =>
+        group.MapPost("/actions/confirm", async (ConfirmChatAction body, HttpRequest req, ChatActions actions, ChatAudit audit, CancellationToken ct) =>
         {
-            try { return await actions.ConfirmAsync(body.Token, ClientClock.From(req), ct, body.Selected); }
-            catch (ChatException ex) { return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode); }
+            try
+            {
+                var result = await actions.ConfirmAsync(body.Token, ClientClock.From(req), ct, body.Selected);
+                await audit.ConfirmAsync(body.Token, result is IStatusCodeHttpResult { StatusCode: >= 200 and < 300 });
+                return result;
+            }
+            catch (ChatException ex)
+            {
+                await audit.ConfirmAsync(body.Token, false);
+                return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode);
+            }
         }).WithMetadata(new RequestSizeLimitAttribute(96_000));
     }
 }
