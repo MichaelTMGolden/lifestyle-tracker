@@ -19,6 +19,8 @@ export const iconPaths = {
   play: 'M7 4v16l13-8Z',
   pause: 'M9 5v14M15 5v14',
   check: 'm5 12 5 5 9-10',
+  undo: 'M4 10h10a6 6 0 0 1 0 12h-2M9 5l-5 5 5 5',
+  edit: 'M4 16 16 4q2-2 4 0t0 4L8 20l-5 1ZM14 6l4 4',
   plus: 'M12 5v14M5 12h14',
   chevron: 'm9 6 6 6-6 6',
   stop: 'M6 6h12v12H6Z',
