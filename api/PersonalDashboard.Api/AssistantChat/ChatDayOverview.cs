@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.Data;
+using PersonalDashboard.Api.DayPlanning;
 using PersonalDashboard.Api.Endpoints;
 using PersonalDashboard.Api.Schedule;
 using PersonalDashboard.Api.WorkBrief;
@@ -10,7 +11,8 @@ internal static class ChatDayOverview
 {
     internal static async Task<object> ReadAsync(AppDbContext db, ClientClock clock,
         IHttpClientFactory clients, IConfiguration config, CancellationToken ct,
-        Func<DateOnly, CancellationToken, Task<WorkCalendarDay>>? readWorkDay = null)
+        Func<DateOnly, CancellationToken, Task<WorkCalendarDay>>? readWorkDay = null,
+        IWorkTokenSource? tokens = null)
     {
         var day = clock.Today;
         var truncatedSections = new List<string>();
@@ -125,7 +127,18 @@ internal static class ChatDayOverview
         if (readWorkDay == null) return overview;
 
         var liveMeetings = await ChatPlanningWindow.ReadWorkAsync(clock, readWorkDay, ct);
-        var planningWindow = ChatPlanningWindow.Build(clock, routineBlocks, events, syncedAt, notice,
+        // Share the calendar read and reflow the saved ranking exactly as Today does. A chat
+        // read never refreshes the brief, generates another ranking or updates preferences.
+        var inputs = await DayPlanReader.ReadAsync(db, clients, config, clock, work, ct, tokens, liveMeetings);
+        var savedPlan = await DayPlanService.ReadSavedAsync(db, day, ct);
+        var plan = DayPlan.Build(inputs, savedPlan, clock);
+        // Reuse the resolved ends of protected and recovery blocks. Removing flexible rows from
+        // the template first could accidentally extend an open-ended protected block to midnight.
+        var anchors = inputs.Events.Where(e => e.Source == "protected").Select(e => new Domain.ScheduleBlock {
+            Activity = e.Title, Protected = true, StartMinutes = (int)(e.StartsAt - clock.TodayStartUtc).TotalMinutes,
+            DurationMinutes = (int)(e.EndsAt - e.StartsAt).TotalMinutes
+        }).ToArray();
+        var planningWindow = ChatPlanningWindow.Build(clock, anchors, events, syncedAt, notice,
             truncatedSections.Contains("personalCalendar.events"), liveMeetings);
         var habitBalance = await ChatHabitBalance.ReadAsync(db, day, ct);
         var candidateTitles = taskRows.Take(openTodos.Length).Select(t => t.Title)
@@ -134,7 +147,24 @@ internal static class ChatDayOverview
             .Concat(focus.Select(g => g.Title)).Concat(focus.Select(g => g.NextStep).OfType<string>())
             .Concat(routineBlocks.Select(b => b.Activity)).Concat(habits.Select(h => h.Name));
         var workCoverage = await ChatPlanningWork.ReadAsync(db, clock, work, candidateTitles, ct);
-        return new { day = overview, planningWindow, habitBalance, workCoverage };
+        return new { day = overview, planningWindow, adaptivePlan = AdaptivePlan(plan, savedPlan, clock), habitBalance, workCoverage };
+    }
+
+    private static object AdaptivePlan(DayView plan, SavedPlan saved, ClientClock clock)
+    {
+        object Describe(DayItem item) => new {
+            item.Kind, title = Clip(item.Title), detail = Clip(item.Detail), item.Minutes, item.When,
+            reason = Clip(item.Reason), item.Pinned, item.Urgent, item.Fits, selected = saved.Selected == item.Id
+        };
+        return new {
+            current = plan.Current is { } current ? Describe(current) : null,
+            later = plan.Later.Take(6).Select(Describe),
+            pinned = plan.Later.Append(plan.Current).Where(x => x is { Pinned: true }).Select(x => Clip(x!.Title, 90)),
+            setAside = plan.Aside.Select(x => Clip(x.Title, 90)),
+            plan.ActiveTimer, plan.LightDayMode, plan.Lighter, plan.Short,
+            busyUntilLocal = plan.BusyUntil?.UtcDateTime.AddMinutes(-clock.OffsetMinutes).ToString("HH:mm"),
+            availableMinutes = plan.Available, calendarNotice = Clip(plan.CalendarNotice, 240)
+        };
     }
 
     internal static IReadOnlyList<BriefItem> YouOwe(WorkBriefResult brief) =>

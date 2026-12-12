@@ -35,6 +35,17 @@ public sealed class DailyBriefSchedule(IServiceScopeFactory scopes, ILogger<Dail
                     var refresh = scope.ServiceProvider.GetRequiredService<DailyBriefRefresh>();
                     await refresh.RefreshAsync(scheduled: true, ct);
                     log.LogInformation("The daily brief is ready for {Date}.", localNow.Date);
+                    // The morning brief is already committed. A planning failure must never
+                    // discard it or re-run expensive source collection.
+                    try
+                    {
+                        await using var planner = scopes.CreateAsyncScope();
+                        await planner.ServiceProvider.GetRequiredService<DayPlanning.DayPlanService>().MorningAsync(ct);
+                    }
+                    catch (Exception ex) when (!ct.IsCancellationRequested)
+                    {
+                        log.LogWarning("Day planning failed ({ErrorType}). Today can catch up on opening.", ex.GetType().Name);
+                    }
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {

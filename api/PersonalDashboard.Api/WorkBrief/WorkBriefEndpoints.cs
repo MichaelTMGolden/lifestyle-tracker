@@ -60,7 +60,7 @@ public static class WorkBriefEndpoints
         return await VisibleAsync(result, db, ct);
     }
 
-    private static async Task<WorkBriefResult?> VisibleAsync(WorkBriefResult? brief, AppDbContext db, CancellationToken ct)
+    internal static async Task<WorkBriefResult?> VisibleAsync(WorkBriefResult? brief, AppDbContext db, CancellationToken ct)
     {
         var visible = await WorkQuestionCompletion.FilterAsync(await AgentBriefOverlay.ReadAsync(brief, db, ct), db, ct);
         var promises = await WorkOweItems.OpenPromisesAsync(db, ct);

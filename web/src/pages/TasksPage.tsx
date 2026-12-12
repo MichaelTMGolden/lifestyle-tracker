@@ -4,6 +4,7 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
+import { FullDayPlan } from './today/AdaptivePlan'
 import { api, type DailyTodo, type Todo, type TodoInput } from '../api'
 import { Collapsible } from '../components/Collapsible'
 import { CarryForwardPanel, type PlanningAction } from '../components/DailyPlanning'
@@ -21,6 +22,11 @@ const fromDateInput = (d?: string | null) => (d ? `${d}T00:00:00Z` : null)
 const message = (e: unknown) => e instanceof Error ? e.message : String(e)
 
 export default function TasksPage() {
+  const [params] = useSearchParams()
+  return params.get('view') === 'day-plan' ? <FullDayPlan /> : <TaskManager />
+}
+
+function TaskManager() {
   const qc = useQueryClient()
   const toast = useToast()
   const [params, setParams] = useSearchParams()
@@ -145,6 +151,8 @@ export default function TasksPage() {
       </div>
       <Button size="sm" variant="primary" icon="plus" onClick={() => setSheet({ task: null })}>New task</Button>
     </header>
+
+    {selected === today && <Button icon="focus" onClick={() => setParam('view', 'day-plan')}>Today’s flexible plan</Button>}
 
     {loadError && <p className="pl-error" role="alert">Couldn't load everything. {message(loadError)} <Button size="sm" variant="quiet" onClick={() => void resync()}>Retry</Button></p>}
 

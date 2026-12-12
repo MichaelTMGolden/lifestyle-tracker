@@ -13,6 +13,7 @@ public sealed class DailyBriefRefresh(AppDbContext db, WorkBriefGenerator genera
     internal const string StorageKey = "daily-brief.latest.v1";
     internal const long LockId = 71520913;
     private static readonly SemaphoreSlim Generation = new(1, 1);
+    internal static bool InProgress => Generation.CurrentCount == 0;
     internal sealed record Snapshot(WorkBriefResult Brief, string? Fingerprint);
 
     internal Task<Snapshot?> LatestAsync(CancellationToken ct) => ReadSnapshotAsync(db, ct);

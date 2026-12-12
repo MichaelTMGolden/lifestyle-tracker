@@ -1,14 +1,11 @@
 import { useState } from 'react'
-import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query'
 import { useOutletContext } from 'react-router-dom'
-import type { ApiError } from '../../api'
 import { Button, Icon, Tabs } from '../../ui'
-import { useToast } from '../../ui/hooks'
-import { oweDetailKey, workBriefApi, workResultKey, type BriefItem, type WorkBrief } from '../../workBrief'
+import type { BriefItem, WorkBrief } from '../../workBrief'
 import { briefTimestamp } from './briefDates'
-import { withoutDoneItem, youOwe } from './briefQuestions'
+import { youOwe } from './briefQuestions'
 import { AgentHandoff, FinishedAgentWork } from './BriefSyncDetails'
-import { tickMutationKey } from './useWorkBrief'
+import { useBriefCompletion } from './useWorkBrief'
 import { WorkPromiseList } from './WorkPromiseList'
 import { TrackedLinks } from './TrackedLinks'
 
@@ -18,7 +15,6 @@ const emptyListText = {
   waiting: 'No waiting items in this brief.',
 }
 type BriefList = keyof typeof emptyListText
-type TickAction = { item: BriefItem; followingUp: boolean; owe?: boolean }
 
 function Sources({ item }: { item: BriefItem }) {
   return <div className="wb-actions">{item.sources.map(source =>
@@ -63,39 +59,19 @@ function FollowUp({ item, onTick, openItem, followingUp, pending, disabled }: {
   </div>
 }
 
+export function BriefPreview({ items }: { items: BriefItem[] }) {
+  const { openOweChat } = useOutletContext<{ openOweChat: (key: string) => void }>()
+  const { complete, pending } = useBriefCompletion()
+  return <div className="wb-card wb-list">
+    {items.map(item => <FollowUp key={item.key} item={item} openItem={openOweChat} followingUp={false}
+      pending={pending.includes(item.key)} disabled={false} onTick={() => complete(item)} />)}
+  </div>
+}
+
 export function WorkBriefSection({ data, refreshing }: { data: WorkBrief; refreshing: boolean }) {
   const { openOweChat } = useOutletContext<{ openOweChat: (key: string) => void }>()
-  const cache = useQueryClient()
-  const toast = useToast()
   const [list, setList] = useState<BriefList>('owe')
-  const undo = useMutation({
-    mutationKey: [...tickMutationKey, 'undo'],
-    mutationFn: workBriefApi.undoItemDone,
-    retry: false, networkMode: 'always',
-    onSuccess: (_result, key) => Promise.all([
-      cache.invalidateQueries({ queryKey: workResultKey }),
-      cache.invalidateQueries({ queryKey: oweDetailKey(key) }),
-    ]),
-    onError: () => toast.show({ message: 'Couldn’t undo that tick. Refresh the brief to check its status.', tone: 'error' }),
-  })
-  const completion = useMutation({
-    mutationKey: tickMutationKey,
-    mutationFn: ({ item, owe }: TickAction) => owe ? workBriefApi.markHandled(item.key) : workBriefApi.markItemDone(item.key),
-    retry: false, networkMode: 'always',
-    onSuccess: async (_result, { item, followingUp }) => {
-      await cache.cancelQueries({ queryKey: workResultKey })
-      cache.setQueryData<WorkBrief | null>(workResultKey, old => withoutDoneItem(old, item.key))
-      void cache.invalidateQueries({ queryKey: oweDetailKey(item.key) })
-      toast.show({ message: `${followingUp ? 'Followed up' : 'Done'} · ${item.title}`,
-        action: { label: 'Undo', onClick: () => undo.mutate(item.key) } })
-    },
-    onError: error => {
-      if ((error as Partial<ApiError>).status === 404) void cache.invalidateQueries({ queryKey: workResultKey })
-      toast.show({ message: error.message || 'Couldn’t save that tick. Try again.', tone: 'error' })
-    },
-  })
-  const pending = useMutationState({ filters: { mutationKey: tickMutationKey, exact: true, status: 'pending' },
-    select: mutation => (mutation.state.variables as TickAction).item.key })
+  const { complete, pending } = useBriefCompletion()
   const owed = youOwe(data)
   const first = data.first
   const firstOwed = owed.some(item => item.key === first?.key)
@@ -111,7 +87,7 @@ export function WorkBriefSection({ data, refreshing }: { data: WorkBrief; refres
       {visibleItems.length ? visibleItems.map(item => <FollowUp key={item.key} item={item}
         openItem={list === 'owe' ? openOweChat : undefined}
         followingUp={list === 'waiting'} pending={pending.includes(item.key)} disabled={refreshing}
-        onTick={list !== 'inProgress' && !item.agentLog ? () => completion.mutate({ item, followingUp: list === 'waiting', owe: list === 'owe' }) : undefined}/>) :
+        onTick={list !== 'inProgress' && !item.agentLog ? () => complete(item, list === 'waiting', list === 'owe') : undefined}/>) :
         <p className="wb-hint wb-empty">{emptyListText[list]}</p>}
       {list === 'inProgress' && <FinishedAgentWork items={data.agentFinished}/>}
     </div>
@@ -119,7 +95,7 @@ export function WorkBriefSection({ data, refreshing }: { data: WorkBrief; refres
       <summary>First work block <Icon name="chevron" size={17}/></summary>
       <div className="wb-lead-title">
         <CompletionTick title={first.title} pending={pending.includes(first.key)} disabled={refreshing}
-          onTick={() => completion.mutate({ item: first, followingUp: false, owe: firstOwed })}/>
+          onTick={() => complete(first, false, firstOwed)}/>
         <h3>{first.title}</h3>
       </div>
       {first.requestedBy && <p className="wb-hint wb-requester">{requesterLabel(first.requestedBy)}</p>}

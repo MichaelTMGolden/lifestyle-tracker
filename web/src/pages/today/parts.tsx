@@ -9,7 +9,10 @@ import { TaskPlanActions, type PlanningAction } from '../../components/DailyPlan
 import { fmtElapsed, fmtHours, fmtMinutes } from '../../lib'
 import { Button, CheckRow, Icon, Pill, Progress, Sheet } from '../../ui'
 import { haptic } from '../../ui/feedback'
+import { useToast } from '../../ui/hooks'
 import { habitStyle } from '../../habitColor'
+import { useTimer } from '../../timer/useTimer'
+import './today.css'
 
 /* ---------- Running timers (hero) ---------- */
 export function RunningTimers({ timers, goals, elapsedMs, onStop }: {
@@ -46,16 +49,15 @@ export function RunningTimers({ timers, goals, elapsedMs, onStop }: {
 }
 
 /* ---------- Habit tiles ---------- */
-export function HabitTiles({ habits, isRunning, elapsedMs, milestone, onTap, onLogPast, compact }: {
+export function HabitTiles({ habits, isRunning, elapsedMs, milestone, onTap, compact }: {
   habits: Habit[]
-  /** Small chips for habits out of this season's focus; no "Log time" tile. */
+  /** Small chips for habits out of this season's focus. */
   compact?: boolean
   /** The habit whose streak just reached a milestone, briefly. */
   milestone?: number | null
   isRunning: (id: number) => boolean
   elapsedMs: (id: number) => number
   onTap: (h: Habit) => void
-  onLogPast?: () => void
 }) {
   // The tile just ticked pops once; the class clears when the burst ends so a later tick replays it.
   const [ticked, setTicked] = useState<number | null>(null)
@@ -69,56 +71,57 @@ export function HabitTiles({ habits, isRunning, elapsedMs, milestone, onTap, onL
       const running = isRunning(h.id)
       const state = running ? 'running' : h.doneToday ? 'done' : 'open'
       const meta = running ? `Running · ${Math.floor(elapsedMs(h.id) / 60000)}m`
-        : h.doneToday ? (h.tracksTime && h.minutesToday > 0 ? `${h.minutesToday} min · done` : 'Done')
+        : h.doneToday ? (h.tracksTime && h.minutesToday > 0 ? `${h.minutesToday} min` : 'Done')
         : h.currentStreak > 0 ? `${h.currentStreak}-${h.cadence === 'weekly' ? 'week' : 'day'} streak`
         : 'Not yet'
-      const label = running ? `Stop ${h.name} timer and log it` : h.tracksTime ? `Start ${h.name} timer` : h.doneToday ? `${h.name} done today. Undo` : `Mark ${h.name} done`
+      const label = running ? `Stop ${h.name} timer and log it` : h.tracksTime ? `Log time or start ${h.name} timer` : h.doneToday ? `${h.name} done today. Undo` : `Mark ${h.name} done`
       const pop = ticked === h.id && state === 'done'
       return <button key={h.id} type="button" style={habitStyle(h)}
         onAnimationEnd={e => { if (e.animationName === 'ui-burst') setTicked(null) }}
         className={`td-tile td-tile--${state}${pop ? ' is-ticked' : ''}${milestone === h.id ? ' td-tile--milestone' : ''}`} onClick={() => tap(h)} aria-label={label}
         aria-pressed={h.tracksTime ? undefined : h.doneToday}>
         <span className="td-tile__text"><span className="td-tile__name">{h.name}</span><span className="td-tile__meta">{meta}</span></span>
-        <span className="td-tile__mark" aria-hidden="true">{state === 'done' ? <Icon name="check" size={14} /> : state === 'running' ? <span className="td-tile__pulse" /> : null}</span>
+        <span className="td-tile__mark" aria-hidden="true">{state === 'done' ? <Icon name="check" size={14} /> : state === 'running' ? <span className="td-tile__pulse" /> : <Icon name="plus" size={14} />}</span>
       </button>
     })}
-    {onLogPast && <button type="button" className="td-tile td-tile--open" onClick={onLogPast}>
-      <span className="td-tile__text"><span className="td-tile__name">Log time…</span><span className="td-tile__meta">Past session</span></span>
-      <span className="td-tile__mark td-tile__mark--plus" aria-hidden="true"><Icon name="plus" size={14} /></span>
-    </button>}
   </div>
 }
 
 /* ---------- Log a past session ---------- */
-export function LogTimeSheet({ open, habits, onClose, onLog }: {
-  open: boolean; habits: Habit[]; onClose: () => void; onLog: (h: Habit, minutes: number) => Promise<void>
+export function LogTimeSheet({ initialHabit, habits, onClose, onLog, onStart }: {
+  initialHabit: number; habits: Habit[]; onClose: () => void; onLog: (h: Habit, minutes: number) => Promise<void>
+  onStart: (h: Habit) => void
 }) {
+  const { isRunning } = useTimer()
+  const toast = useToast()
   const timed = habits.filter(h => h.tracksTime)
-  const [habitId, setHabitId] = useState<number | null>(null)
+  const [habitId, setHabitId] = useState(initialHabit)
   const [custom, setCustom] = useState('')
   // The API adds each request's minutes to the day, so a second submit would double-count.
   const [saving, setSaving] = useState(false)
-  const chosen = timed.find(h => h.id === habitId) ?? timed[0]
+  const chosen = timed.find(h => h.id === habitId)
   async function log(mins: number) {
     if (saving || !chosen || !(mins > 0)) return
     setSaving(true)
     try { await onLog(chosen, mins); setCustom(''); onClose() }
+    catch (e) { toast.show({ message: e instanceof Error ? e.message : 'Couldn’t log time. Please try again.', tone: 'error' }) }
     finally { setSaving(false) }
   }
   const submit = (e: FormEvent) => { e.preventDefault(); void log(parseInt(custom, 10)) }
-  return <Sheet open={open} onClose={onClose} title="Log time" labelledBy="td-log-title">
-    {timed.length === 0 ? <p className="td-hint">None of your habits track time yet. Turn on time tracking in a habit's settings.</p>
+  return <Sheet open onClose={onClose} title="Log time" labelledBy="td-log-title">
+    {!chosen ? <p className="td-hint">This habit no longer tracks time. Check your habits before logging.</p>
       : <div className="td-log">
         <div className="td-log__habits" role="radiogroup" aria-label="Habit">
           {timed.map(h => <button key={h.id} type="button" role="radio" aria-checked={chosen?.id === h.id}
             className={`td-chip${chosen?.id === h.id ? ' td-chip--on' : ''}`} onClick={() => setHabitId(h.id)}>{h.name}</button>)}
         </div>
-        <div className="td-log__row">{[15, 30, 45, 60].map(m => <Button key={m} size="sm" disabled={saving} onClick={() => void log(m)}>+{m} min</Button>)}</div>
+        <div className="td-log__row">{[5, 10, 15, 30, 60].map(m => <Button key={m} size="sm" disabled={saving} onClick={() => void log(m)}>+{m} min</Button>)}</div>
         <form className="td-log__row" onSubmit={submit}>
           <label className="ui-sr-only" htmlFor="td-log-mins">Minutes</label>
           <input id="td-log-mins" className="td-input" type="number" inputMode="numeric" min={1} placeholder="Minutes" value={custom} onChange={e => setCustom(e.target.value)} />
           <Button type="submit" size="sm" variant="primary" disabled={saving || !(parseInt(custom, 10) > 0)}>{saving ? 'Saving…' : 'Log'}</Button>
         </form>
+        {!isRunning(chosen.id) && <Button icon="play" disabled={saving} onClick={() => onStart(chosen)}>Start {chosen.name} timer</Button>}
         <p className="td-hint">Logged to today. Edit past days from the habit's sheet on the Habits page.</p>
       </div>}
   </Sheet>
