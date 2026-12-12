@@ -2,11 +2,12 @@ import { get, send } from './api'
 import { useQuery } from '@tanstack/react-query'
 
 export type WorkSource = 'gmail' | 'calendar' | 'slack'
+export type ConnectionSource = WorkSource | 'personal-gmail'
 export const workSources: WorkSource[] = ['gmail', 'calendar', 'slack']
 export const workTrackers = ['github', 'jira'] as const
 export const workSourceNames = { gmail: 'Work Gmail', calendar: 'Work calendar', slack: 'Slack', github: 'GitHub', jira: 'Jira' }
 type WorkTrackerSetup = Partial<Record<typeof workTrackers[number], boolean>>
-export type WorkConnections = Partial<Record<WorkSource, { configured: boolean; connected: boolean; viaPersonalAccount?: boolean }>>
+export type WorkConnections = Partial<Record<ConnectionSource, { configured: boolean; connected: boolean; viaPersonalAccount?: boolean }>>
 export type BriefItem = {
   key: string; title: string; reason: string; sources: { label: string; url: string }[]
   requestedBy?: string | null
@@ -72,8 +73,8 @@ export const workBriefApi = {
     ])
     return { connections, ...status }
   },
-  connect: (source: WorkSource) => send<{ url: string }>('POST', base + '/connections/' + source + '/start', undefined, workWrite),
-  disconnect: (source: WorkSource) => send<void>('DELETE', base + '/connections/' + source, undefined, workWrite),
+  connect: (source: ConnectionSource) => send<{ url: string }>('POST', base + '/connections/' + source + '/start', undefined, workWrite),
+  disconnect: (source: ConnectionSource) => send<void>('DELETE', base + '/connections/' + source, undefined, workWrite),
   latest: (signal?: AbortSignal) => get<WorkBrief | null>(base + '/latest', { ...workRead, signal }),
   agentLogRevision: (signal?: AbortSignal) => get<number>(base + '/agent-log/revision', { ...workRead, signal }),
   generate: () => send<WorkBrief>('POST', base + '/generate', undefined, workWrite),

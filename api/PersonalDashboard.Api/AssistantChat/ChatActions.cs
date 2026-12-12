@@ -7,13 +7,14 @@ using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Domain;
 using PersonalDashboard.Api.Endpoints;
+using PersonalDashboard.Api.PersonalInbox;
 using PersonalDashboard.Api.Schedule;
 using PersonalDashboard.Api.WorkBrief;
 
 namespace PersonalDashboard.Api.AssistantChat;
 
 public sealed record ChatActionPreview(string Token, string Title, string[] Details, string ConfirmLabel, string Kind);
-public sealed record ConfirmChatAction(string Token);
+public sealed record ConfirmChatAction(string Token, int[]? Selected = null);
 
 public static class ChatActionEndpoints
 {
@@ -21,13 +22,14 @@ public static class ChatActionEndpoints
     {
         group.MapPost("/actions/confirm", async (ConfirmChatAction body, HttpRequest req, ChatActions actions, CancellationToken ct) =>
         {
-            try { return await actions.ConfirmAsync(body.Token, ClientClock.From(req), ct); }
+            try { return await actions.ConfirmAsync(body.Token, ClientClock.From(req), ct, body.Selected); }
             catch (ChatException ex) { return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode); }
         }).WithMetadata(new RequestSizeLimitAttribute(96_000));
     }
 }
 
-public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider protection, IConfiguration? config = null)
+public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider protection, IConfiguration? config = null,
+    GmailInbox? personalGmail = null)
 {
     const string Todo = "propose_add_todo", Log = "propose_log_minutes", Lighten = "propose_lighten_today";
     const string Remember = "propose_remember_feedback";
@@ -57,7 +59,7 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
     sealed record BlockChoice(int Id, string Activity, int Start, int? Duration, DateOnly? Day = null);
     sealed record Proposal(Guid Id, string Tool, DateOnly Day, DateTime CreatedUtc, string? Title = null,
         int HabitId = 0, int Minutes = 0, int? GoalId = null, TaskChoice[]? Tasks = null, BlockChoice[]? Blocks = null,
-        AgentChange? AgentChange = null, LightWindow? LightWindow = null);
+        AgentChange? AgentChange = null, LightWindow? LightWindow = null, ArchivePlan? Archive = null);
 
     public async Task<ChatActionPreview> ProposeAsync(string tool, JsonElement input, ClientClock clock, CancellationToken ct, Guid? requestId = null)
     {
@@ -129,7 +131,7 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
         return text;
     }
 
-    public async Task<IResult> ConfirmAsync(string? token, ClientClock clock, CancellationToken ct)
+    public async Task<IResult> ConfirmAsync(string? token, ClientClock clock, CancellationToken ct, int[]? selected = null)
     {
         Proposal p;
         try
@@ -141,6 +143,7 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
         {
             throw new ChatException("This preview is no longer valid. Ask for a new one.", 409);
         }
+        if (p.Tool == PersonalArchive) return await ConfirmPersonalArchiveAsync(p, selected, clock, ct);
         if (await db.AppliedRequests.AnyAsync(r => r.Id == p.Id, ct)) return Saved(p.Tool);
         if (clock.Today != p.Day || clock.UtcNow - p.CreatedUtc > TimeSpan.FromMinutes(15))
             throw new ChatException("This preview has expired. Ask for a fresh one.", 409);
