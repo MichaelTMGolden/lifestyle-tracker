@@ -1,53 +1,133 @@
-// One box for quick capture: "guitar 30" logs time, "reading" ticks a habit,
-// "guitar" starts its timer, anything else becomes a to-do. The line under the
-// box always says what Enter will do.
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { api, type Habit, type TodayBundle } from '../api'
 import { dateKey } from '../dailyPlanning'
-import { addMinutes, QUEUED, setDone } from '../offline/habitSync'
+import { habitStyle } from '../habitColor'
+import { addMinutes, pendingWrites, QUEUED, setDone, subscribe } from '../offline/habitSync'
 import { describe, parseQuickLog, resolveChoice, type Intent } from '../quickLog'
+import { confirmLabel, dayLimit, groupTaps, increments, saveDraft, type Tap } from '../quickLogDraft'
 import { useTimer } from '../timer/useTimer'
+import { applyHabitRow } from '../todayData'
 import { Button, Icon, Sheet } from '../ui'
 import { useToast } from '../ui/hooks'
 import './QuickLog.css'
 
 const OFFLINE = 'saved on this device · syncs when you are back online'
 const HABITS_KEY = 'pd:quick-log-habits'
-function cachedHabits(): Habit[] { try { return JSON.parse(localStorage.getItem(HABITS_KEY) || '[]') as Habit[] } catch { return [] } }
-function saveHabits(h: Habit[]) { try { localStorage.setItem(HABITS_KEY, JSON.stringify(h)) } catch { /* optional */ } }
+function cachedHabits(day: string): Habit[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(HABITS_KEY) || 'null')
+    return saved?.day === day ? saved.habits : []
+  } catch { return [] }
+}
+function saveHabits(day: string, habits: Habit[]) {
+  try { localStorage.setItem(HABITS_KEY, JSON.stringify({ day, habits })) } catch { /* optional */ }
+}
 
 export function QuickLogSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  // Closing (including Escape and the backdrop) discards the in-memory draft.
+  return open ? <QuickLog onClose={onClose} /> : null
+}
+
+function QuickLog({ onClose }: { onClose: () => void }) {
   const toast = useToast()
   const { timers, start, notifyChange } = useTimer()
   const qc = useQueryClient()
-  // Start from habits already on hand (Today's cached bundle, or the last list this
-  // sheet saw), so matching works offline before a fresh list arrives.
-  const [habits, setHabits] = useState<Habit[]>(() => qc.getQueryData<TodayBundle>(['today-bundle', dateKey()])?.habits ?? cachedHabits())
+  const [day] = useState(() => dateKey())
+  const [habits, setHabits] = useState<Habit[]>(() => qc.getQueryData<TodayBundle>(['today-bundle', day])?.habits ?? cachedHabits(day))
+  const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [mode, setMode] = useState<'presets' | 'custom' | 'todo'>('presets')
+  const [taps, setTaps] = useState<Tap[]>([])
+  const changes = groupTaps(taps)
+  const editing = changes.size > 0
+  const queue = useSyncExternalStore(subscribe, pendingWrites)
+  const started = useRef(false)
+  const saving = useRef(false)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
 
-  // Fresh habit list each time the sheet opens (names, timed or not, done today).
+  // Don't reorder the controls under a finger if the fresh list arrives mid-tap.
   useEffect(() => {
-    if (!open) return
     let live = true
-    api.habits().then(h => { if (live) { setHabits(h); setError(null); saveHabits(h) } }, () => {
-      if (!live) return
-      const known = qc.getQueryData<TodayBundle>(['today-bundle', dateKey()])?.habits ?? cachedHabits()
-      if (known.length) setHabits(known)
-      else setError("Couldn't load your habits. You can still add a to-do.")
-    })
-    const focus = setTimeout(() => input.current?.focus(), 50)
-    return () => { live = false; clearTimeout(focus) }
-  }, [open, qc])
+    api.habits().then(rows => {
+      if (!live || started.current) return
+      setHabits(rows)
+      saveHabits(day, rows)
+    }, () => {
+      if (live) setLoadFailed(true)
+    }).finally(() => { if (live) setLoading(false) })
+    return () => { live = false }
+  }, [day])
 
-  const intent = useMemo(() => parseQuickLog(text, habits), [text, habits])
-  const close = () => { setText(''); setError(null); onClose() }
+  useEffect(() => { if (mode !== 'presets') input.current?.focus() }, [mode])
+
+  const intent = useMemo(() => mode === 'todo' && text.trim()
+    ? { kind: 'todo' as const, title: text.trim() }
+    : parseQuickLog(text, habits), [mode, text, habits])
+  const close = () => { if (!saving.current) onClose() }
+  const switchMode = (next: typeof mode, initial = '') => { setText(initial); setError(null); setMode(next) }
+  const quickHabits = habits.filter(h => h.showInQuickActions)
+  const running = (id: number) => timers.some(t => t.habitId === id)
+  const addTap = (tap: Tap) => {
+    started.current = true
+    setError(null)
+    setTaps(previous => {
+      const next = [...previous, tap]
+      return groupTaps(next).size ? next : []
+    })
+  }
+
+  async function confirm() {
+    if (saving.current || !editing) return
+    if (day !== dateKey()) { setError('The day has changed. Reopen Quick log to log for today.'); return }
+    saving.current = true
+    setBusy(true); setError(null)
+    try {
+      const { saved, failed, remaining } = await saveDraft(taps, change => {
+        const habit = habits.find(h => h.id === change.id)!
+        return 'minutes' in change ? addMinutes(habit, day, change.minutes) : setDone(habit, day, change.done)
+      })
+      const queued = [...saved.values()].includes(QUEUED)
+      if (saved.size) {
+        const updated = habits.map(h => {
+          const result = saved.get(h.id)
+          return result && result !== QUEUED && result.habit ? result.habit : h
+        })
+        setHabits(updated)
+        saveHabits(day, updated)
+        qc.setQueryData<TodayBundle>(['today-bundle', day], bundle => {
+          if (!bundle) return bundle
+          for (const result of saved.values()) {
+            if (result !== QUEUED && result.habit) bundle = applyHabitRow(bundle, result.habit, day)
+          }
+          return bundle
+        })
+        notifyChange()
+      }
+      if (failed.size) {
+        setTaps(remaining)
+        const [id, message] = failed.entries().next().value!
+        const first = habits.find(h => h.id === id)!
+        const prefix = saved.size ? `${saved.size} saved${queued ? ' on this device' : ''}. ` : ''
+        setError(`${prefix}Couldn't save ${first.name}. ${message} Only unsaved changes remain.`)
+        return
+      }
+      const first = changes.values().next().value!
+      const name = habits.find(h => h.id === first.id)!.name
+      const summary = saved.size > 1 ? `${saved.size} habits updated`
+        : 'minutes' in first ? `${name} · +${first.minutes} min` : `${name} ${first.done ? 'done' : 'reopened'}`
+      toast.show({ message: queued ? `${summary} · ${OFFLINE}` : summary })
+      onClose()
+    } finally { saving.current = false; setBusy(false) }
+  }
 
   async function run(action: Intent<Habit>) {
-    if (busy) return
+    if (saving.current) return
+    saving.current = true
     setBusy(true); setError(null)
     try {
       const day = dateKey()
@@ -79,36 +159,87 @@ export function QuickLogSheet({ open, onClose }: { open: boolean; onClose: () =>
       void qc.invalidateQueries({ queryKey: ['today-bundle'] })
       void qc.invalidateQueries({ queryKey: ['goals'] })
       void qc.invalidateQueries({ queryKey: ['stats'] })
-      close()
+      onClose()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
-    } finally { setBusy(false) }
+    } finally { saving.current = false; setBusy(false) }
   }
 
   const submit = (e: FormEvent) => { e.preventDefault(); if (intent && intent.kind !== 'choose') void run(intent) }
   const asTodo = intent && intent.kind !== 'todo' && text.trim() ? { kind: 'todo' as const, title: text.trim() } : null
-  const timerShortcuts = habits.filter(h => h.tracksTime && h.showInQuickActions && !timers.some(t => t.habitId === h.id))
+  const timerShortcuts = quickHabits.filter(h => h.tracksTime && !running(h.id))
+  const timedConflict = [...changes.values()].some(change => 'minutes' in change && running(change.id))
 
-  return <Sheet open={open} onClose={close} title="Quick log" labelledBy="quick-log-title">
+  if (mode === 'presets') return <Sheet open onClose={close} busy={busy} className="ql-sheet" labelledBy="quick-log-title"
+    title="Quick log" headerAction={editing && <Button variant="quiet" className="ql-clear" disabled={busy}
+      onClick={() => { setError(null); setTaps([]) }}>Clear</Button>}>
+    <div className="ql-rows">
+      {quickHabits.some(h => h.tracksTime) && <div className="ql-note">Tap to add minutes</div>}
+      {!quickHabits.length && <p className="ql-hint">{loading ? 'Loading habits…' : loadFailed ? "Couldn't load your habits. You can still add a to-do." : 'Add habits to quick actions from Habits, or use Custom entry.'}</p>}
+      {quickHabits.map(h => {
+        const change = changes.get(h.id)
+        const extra = change && 'minutes' in change ? change.minutes : 0
+        const active = running(h.id)
+        const queued = queue.findLast(w => w.habitId === h.id && w.date === day)
+        const done = change && 'done' in change ? change.done : queued?.kind === 'done' ? queued.done : h.doneToday
+        const status = extra ? h.minutesToday && !queued ? `${h.minutesToday} → ${h.minutesToday + extra} min` : `+${extra} min`
+          : change ? done ? 'To log' : 'Reopen'
+          : active ? 'In focus' : queued ? 'Sync pending' : h.minutesToday ? `${h.minutesToday} min` : h.tracksTime && done ? 'Done' : ''
+        return <div key={h.id} className={`ql-row${change ? ' ql-row--pending' : ''}`} style={habitStyle(h)}>
+          <button type="button" className="ql-name" disabled={editing || active || busy}
+            aria-label={`Custom entry for ${h.name}${status ? ' · ' + status : ''}`} onClick={() => switchMode('custom', h.name + ' ')}>
+            <span>{h.name}{status && <small>{status}</small>}</span>
+          </button>
+          {active && !change ? editing ? <span className="ql-hint">Timer running</span>
+            : <Link className="ui-btn ui-btn--ghost" to={`/focus/${h.id}`} onClick={close}><Icon name="play" />Timer</Link>
+            : h.tracksTime ? increments.map(minutes =>
+              <button type="button" className="ql-step" key={minutes} aria-label={`Add ${minutes} minutes of ${h.name}`}
+                disabled={busy || active || h.minutesToday + extra + minutes > dayLimit}
+                onClick={() => addTap({ id: h.id, minutes })}>+{minutes}</button>)
+            : <button type="button" className="ql-step ql-done" aria-pressed={done} aria-label={`${h.name} done`}
+              disabled={busy} onClick={() => addTap({ id: h.id, done: !done })}>
+              {done && <Icon name="check" size={16} />}Done
+            </button>}
+        </div>
+      })}
+    </div>
+    <div className="ql-footer">
+      {(error || timedConflict) && <p className="ql-error" role="alert">{timedConflict ? 'A timer started for a selected habit. Undo that entry or clear the draft first.' : error}</p>}
+      <div className="ql-actions">
+        {editing ? <>
+          <Button icon="undo" aria-label="Undo last tap" disabled={busy} onClick={() => { setError(null); setTaps(taps.slice(0, -1)) }}>Undo</Button>
+          <Button icon="check" variant="primary" disabled={busy || timedConflict} onClick={() => void confirm()}>
+            <span aria-live="polite">{busy ? 'Saving…' : confirmLabel(changes)}</span>
+          </Button>
+        </> : <>
+          <Button icon="edit" onClick={() => switchMode('custom')}>Custom entry</Button>
+          <Button icon="plus" onClick={() => switchMode('todo')}>To-do</Button>
+        </>}
+      </div>
+    </div>
+  </Sheet>
+
+  return <Sheet open onClose={close} busy={busy} title={mode === 'todo' ? 'Add to today' : 'Custom entry'} labelledBy="quick-log-title">
     <form className="ql" onSubmit={submit}>
       <div className="ql-box">
         <Icon name="plus" size={18} />
-        <label className="ui-sr-only" htmlFor="ql-input">Log a habit or add a to-do</label>
-        <input id="ql-input" ref={input} value={text} onChange={e => setText(e.target.value)} placeholder="guitar 30 · reading · buy strings" autoComplete="off" autoCapitalize="off" enterKeyHint="done" />
+        <label className="ui-sr-only" htmlFor="ql-input">{mode === 'todo' ? 'To-do' : 'Log a habit or add a to-do'}</label>
+        <input id="ql-input" ref={input} value={text} disabled={busy} onChange={e => setText(e.target.value)} placeholder={mode === 'todo' ? 'What needs doing?' : 'guitar 30 · reading · buy strings'} autoComplete="off" autoCapitalize="off" enterKeyHint="done" />
       </div>
-      {(!intent || intent.kind === 'choose') && <p className="ql-hint">{intent ? describe(intent) : 'Type a habit and minutes (guitar 30), a habit to tick (reading), or a to-do.'}</p>}
+      {mode === 'custom' && (!intent || intent.kind === 'choose') && <p className="ql-hint">{intent ? describe(intent) : 'Type a habit and minutes (guitar 30), a habit to tick (reading), or a to-do.'}</p>}
       {error && <p className="ql-error" role="alert">{error}</p>}
       {intent?.kind === 'choose' && <div className="ql-choices">
         {intent.habits.map(h => <Button key={h.id} size="sm" disabled={busy} onClick={() => void run(resolveChoice(intent, h))}>{h.name}</Button>)}
       </div>}
-      {intent && intent.kind !== 'choose' && <Button type="submit" variant="primary" block disabled={busy}>{busy ? 'Saving…' : describe(intent)}</Button>}
+      {intent && intent.kind !== 'choose' && <Button type="submit" variant="primary" block disabled={busy}>{busy ? 'Saving…' : mode === 'todo' ? 'Add to today' : describe(intent)}</Button>}
       {asTodo && <Button variant="quiet" block disabled={busy} onClick={() => void run(asTodo)}>Add as a to-do instead</Button>}
     </form>
-    {timerShortcuts.length > 0 && <section className="ql-timers" aria-labelledby="ql-timers-title">
+    {mode === 'custom' && timerShortcuts.length > 0 && <section className="ql-timers" aria-labelledby="ql-timers-title">
       <h3 id="ql-timers-title" className="ql-label">Start a timer</h3>
       <div className="ql-choices">
         {timerShortcuts.map(h => <Button key={h.id} size="sm" icon="play" disabled={busy} onClick={() => void run({ kind: 'timer', habit: h })}>{h.name}</Button>)}
       </div>
     </section>}
+    <Button variant="quiet" disabled={busy} onClick={() => switchMode('presets')}>Back to Quick log</Button>
   </Sheet>
 }
