@@ -28,6 +28,8 @@ const primary: Destination[] = [
   { path: '/tasks', label: 'Plan', detail: 'Tasks and what is coming up', keywords: 'todo to-do tasks priorities backlog', icon: 'plan' },
 ]
 const secondary: Destination[] = [
+  { path: '/brief', label: 'Daily brief', detail: 'Follow-ups, calendar and personal priorities', keywords: 'owe waiting work agent questions schedule meetings', icon: 'review' },
+  { path: '/day', label: 'Day details', detail: 'Today’s list, check-in and what’s coming up', keywords: 'carry over tasks upcoming schedule routine plans', icon: 'today' },
   { path: '/goals', label: 'Goals', detail: 'Active goals, milestones and backlog', keywords: 'focus goals future short medium long term difficulty XP', icon: 'check' },
   { path: '/focus', label: 'Focus', detail: 'A full-screen timer for one habit', keywords: 'timer practice session stopwatch concentrate', icon: 'play' },
   { path: '/stats', label: 'Stats', detail: 'Your year across every habit', keywords: 'statistics progress year months streaks hours insights', icon: 'review' },

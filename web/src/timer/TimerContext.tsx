@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { api } from '../api'
 import { TimerContext, type ActiveTimer } from './useTimer'
 import { TimerOperationGate } from './TimerOperationGate'
+import { saveSessionTarget } from '../pages/focus/alerts'
 
 // Timers live on the server (one per habit), so one started on your phone shows
 // up — and can be stopped — on your desktop, and vice versa. localStorage is only
@@ -95,13 +96,14 @@ export function TimerProvider({ children }: { children: ReactNode }) {
       void qc.invalidateQueries({ queryKey })
   }, [qc, dataTick])
 
-  const start = useCallback((habitId: number, habitName: string, skillGoalId?: number | null) => gate.current.run(habitId, async () => {
+  const start = useCallback((habitId: number, habitName: string, skillGoalId?: number | null, sessionMinutes?: number) => gate.current.run(habitId, async () => {
     if (timersRef.current.some((t) => t.habitId === habitId)) return
     setSaveError(null)
     setNowTick(Date.now())
     apply([...timersRef.current, { habitId, habitName, startedAt: Date.now(), skillGoalId }]) // optimistic
     try {
       const t = await api.startTimer(habitId, skillGoalId)
+      if (sessionMinutes) saveSessionTarget(habitId, t.id, sessionMinutes)
       apply([...timersRef.current.filter(x => x.habitId !== habitId), t])
     } catch (reason) {
       apply(timersRef.current.filter(t => t.habitId !== habitId))

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="220" viewBox="0 0 160 220">
+<g transform="translate(92 66) rotate(30) translate(-51 -58)" stroke="#d56d8a" stroke-width="1.25" fill="#28161e" stroke-linejoin="round">
+ <path d="M27 115V101Q26 94 22 91L17 14Q27 14 29 9Q41 13 51 3Q61 13 73 9Q75 14 85 14L80 91Q76 94 75 101V250H27Z"/>
+ <path d="M31 94Q33 98 34 110M71 94Q69 98 68 110M30 11Q43 15 51 7Q59 15 72 11" fill="none" stroke-width=".7"/>
+ <g id="peg"><g transform="translate(0 28)"><path d="M22 -3H9V3H22"/><rect x="2" y="-7" width="9" height="14" rx="3"/><circle cx="31" cy="0" r="4.3"/><circle cx="31" cy="0" r="1"/></g><g transform="translate(0 52)"><path d="M22 -3H9V3H22"/><rect x="2" y="-7" width="9" height="14" rx="3"/><circle cx="31" cy="0" r="4.3"/><circle cx="31" cy="0" r="1"/></g><g transform="translate(0 76)"><path d="M22 -3H9V3H22"/><rect x="2" y="-7" width="9" height="14" rx="3"/><circle cx="31" cy="0" r="4.3"/><circle cx="31" cy="0" r="1"/></g></g><use href="#peg" transform="translate(102) scale(-1 1)"/>
+ <path d="M27 106H75V111H27ZM27 151H75V153H27ZM27 190H75V192H27ZM27 227H75V229H27Z"/>
+ <path stroke-width=".85" d="M31 76V250 M31 52L39 107V250 M31 28L47 107V250 M71 76V250 M71 52L63 107V250 M71 28L55 107V250" fill="none"/>
+ <path d="M51 50Q47 59 42 61Q47 63 51 72Q55 63 60 61Q55 59 51 50Z" fill="#bd5673"/>
+ <circle cx="51" cy="209" r="3" fill="#d56d8a"/>
+</g></svg>

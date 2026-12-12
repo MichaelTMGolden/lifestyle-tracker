@@ -11,7 +11,7 @@ export interface TimerContextValue {
   isRunning: (habitId: number) => boolean
   elapsedMs: (habitId: number) => number
   /** Resolves only after confirmation; rejects on failure after restoring local state. */
-  start: (habitId: number, habitName: string, skillGoalId?: number | null) => Promise<void>
+  start: (habitId: number, habitName: string, skillGoalId?: number | null, sessionMinutes?: number) => Promise<void>
   /** Ordered behind any pending start for the same habit; rejects on save failure. */
   stop: (habitId: number) => Promise<void>
   stopAll: () => Promise<void>

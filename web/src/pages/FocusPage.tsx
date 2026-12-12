@@ -271,8 +271,13 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
   const goalNow = goal ? goal.accumulatedMinutes + goalLiveMs / 60000 : 0
   const today = h.minutesToday + live
   // Optional session length: the clock counts down, then signals once.
-  const [target, setTargetState] = useState<Target | null>(() => loadTarget(h.id))
-  const setTarget = (t: Target | null) => { setTargetState(t); saveTarget(h.id, t) }
+  // The suggested length from Today only applies to its own server timer.
+  // Refresh just the countdown when that timer starts or stops, keeping the
+  // practice form and the user's usual target intact.
+  const [clock, setClock] = useState(() => ({ timerId: timer?.id, target: loadTarget(h.id, timer?.id) }))
+  if (clock.timerId !== timer?.id) setClock({ timerId: timer?.id, target: loadTarget(h.id, timer?.id) })
+  const { target } = clock
+  const setTarget = (t: Target | null) => { setClock({ timerId: timer?.id, target: t }); saveTarget(h.id, t) }
   const cd = target ? countdown(target.minutes, ms) : null
   // A typed length: any whole number of minutes, 1 to 10 hours.
   const custom = !!target && !target.rolled && !(PRESETS as readonly number[]).includes(target.minutes)
