@@ -1,0 +1,66 @@
+import { useState } from 'react'
+import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
+import { Link, useOutletContext } from 'react-router-dom'
+import { Button, Card, Icon } from '../ui'
+import { workBriefApi, workResultKey } from '../workBrief'
+import { briefTimestamp, dublinDay, dublinTime } from './work/briefDates'
+import { BriefSyncDetails } from './work/BriefSyncDetails'
+import { PersonalBriefSection } from './work/PersonalBriefSection'
+import { BriefSchedule } from './work/BriefSchedule'
+import { WorkBriefSection } from './work/WorkBriefSection'
+import { tickMutationKey, useWorkBrief } from './work/useWorkBrief'
+import './work/workBrief.css'
+
+const longDate = new Intl.DateTimeFormat('en-IE', {
+  weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Dublin',
+})
+
+export default function BriefPage() {
+  const { feedbackRevision } = useOutletContext<{ feedbackRevision: number }>()
+  const [appliedFeedback, setAppliedFeedback] = useState(feedbackRevision)
+  const brief = useWorkBrief()
+  const cache = useQueryClient()
+  const ticking = useIsMutating({ mutationKey: tickMutationKey })
+  const refresh = useMutation({
+    mutationFn: workBriefApi.generate,
+    onMutate: () => feedbackRevision,
+    retry: false, networkMode: 'always',
+    onSuccess: async (result, _variables, revision) => {
+      await cache.cancelQueries({ queryKey: workResultKey })
+      cache.setQueryData(workResultKey, result)
+      setAppliedFeedback(revision)
+      void cache.invalidateQueries({ queryKey: ['today-bundle'] })
+    },
+  })
+  const data = brief.data
+  const today = dublinDay()
+  const day = data?.day ?? today
+  const updated = data?.refreshedAt
+  return <div className="wb-section">
+    <header className="wb-heading">
+      <div>
+        <Link to="/"><Icon name="today" size={17}/> Today</Link>
+        <button type="button" disabled={!!ticking || refresh.isPending} onClick={() => refresh.mutate()}
+          aria-label="Refresh brief"><Icon name="refresh" size={16}/> {refresh.isPending ? 'Refreshing…' : 'Refresh'}</button>
+      </div>
+      <h1>Daily brief</h1>
+      <p>{day !== today && 'Last saved · '}<time dateTime={day}>{longDate.format(new Date(day + 'T12:00:00Z'))}</time>
+        {updated ? <> · Updated <time dateTime={updated} title={briefTimestamp(updated)}>{dublinTime(updated)}</time></> :
+          data && ' · Agent activity'}
+      </p>
+    </header>
+    {brief.error && <div className="wb-actions">
+      <p className="wb-error" role="alert">{brief.error.message}{data && ' Showing the last saved brief.'}</p>
+      <Button size="sm" variant="quiet" onClick={() => void brief.refetch()}>Retry loading</Button>
+    </div>}
+    {refresh.error && <p className="wb-error" role="alert">{refresh.error.message}{data && ' Showing the last saved brief.'}</p>}
+    {!data && brief.isPending && <p className="wb-hint" role="status">Loading the daily brief…</p>}
+    {!data && brief.isSuccess && <Card as="div"><p className="wb-note">Your daily brief runs at 8 am Dublin time, including weekends. Choose Refresh to prepare it now.</p></Card>}
+    {data && appliedFeedback !== feedbackRevision && <p className="wb-revision" role="status">Feedback changed. Refresh this brief to apply it.</p>}
+    {data && <WorkBriefSection data={data} refreshing={refresh.isPending}/>}
+    <BriefSchedule brief={data}/>
+    {data?.personal && <PersonalBriefSection data={data.personal} day={day}/>}
+    {data && <BriefSyncDetails warnings={data.warnings} questionScan={data.questionScan}/>}
+    {data && <p className="wb-hint">Daily at 8 am Dublin time</p>}
+  </div>
+}

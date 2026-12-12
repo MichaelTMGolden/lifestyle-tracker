@@ -34,8 +34,8 @@ export function PersonalBriefSection({ data, day }: { data: PersonalBrief; day: 
     const label = kind === 'due' ? 'Due' : 'Planned'
     return date === day ? `${label} today` : `${label} ${briefDate(date)}`
   }
-  return <section className="wb-personal" aria-label="Personal plans">
-    <h3>Personal</h3>
+  return <details className="wb-fold wb-personal">
+    <summary>Personal plans, goals &amp; habits <Icon name="chevron" size={17}/></summary>
     <div className="wb-personal-grid">
       <PersonalGroup title="Calendar" icon="plan" more={overflow('calendar')} to="/schedule" destination="Schedule" empty="No personal events."
         note={calendarNote}
@@ -48,5 +48,5 @@ export function PersonalBriefSection({ data, day }: { data: PersonalBrief; day: 
         rows={data.activity.map(item => <li key={item.habitId + ':' + item.date}><Link to={`/habits/${item.habitId}`}>{item.habit}</Link>
           <small>{item.date === day ? 'Today' : briefDate(item.date)} · {[item.minutes > 0 && `${item.minutes} min`, item.completed && 'Completed'].filter(Boolean).join(' · ')}</small></li>)}/>
     </div>
-  </section>
+  </details>
 }

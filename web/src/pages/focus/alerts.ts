@@ -5,14 +5,27 @@ const KEY = (id: number) => `pd:focus-target:${id}`
 
 export type Target = { minutes: number; rolled: boolean }
 
-export function loadTarget(id: number): Target | null {
+// A duration offered on Today belongs to the session started from that card.
+// The user's usual countdown is still there when the session ends.
+const SESSION = (id: number) => `pd:focus-session:${id}`
+export function saveSessionTarget(id: number, timerId: number, minutes: number) {
+  try { localStorage.setItem(SESSION(id), JSON.stringify({ timerId, minutes })) } catch { /* optional */ }
+}
+export function loadTarget(id: number, timerId?: number): Target | null {
   try {
+    if (timerId) {
+      const current = JSON.parse(localStorage.getItem(SESSION(id)) ?? 'null')
+      if (current?.timerId === timerId && current.minutes > 0) return { minutes: current.minutes, rolled: false }
+    }
     const v = JSON.parse(localStorage.getItem(KEY(id)) ?? 'null') as Target | null
     return v && v.minutes > 0 ? v : null
   } catch { return null }
 }
 export function saveTarget(id: number, t: Target | null) {
-  try { if (t) localStorage.setItem(KEY(id), JSON.stringify(t)); else localStorage.removeItem(KEY(id)) } catch { /* private mode */ }
+  try {
+    localStorage.removeItem(SESSION(id))
+    if (t) localStorage.setItem(KEY(id), JSON.stringify(t)); else localStorage.removeItem(KEY(id))
+  } catch { /* private mode */ }
 }
 
 // One audio context for the app. Browsers (iOS Safari above all) only let sound

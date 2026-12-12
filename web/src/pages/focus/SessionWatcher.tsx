@@ -23,7 +23,7 @@ export function SessionWatcher() {
   // TimerProvider re-renders every second while a timer runs, so this re-checks then.
   useEffect(() => {
     for (const t of timers) {
-      const target = loadTarget(t.habitId)
+      const target = loadTarget(t.habitId, t.id)
       if (!target) continue
       const over = elapsedMs(t.habitId) - target.minutes * 60_000
       if (over < 0) continue

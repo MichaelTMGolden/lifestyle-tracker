@@ -4,6 +4,7 @@ import Layout from './Layout'
 
 const pages = {
   today: () => import('./pages/TodayPage'),
+  brief: () => import('./pages/BriefPage'),
   habits: () => import('./pages/HabitsPage'),
   habit: () => import('./pages/HabitPage'),
   goals: () => import('./pages/goals/GoalsPage'),
@@ -16,6 +17,7 @@ const pages = {
   health: () => import('./pages/HealthPage'),
 }
 const TodayPage = lazy(pages.today)
+const BriefPage = lazy(pages.brief)
 const SchedulePage = lazy(pages.schedule)
 const TasksPage = lazy(pages.plan)
 const HabitsPage = lazy(pages.habits)
@@ -59,6 +61,8 @@ export default function AppRoutes() {
   return <Routes>
     <Route element={<Layout />}>
       <Route path="/" element={<Suspense fallback={loading}><TodayPage /></Suspense>} />
+      <Route path="/day" element={<Suspense fallback={loading}><TodayPage details /></Suspense>} />
+      <Route path="/brief" element={<Suspense fallback={loading}><BriefPage /></Suspense>} />
       <Route path="/tasks" element={<Suspense fallback={loading}><TasksPage /></Suspense>} />
       <Route path="/connect" element={<LegacyConnectRedirect />} />
       <Route path="/habits" element={<Suspense fallback={loading}><HabitsPage /></Suspense>} />

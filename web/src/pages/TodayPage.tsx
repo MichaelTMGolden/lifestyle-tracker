@@ -1,5 +1,4 @@
-// Today: date and what's next, running timers, habits as tap tiles, today's list,
-// anything carried over, and what's coming up. Essentials fit without scrolling.
+// The home screen and Day details share the same live data and celebrations.
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -26,7 +25,7 @@ import type { SkillGoal } from '../skillGoals'
 import { GoalLine } from './habits/SkillGoals'
 import { habitStyle } from '../habitColor'
 import { CheckIn } from './today/CheckIn'
-import { WorkBriefSection } from './work/WorkBriefSection'
+import { CompactToday } from './today/CompactToday'
 import { splitByFocus } from '../seasons'
 import { eventOnDay, PLAN_DAYS } from './plan/days'
 import { Alerts, ComingUp, HabitTiles, LogTimeSheet, RunningTimers, TodayList } from './today/parts'
@@ -36,7 +35,9 @@ import './today/today.css'
 const NO_HABITS: Habit[] = []
 const message = (e: unknown) => e instanceof Error ? e.message : String(e)
 
-export default function TodayPage() {
+export default function TodayPage({ details = false }: { details?: boolean }) {
+  const [params] = useSearchParams()
+  const showDetails = details || params.get('checkin') === '1'
   const bundle = useTodayBundle()
   const writes = useTodayWrites()
   const toast = useToast()
@@ -46,13 +47,12 @@ export default function TodayPage() {
   const [logging, setLogging] = useState(false)
   const inFlight = useRef(false)
   // Goals only matter for the running-timer card; fetch them while a timer runs.
-  const goals = useQuery({ queryKey: ['goals'], queryFn: api.goals, enabled: timers.length > 0 })
+  const goals = useQuery({ queryKey: ['goals'], queryFn: api.goals, enabled: showDetails && timers.length > 0 })
   const qc = useQueryClient()
   const milestone = useStreakMilestones(bundle.data?.habits ?? NO_HABITS)
   const { levels, celebrate: levelUp, dismiss: dismissLevelUp } = useLevels(bundle.data?.habits ?? NO_HABITS, !!bundle.data)
   const { current: season } = useSeasons()
   const skillGoals = useSkillGoals().all
-  const [params] = useSearchParams()
   // Once today has nothing left, the header previews tomorrow. Same cache as Plan.
   const [quietDay, setQuietDay] = useState(false)
   const upcoming = useQuery({ queryKey: ['calendar', PLAN_DAYS], queryFn: () => api.calendarDays(PLAN_DAYS), enabled: quietDay })
@@ -81,6 +81,10 @@ export default function TodayPage() {
   const data = bundle.data
   if (!data) {
     if (bundle.error) return <div className="td-page"><p className="td-error" role="alert">Couldn't load your day. {message(bundle.error)} <Button size="sm" variant="quiet" onClick={() => void bundle.refetch()}>Retry</Button></p></div>
+    if (!showDetails) return <div className="ct-page" aria-busy="true">
+      <p className="ui-sr-only" role="status">Loading your day…</p>
+      <Skeleton width="58%" height={50} /><Skeleton height={184} radius={18} /><Skeleton height={180} radius={18} />
+    </div>
     return <div className="td-page" aria-busy="true">
       <p className="ui-sr-only" role="status">Loading your day…</p>
       <div className="td-head" aria-hidden="true">
@@ -99,6 +103,13 @@ export default function TodayPage() {
   const date = new Date()
   // This season's habits are the day's tiles and ring; the rest sit below as chips.
   const { focus, others } = splitByFocus(habits, season)
+  const celebration = levelUp && !logging && <Celebration eyebrow={levelUp.newTitle ? 'New title' : 'Level up'} title={levelUp.newTitle ? levelUp.title : `Level ${levelUp.level}`}
+    figure={String(levelUp.level)} note={levelUp.newTitle ? `You're now ${levelUp.title} · level ${levelUp.level}.` : `${levelUp.title} · keep going.`} onDone={dismissLevelUp} />
+  const retry = bundle.error && <p className="td-error" role="alert">Couldn't refresh. Showing what was last loaded. <Button size="sm" variant="quiet" onClick={() => void bundle.refetch()}>Retry</Button></p>
+  if (!showDetails) return <>
+    <CompactToday data={data} focus={focus} goals={skillGoals} now={now} retry={retry} />
+    {celebration}
+  </>
   const doneCount = focus.filter(h => h.doneToday).length
   const agenda = agendaRows(schedule.blocks, schedule.events, now)
   const nextUp = agenda.find(r => !r.current) ?? null
@@ -140,6 +151,7 @@ export default function TodayPage() {
   const laterDaily = (d: DailyTodo) => void onAction(() => dailyPlanning.carry(d.id, nextDateKey()), 'Moved to tomorrow.')
 
   return <div className="td-page">
+    <div className="ct-back"><Link to="/">← Today</Link><Link to="/brief">Full brief →</Link></div>
     <header className="td-head">
       <div className="td-head__text">
         <span className="td-head__day">{date.toLocaleDateString(undefined, { weekday: 'long' })}
@@ -158,13 +170,11 @@ export default function TodayPage() {
       {focus.length > 0 && <Ring value={doneCount} max={focus.length} label={`${doneCount} of ${focus.length} ${season && others.length ? 'focus ' : ''}habits done today`} />}
     </header>
 
-    {bundle.error && <p className="td-error" role="alert">Couldn't refresh. Showing what was last loaded. <Button size="sm" variant="quiet" onClick={() => void bundle.refetch()}>Retry</Button></p>}
+    {retry}
     <Alerts alerts={alerts} onDismiss={id => quick(() => writes.dismissAlert(id))} />
 
     <RunningTimers timers={timers} goals={goals.data} elapsedMs={elapsedMs}
       onStop={id => { void stop(id).catch(() => { /* TimerProvider shows the error. */ }) }} />
-
-    <WorkBriefSection />
 
     <section aria-labelledby="td-habits">
       <SectionHead id="td-habits" title="Habits" aside={<span className="td-hint">Tap to log</span>} />
@@ -197,8 +207,7 @@ export default function TodayPage() {
     </Collapsible>
 
     <LogTimeSheet open={logging} habits={habits} onClose={() => setLogging(false)} onLog={logPast} />
-    {levelUp && !logging && <Celebration eyebrow={levelUp.newTitle ? 'New title' : 'Level up'} title={levelUp.newTitle ? levelUp.title : `Level ${levelUp.level}`}
-      figure={String(levelUp.level)} note={levelUp.newTitle ? `You're now ${levelUp.title} · level ${levelUp.level}.` : `${levelUp.title} · keep going.`} onDone={dismissLevelUp} />}
+    {celebration}
   </div>
 }
 
