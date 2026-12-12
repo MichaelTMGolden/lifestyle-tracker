@@ -35,7 +35,10 @@ function useRunner(reload: () => void) {
 export default function ConnectionsPage() {
   const { hash } = useLocation()
   // A bookmarked OAuth result can arrive before this lazy-loaded page mounts.
-  useEffect(() => { if (hash === '#work-brief') document.getElementById('work-brief')?.scrollIntoView({ block: 'start' }) }, [hash])
+  useEffect(() => {
+    if (hash === '#work-brief' || hash === '#personal-gmail')
+      document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
+  }, [hash])
   const [conns, setConns] = useState<Connection[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const load = () => { api.connections().then(c => { setConns(c); setError(null) }, e => setError(e instanceof Error ? e.message : String(e))) }

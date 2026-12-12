@@ -41,8 +41,8 @@ In Render, open the dashboard web service, select **Environment → Edit → Add
 | `APP_PASSWORD` | Dashboard sign-in password. Required for production work routes. |
 | `OPENAI_API_KEY` | Server-side OpenAI project key used for dashboard chat and work briefs. |
 | `OPENAI_MODEL` | Optional model ID for both features. Defaults to `gpt-5.4-mini`. Choose a model available to your API project that supports Chat Completions, function calls and Structured Outputs. |
-| `PERSONAL_GOOGLE_CLIENT_ID`, `PERSONAL_GOOGLE_CLIENT_SECRET` | Google web client credentials from your personal project for the shared work calendar. |
-| `PERSONAL_GOOGLE_ACCOUNT` | Exact email address of the personal account that can view the work calendar. |
+| `PERSONAL_GOOGLE_CLIENT_ID`, `PERSONAL_GOOGLE_CLIENT_SECRET` | Google web client credentials from your personal project for the shared work calendar and optional personal Gmail. |
+| `PERSONAL_GOOGLE_ACCOUNT` | Exact personal Google address for these connections. Personal Gmail requires a separate address from the work mailbox. |
 | `SHARED_WORK_CALENDAR_ID` | Exact Google Calendar ID of the shared work calendar. For a primary work calendar this is usually its owner's work email address. |
 | `WORK_GOOGLE_CLIENT_ID`, `WORK_GOOGLE_CLIENT_SECRET` | Google web client credentials for optional work Gmail or direct work-calendar access. The project can be personally owned. |
 | `WORK_GMAIL_ACCOUNT` | Exact email address of the work account authorizing Gmail or direct work-calendar access. |
@@ -64,6 +64,16 @@ In Render, open the dashboard web service, select **Environment → Edit → Add
 3. Set all four personal-calendar variables above. On the dashboard, go to **Settings → Connect → Work brief → Work calendar** and sign in with the personal address. Google grants read-only access to events on calendars visible to that account. The dashboard limits lookups to the calendar ID you configured and the current Dublin day. [Google Calendar scopes](https://developers.google.com/workspace/calendar/api/auth)
 
 The iCal subscriptions on Today and Plan have their own permissions. To use the older direct work-account connection, leave the four personal-calendar variables unset and configure the `WORK_GOOGLE_*` credentials and `WORK_GMAIL_ACCOUNT` for the work calendar owner.
+
+## Personal Gmail in chat
+
+Enable the Gmail API in the personal project and use the same callback and three `PERSONAL_GOOGLE_*` settings above. Choose **Settings → Connect → Personal Gmail**. Archiving requires the [Gmail modify permission](https://developers.google.com/workspace/gmail/api/auth/scopes). This is a separate connection from work Gmail and Calendar. The daily brief does not check this mailbox.
+
+- **Clean up my personal email** previews up to 15 read promotions older than 30 days. To change the cutoff, ask **Archive promotions older than 60 days**. The dashboard screens for mailing lists and skips starred or important messages, attachments, replies and likely receipts. Review the list, untick any messages you want to keep and choose **Archive selected** within 15 minutes. The dashboard checks each message again before removing its Inbox label. Use **Move to Inbox** in Gmail to restore it.
+- **Find subscriptions I should unsubscribe from** groups repeat promotional senders over the last 90 days. Follow a link to review the message and unsubscribe yourself.
+- **Show me important emails I’ve missed** checks for unread inbox messages marked important or starred over the last 30 days.
+
+These are limited checks. Each starts with up to 30 matches. Cleanup checks up to 30 more if the first batch has no eligible messages. The dashboard reads headers and Gmail metadata for these commands. Message bodies, attachments and preview rows stay out of the model conversation.
 
 ## Optional work Gmail
 

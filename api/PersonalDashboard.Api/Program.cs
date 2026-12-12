@@ -10,6 +10,7 @@ using PersonalDashboard.Api.Endpoints;
 using PersonalDashboard.Api.Garmin;
 using PersonalDashboard.Api.Integrations;
 using PersonalDashboard.Api.Nutrition;
+using PersonalDashboard.Api.PersonalInbox;
 using PersonalDashboard.Api.Reviews;
 using PersonalDashboard.Api.WorkBrief;
 
@@ -83,6 +84,7 @@ builder.Services.AddScoped<DailyBriefRefresh>();
 if (!string.IsNullOrWhiteSpace(appPassword))
     builder.Services.AddHostedService<DailyBriefSchedule>();
 builder.Services.AddScoped<AssistantChatService>();
+builder.Services.AddScoped<GmailInbox>();
 builder.Services.AddDataProtection();
 builder.Services.AddScoped<ChatActions>();
 builder.Services.AddHttpClient("work-oauth", client => client.Timeout = TimeSpan.FromSeconds(30))

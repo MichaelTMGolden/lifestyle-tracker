@@ -10,11 +10,12 @@ import { workCitations } from './workCitations'
 import { OweItemContext, SuggestedPromise } from './OweItemContext'
 import { acceptsSuggestedPromise, trackedSuggestion } from './promiseSuggestion'
 import { FocusGoalContext } from './FocusGoalContext'
+import { ArchiveSelection, InboxResults, type PersonalInbox } from './PersonalInbox'
 import { focusGoalKey, focusGoalScope, getFocusGoals, refreshFocusGoals, type FocusGoalScope } from './focusGoalChat'
 import './DashboardChat.css'
 
 type Preview = { kind: string; token: string; title: string; details: string[]; confirmLabel: string }
-type Message = { role: 'user' | 'assistant'; content: string; action?: Preview; outcome?: string; suggestedPromise?: string }
+type Message = { role: 'user' | 'assistant'; content: string; action?: Preview; outcome?: string; suggestedPromise?: string; personalInbox?: PersonalInbox }
 const historyText = (message: Message) => message.outcome ? `${message.content}\n${message.outcome}` : message.content
 type Status = { configured: boolean; capabilities: string[] }
 
@@ -46,6 +47,8 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
   const submitted = useRef<{ content: string; id: string; focusGoal?: FocusGoalScope } | null>(null)
   const draftScope = useRef<FocusGoalScope | undefined>(undefined)
   const log = useRef<HTMLDivElement>(null)
+  const latest = useRef<HTMLDivElement>(null)
+  const inboxRevision = useRef(0)
   const input = useRef<HTMLTextAreaElement>(null)
   const status = useQuery({
     queryKey: ['assistant-status'], enabled: open, staleTime: 0, retry: false, networkMode: 'always',
@@ -65,10 +68,24 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
 
   useEffect(() => () => activeRequest.current?.abort(), [])
   useEffect(() => {
+    function clearMail() {
+      inboxRevision.current++
+      setHistory(previous => previous.map(m => m.personalInbox
+        ? { role: 'assistant', content: 'Personal Gmail disconnected.' } : m))
+    }
+    window.addEventListener('personal-gmail-disconnected', clearMail)
+    return () => window.removeEventListener('personal-gmail-disconnected', clearMail)
+  }, [])
+  useEffect(() => {
     if (open && ready && window.matchMedia('(pointer: fine)').matches) input.current?.focus({ preventScroll: true })
   }, [open, ready])
   useEffect(() => {
-    if (open && log.current) log.current.scrollTop = (oweItemKey || goalHabitId) && history.length === 0 && !pending ? 0 : log.current.scrollHeight
+    if (!open || !log.current) return
+    const last = history.at(-1)
+    if (last?.personalInbox?.rows.length && !last.outcome && !pending && latest.current) {
+      // Start a long preview at its explanation, with the approval button after the messages.
+      log.current.scrollTop += latest.current.getBoundingClientRect().top - log.current.getBoundingClientRect().top - 12
+    } else log.current.scrollTop = (oweItemKey || goalHabitId) && history.length === 0 && !pending ? 0 : log.current.scrollHeight
   }, [open, history, pending, error, oweItemKey, goalHabitId])
 
   function reflectChange(kind: string) {
@@ -101,6 +118,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
       return
     }
     const request = new AbortController()
+    const inboxAtStart = inboxRevision.current
     activeRequest.current = request
     const messages = [...history.map(m => ({ role: m.role, content: historyText(m) })),
       { role: message.role, content: suggestion ? 'Track my promise to ' + suggestion : content }]
@@ -110,8 +128,8 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
     try {
       if (submitted.current?.content !== content) submitted.current = { content, id: crypto.randomUUID(),
         focusGoal: draftScope.current ?? (goalDetail.data ? focusGoalScope(goalDetail.data) : undefined) }
-      const { reply, action, appliedKind, suggestedPromise } = await send<{
-        reply: string; action?: Preview; appliedKind?: string; suggestedPromise?: string
+      const { reply, action, appliedKind, suggestedPromise, personalInbox } = await send<{
+        reply: string; action?: Preview; appliedKind?: string; suggestedPromise?: string; personalInbox?: PersonalInbox
       }>(
         'POST', endpoint + '/chat', { messages, requestId: submitted.current.id, oweItemKey, focusGoal: submitted.current.focusGoal }, {
         cache: 'no-store', headers: { 'X-Dashboard-Action': '1' }, signal: request.signal,
@@ -119,10 +137,14 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
       if (typeof reply !== 'string' || !reply.trim()) throw new Error('The assistant returned an empty reply.')
       submitted.current = null
       draftScope.current = undefined
+      if (personalInbox && inboxAtStart !== inboxRevision.current) {
+        setError('Personal Gmail disconnected. Reconnect in Settings to review mail.')
+        return
+      }
       if (appliedKind) reflectChange(appliedKind)
       else if (goalHabitId) void goalDetail.refetch()
       setHistory(previous => [...previous.map(m => m.action && !m.outcome ? { ...m, outcome: 'Superseded.' } : m),
-        message, { role: 'assistant', content: reply, action, suggestedPromise }])
+        message, { role: 'assistant', content: reply, action, suggestedPromise, personalInbox }])
       setDraft('')
     } catch (e) {
       if (!request.signal.aborted) setError(e instanceof Error ? e.message : 'Please try again.')
@@ -140,13 +162,13 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
     setHistory(previous => previous.map(m => m.action?.token === token ? { ...m, outcome } : m))
   }
 
-  async function confirmAction(action: Preview) {
+  async function confirmAction(action: Preview, selected?: number[]) {
     if (actionInFlight.current || activeRequest.current) return
     actionInFlight.current = true
     setSavingAction(true)
     setActionError('')
     try {
-      const saved = await send<{ message: string }>('POST', endpoint + '/actions/confirm', { token: action.token }, {
+      const saved = await send<{ message: string }>('POST', endpoint + '/actions/confirm', { token: action.token, selected }, {
         cache: 'no-store', headers: { 'X-Dashboard-Action': '1' },
       })
       resolveAction(action.token, saved.message)
@@ -171,21 +193,26 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
 
   // Focus mode makes the app root inert. Its launcher opens this same dialog in the top layer.
   return createPortal(<Sheet open={open} onClose={onClose} title={goalHabitId ? 'Goal chat' : 'Dashboard assistant'}
-    labelledBy={goalHabitId ? 'assistant-goal-chat-title' : oweItemKey ? 'assistant-item-chat-title' : 'assistant-chat-title'} className={'assistant-panel' + (oweItemKey || goalHabitId ? ' assistant-panel--item' : '')}>
+    labelledBy={goalHabitId ? 'assistant-goal-chat-title' : oweItemKey ? 'assistant-item-chat-title' : 'assistant-chat-title'} className={'assistant-panel' + (oweItemKey || goalHabitId || history.at(-1)?.personalInbox?.rows.length ? ' assistant-panel--item' : '')}>
     <div ref={log} className="assistant-log" role="log" aria-label="Conversation">
       {oweItemKey && <OweItemContext itemKey={oweItemKey} detail={detail} />}
       {goalHabitId != null && <FocusGoalContext details={goalDetail} chatBusy={!!pending || savingAction} />}
       {!oweItemKey && !goalHabitId && ready && !history.length && !pending && <p className="assistant-intro">
         Ask “What should I do next?”, lighten a sick or travel day, or paste a link to track.
       </p>}
-      {history.map((message, index) => <div key={index}>
+      {history.map((message, index) => <div key={index} ref={index === history.length - 1 ? latest : undefined}>
         <ChatMessage message={message} sources={detail.data?.sources} />
+        {message.personalInbox && !message.action && <InboxResults inbox={message.personalInbox} onClose={onClose} />}
         {oweItemKey && detail.isSuccess && message.suggestedPromise &&
           <SuggestedPromise item={detail.data} title={message.suggestedPromise} />}
         {message.action && <section className="assistant-preview" aria-label="Proposed change">
           <strong>{message.action.title}</strong>
-          <ul>{message.action.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul>
-          {message.outcome ? <p role="status">{message.outcome}</p> : <>
+          {!!message.action.details.length && <ul>{message.action.details.map((detail, i) => <li key={i}>{detail}</li>)}</ul>}
+          {message.action.kind === 'personal_gmail_archive'
+            ? <ArchiveSelection rows={message.personalInbox?.rows ?? []} outcome={message.outcome} saving={savingAction} pending={!!pending}
+              onArchive={selected => void confirmAction(message.action!, selected)}
+              onCancel={() => { resolveAction(message.action!.token, actionError ? 'Dismissed.' : 'Cancelled.'); setActionError('') }} />
+            : message.outcome ? <p role="status">{message.outcome}</p> : <>
             <div className="assistant-preview__buttons">
               <Button size="sm" variant="primary" disabled={savingAction || !!pending} onClick={() => void confirmAction(message.action!)}>
                 {savingAction ? 'Saving…' : message.action.confirmLabel}
@@ -194,8 +221,8 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
                 resolveAction(message.action!.token, 'Cancelled.'); setActionError('')
               }}>Cancel</Button>
             </div>
-            {actionError && <p className="assistant-error" role="alert">{actionError}</p>}
           </>}
+          {!message.outcome && actionError && <p className="assistant-error" role="alert">{actionError}</p>}
         </section>}
       </div>)}
       {pending && <><ChatMessage message={pending} /><p className="assistant-wait">Waiting for a reply…</p></>}

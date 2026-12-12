@@ -14,6 +14,7 @@ namespace PersonalDashboard.Api.Tests;
 public sealed class WorkConnectionTests : IDisposable
 {
     private const string GmailScope = "https://www.googleapis.com/auth/gmail.readonly";
+    private const string PersonalScope = "https://www.googleapis.com/auth/gmail.modify";
     private const string CalendarScope = "https://www.googleapis.com/auth/calendar.events.owned.readonly";
     private const string CalendarGrantScopes = CalendarScope + " openid https://www.googleapis.com/auth/userinfo.email";
     private const string SlackScopes = "search:read.public,search:read.private,search:read.im,search:read.mpim";
@@ -51,6 +52,104 @@ public sealed class WorkConnectionTests : IDisposable
     {
         http.Responses.Enqueue(new { scope, access_token = "gmail-test-access", refresh_token = "gmail-test-refresh", expires_in = expires });
         http.Responses.Enqueue(new { emailAddress = account });
+    }
+
+    private void ConfigurePersonal()
+    {
+        config["PERSONAL_GOOGLE_ACCOUNT"] = "home@example.test";
+        config["PERSONAL_GOOGLE_CLIENT_ID"] = "personal-client";
+        config["PERSONAL_GOOGLE_CLIENT_SECRET"] = "personal-secret";
+    }
+
+    private async Task<string> ConnectPersonal(string account = "home@example.test", int expires = 3600, string scope = PersonalScope)
+    {
+        var start = await work.BeginAsync("personal-gmail", default);
+        http.Responses.Enqueue(new { scope, access_token = "home-access", refresh_token = "home-refresh", expires_in = expires });
+        if (scope == PersonalScope) http.Responses.Enqueue(new { emailAddress = account });
+        return await work.CompleteAsync("personal-gmail", State(start), start.BrowserNonce, "code", false, default);
+    }
+
+    [Fact]
+    public async Task Personal_mail_cannot_fall_back_to_work_or_grant_access_to_the_wrong_mailbox()
+    {
+        Assert.False((await work.StatusAsync(default))["personal-gmail"].Configured);
+        await Assert.ThrowsAsync<WorkConnectionException>(() => work.BeginAsync("personal-gmail", default));
+        ConfigurePersonal();
+        config["PERSONAL_GOOGLE_ACCOUNT"] = "Owner@example.test";
+        Assert.False((await work.StatusAsync(default))["personal-gmail"].Configured);
+        config["PERSONAL_GOOGLE_ACCOUNT"] = "home@example.test";
+        Assert.True((await work.StatusAsync(default))["personal-gmail"].Configured);
+        Assert.Equal("wrong-account", await ConnectPersonal("owner@example.test"));
+        Assert.Equal("retry", await ConnectPersonal(scope: GmailScope));
+        Assert.Equal("retry", await ConnectPersonal(scope: PersonalScope + " " + CalendarScope));
+        Assert.False((await work.StatusAsync(default))["personal-gmail"].Connected);
+        await Assert.ThrowsAsync<WorkConnectionException>(() => work.GetAccessTokenAsync("personal-gmail", default));
+        Assert.Equal("connected", await ConnectPersonal());
+        config["PERSONAL_GOOGLE_ACCOUNT"] = "other@example.test";
+        Assert.False((await work.StatusAsync(default))["personal-gmail"].Connected);
+        await Assert.ThrowsAsync<WorkConnectionException>(() => work.GetAccessTokenAsync("personal-gmail", default));
+    }
+
+    [Fact]
+    public async Task Personal_mail_uses_a_separate_grant_and_disconnect_preserves_work_brief_mail_and_calendar()
+    {
+        ConfigurePersonal();
+        config["SHARED_WORK_CALENDAR_ID"] = "owner@example.test";
+        var workStart = await work.BeginAsync("gmail", default);
+        var calendar = await work.BeginAsync("calendar", default);
+        var personal = await work.BeginAsync("personal-gmail", default);
+        var query = QueryHelpers.ParseQuery(new Uri(personal.Url).Query);
+        Assert.Equal("personal-client", query["client_id"].Single());
+        Assert.Equal("home@example.test", query["login_hint"].Single());
+        Assert.Equal("https://work.example.test/api/work-brief/connections/gmail/callback", query["redirect_uri"].Single());
+        Assert.Equal("S256", query["code_challenge_method"].Single());
+        Assert.Equal("false", query["include_granted_scopes"].Single());
+        Assert.Equal(PersonalScope, query["scope"].Single());
+        Assert.Equal("personal-gmail", WorkConnections.CallbackSource("gmail", State(personal)));
+        Assert.Equal("retry", await work.CompleteAsync("personal-gmail", State(personal), calendar.BrowserNonce, "code", false, default));
+        Assert.Equal("retry", await work.CompleteAsync("gmail", State(personal), personal.BrowserNonce, "code", false, default));
+        Assert.Empty(http.Requests);
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.All(await db.WorkBriefConnections.ToListAsync(), row => Assert.True(row.Source.Length <= 16));
+        db.AppSecrets.Add(new() { Key = DailyBriefRefresh.StorageKey, Value = "prior-brief" });
+        await db.SaveChangesAsync();
+        GmailGrant();
+        Assert.Equal("connected", await work.CompleteAsync("gmail", State(workStart), workStart.BrowserNonce, "code", false, default));
+        http.Responses.Enqueue(new { scope = "https://www.googleapis.com/auth/calendar.events.readonly openid email",
+            access_token = "calendar-access", refresh_token = "calendar-refresh", expires_in = 3600 });
+        http.Responses.Enqueue(new { email = "home@example.test", email_verified = true });
+        Assert.Equal("connected", await work.CompleteAsync("calendar", State(calendar), calendar.BrowserNonce, "code", false, default));
+        http.Responses.Enqueue(new { scope = PersonalScope, access_token = "home-access", refresh_token = "home-refresh", expires_in = 1 });
+        http.Responses.Enqueue(new { emailAddress = "home@example.test" });
+        Assert.Equal("connected", await work.CompleteAsync("personal-gmail", State(personal), personal.BrowserNonce, "code", false, default));
+        Assert.True((await work.StatusAsync(default))["personal-gmail"].Connected);
+        Assert.DoesNotContain("home-access", (await db.WorkBriefConnections.AsNoTracking().SingleAsync(r => r.Source == "personal-gmail")).Ciphertext);
+        http.Responses.Enqueue(new { scope = PersonalScope, access_token = "refreshed-home", expires_in = 3600 });
+        http.Responses.Enqueue(new { emailAddress = "home@example.test" });
+        Assert.Equal("refreshed-home", await work.GetAccessTokenAsync("personal-gmail", default));
+        Assert.Contains("refresh_token=home-refresh", http.Requests[^2].Body);
+        Assert.Equal("refreshed-home", http.Requests[^1].Bearer);
+        Assert.Equal("https://gmail.googleapis.com/gmail/v1/users/me/profile", http.Requests[^1].Url.AbsoluteUri);
+        await work.RemoveAsync("personal-gmail", default);
+        Assert.False((await work.StatusAsync(default))["personal-gmail"].Connected);
+        Assert.Equal("gmail-test-access", await work.GetAccessTokenAsync("gmail", default));
+        Assert.Equal("calendar-access", await work.GetAccessTokenAsync("calendar", default));
+        Assert.Equal("prior-brief", (await db.AppSecrets.AsNoTracking().SingleAsync()).Value);
+    }
+
+    [Theory]
+    [InlineData(GmailScope, "home@example.test")]
+    [InlineData(PersonalScope, "owner@example.test")]
+    public async Task Personal_mail_refresh_rejects_mismatched_scope_or_address(string scope, string emailAddress)
+    {
+        ConfigurePersonal();
+        Assert.Equal("connected", await ConnectPersonal(expires: 1));
+        http.Responses.Enqueue(new { scope, access_token = "wrong-token", expires_in = 3600 });
+        if (scope == PersonalScope) http.Responses.Enqueue(new { emailAddress });
+        var failure = await Assert.ThrowsAsync<WorkConnectionException>(() => work.GetAccessTokenAsync("personal-gmail", default));
+        Assert.Equal(409, failure.StatusCode);
+        Assert.False((await work.StatusAsync(default))["personal-gmail"].Connected);
     }
 
     [Fact]

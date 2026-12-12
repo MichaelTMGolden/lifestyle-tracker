@@ -36,7 +36,8 @@ public static class WorkConnectionEndpoints
             catch (WorkConnectionException) { result = "retry"; }
             // A stale or forged callback must not remove the cookie for a newer attempt.
             if (result != "retry") ctx.Response.Cookies.Delete(name, options);
-            return Results.Redirect($"/settings/connect?work_source={grantSource}&work_result={result}#work-brief");
+            var anchor = grantSource == WorkConnections.PersonalGmail ? "personal-gmail" : "work-brief";
+            return Results.Redirect($"/settings/connect?work_source={grantSource}&work_result={result}#{anchor}");
         });
         connections.MapDelete("/{source}", async (string source, WorkConnections service, HttpContext ctx, CancellationToken ct) =>
         {
