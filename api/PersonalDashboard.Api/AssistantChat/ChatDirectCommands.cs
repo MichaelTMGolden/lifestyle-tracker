@@ -8,13 +8,14 @@ public sealed partial class ChatActions
 {
     // A provider-selected tool call is always a preview. This separate parser only represents
     // the narrow commands whose entire intent and arguments can be read from the user's text.
-    private sealed record DirectCommand(string Tool, JsonElement Args, string Receipt);
+    private sealed record DirectCommand(string Tool, JsonElement Args, string Receipt, bool InferMinutes = false);
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private static Match Full(string text, string pattern) => Regex.Match(text, @"\A(?:" + pattern + @")\z", Options);
     private const string Units = "one|two|three|four|five|six|seven|eight|nine";
     private const string Teens = "ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen";
     private const string Tens = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety";
-    private const string Amount = @"(?<minutes>[0-9]{1,4}|(?:" + Tens + ")(?:[- ](?:" + Units + "))?|" + Teens + "|" + Units + @")\s*(?:minutes?|mins?|m)";
+    private const string Quantity = @"(?<minutes>[0-9]{1,4}|(?:" + Tens + ")(?:[- ](?:" + Units + "))?|" + Teens + "|" + Units + ")";
+    private const string Amount = Quantity + @"\s*(?:minutes?|mins?|m)";
 
     private static int Minutes(string amount)
     {
@@ -33,7 +34,8 @@ public sealed partial class ChatActions
         messages.SkipLast(1).TakeLast(2).Any(m => Regex.IsMatch(m.Content,
             @"\b(?:example|sample|quote|phrase|correction|correct(?:ing)?|already (?:logged|recorded)|yesterday|last week)\b", Options));
 
-    internal async Task<ChatReply?> TryApplyDirectAsync(string message, Guid id, ClientClock clock, CancellationToken ct)
+    internal async Task<ChatReply?> TryApplyDirectAsync(string message, Guid id, ClientClock clock, CancellationToken ct,
+        string? previousReply = null)
     {
         var text = message.Trim();
         if (text.Any(char.IsControl) || text.Length > 650) return null;
@@ -58,6 +60,12 @@ public sealed partial class ChatActions
         try
         {
             var preview = await ProposeAsync(command.Tool, command.Args, clock, ct, id);
+            if (command.InferMinutes && !preview.TracksTime)
+                return new("This habit normally tracks completion. Did you mean to log minutes?", preview);
+            // The previous turn can only add caution. An example or a correction may look like a new log.
+            if (command.InferMinutes && previousReply != null && Regex.IsMatch(previousReply,
+                @"\b(?:example|sample|correction|correcting|yesterday['’]s (?:log|entry))\b[^.!?]*\?", Options))
+                return new("Should I add this as a new entry for today?", preview);
             var result = await ConfirmAsync(preview.Token, clock, ct);
             if (result is IStatusCodeHttpResult { StatusCode: 200 })
                 return new(command.Tool == Log ? $"Logged {preview.Title["Log ".Length..]}." : command.Receipt,
@@ -95,13 +103,7 @@ public sealed partial class ChatActions
             @"\s+(?:(?:of|for|on|to|practi[cs]ing)\s+)?(?<habit>.+?)" + endOfReport);
         if (!log.Success)
             log = Full(text, @"(?:(?:log|record)|I (?:just )?practi[cs]ed)\s+(?<habit>.+?)\s+for\s+" + Amount + endOfReport);
-        if (log.Success)
-        {
-            var habit = log.Groups["habit"].Value.Trim();
-            if (habit.Equals("today", StringComparison.OrdinalIgnoreCase)) return null;
-            var minutes = Minutes(log.Groups["minutes"].Value);
-            return new(Log, JsonSerializer.SerializeToElement(new { habit, minutes }), $"Logged {minutes} min of {habit}.");
-        }
+        if (log.Success) return PracticeLog(log);
 
         var todo = Full(text, @"(?:add|put)\s+(?<title>.+?)\s+(?:to|on|in)\s+(?:my |the )?(?:to[ -]?do(?: list|s)?|plan inbox|long[ -]term (?:list|to[ -]?dos?))");
         if (!todo.Success)
@@ -115,6 +117,10 @@ public sealed partial class ChatActions
             return new(Todo, JsonSerializer.SerializeToElement(new { title }), $"Added “{title}” to your Plan inbox.");
         }
 
+        // Keep the destination explicit and let numeric to-do titles match their own command first.
+        var shorthand = Full(text, @"(?:add|log|record)\s+" + Quantity + @"\s+to\s+(?<habit>.+?)" + endOfReport);
+        if (shorthand.Success) return PracticeLog(shorthand, inferMinutes: true);
+
         var agent = Full(text, @"(?<action>start|finish|update)\s+(?:an? |the )?(?:shared |daily )?agent[ -]log task\s*:\s*(?<task>[^:]+?)(?:\s*:\s*(?<note>.+))?");
         if (!agent.Success) return null;
         var task = agent.Groups["task"].Value.Trim();
@@ -125,6 +131,14 @@ public sealed partial class ChatActions
         if (status == "started" && Regex.IsMatch(task, @"\b[A-Z][A-Z0-9_]+-\d+\b")) return null;
         return new(AgentActivity, JsonSerializer.SerializeToElement(new { task, status, note = noteText, ticket = (string?)null }),
             $"Saved the {agent.Groups["action"].Value.ToLowerInvariant()} entry for “{task}” in the shared agent log.");
+    }
+
+    private static DirectCommand? PracticeLog(Match log, bool inferMinutes = false)
+    {
+        var habit = log.Groups["habit"].Value.Trim();
+        if (habit.Equals("today", StringComparison.OrdinalIgnoreCase) || IsPlaceholder(habit)) return null;
+        var minutes = Minutes(log.Groups["minutes"].Value);
+        return new(Log, JsonSerializer.SerializeToElement(new { habit, minutes }), $"Logged {minutes} min of {habit}.", inferMinutes);
     }
 
     private static bool IsPlaceholder(string text) => Full(text,

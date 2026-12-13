@@ -212,7 +212,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
       {oweItemKey && <OweItemContext itemKey={oweItemKey} detail={detail} />}
       {goalHabitId != null && <FocusGoalContext details={goalDetail} chatBusy={!!pending || savingAction} />}
       {!oweItemKey && !goalHabitId && ready && !history.length && !pending && <p className="assistant-intro">
-        Ask “What should I do next?”, lighten a sick or travel day, or paste a link to track.
+        Ask what’s next, lighten your day, paste a link to track, or say “Add 15 to guitar” to log minutes.
       </p>}
       {history.map((message, index) => <div key={index} ref={index === history.length - 1 ? latest : undefined}>
         <ChatMessage message={message} sources={detail.data?.sources} onClose={onClose} />

@@ -13,7 +13,11 @@ using PersonalDashboard.Api.WorkBrief;
 
 namespace PersonalDashboard.Api.AssistantChat;
 
-public sealed record ChatActionPreview(string Token, string Title, string[] Details, string ConfirmLabel, string Kind);
+public sealed record ChatActionPreview(string Token, string Title, string[] Details, string ConfirmLabel, string Kind)
+{
+    // Only the server's resolved habit can establish the unit for a shorthand request.
+    internal bool TracksTime { get; init; }
+}
 public sealed record ConfirmChatAction(string Token, int[]? Selected = null);
 
 public static class ChatActionEndpoints
@@ -91,7 +95,7 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
                     !value.TryGetInt32(out int minutes) || minutes is < 1 or > 1440)
                     throw new ChatException("Choose 1 to 1,440 minutes to log.", 422);
                 var active = await db.Habits.AsNoTracking().Where(h => !h.Archived)
-                    .OrderBy(h => h.Name).Select(h => new { h.Id, h.Name }).ToListAsync(ct);
+                    .OrderBy(h => h.Name).Select(h => new { h.Id, h.Name, h.TracksTime }).ToListAsync(ct);
                 var matches = active.Where(h => string.Equals(h.Name.Trim(), name, StringComparison.OrdinalIgnoreCase)).ToList();
                 if (matches.Count == 0)
                 {
@@ -117,7 +121,7 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
                     g.Placement == "focus" && g.DoneOn == null).Select(g => new { g.Id, g.Title }).SingleOrDefaultAsync(ct);
                 return Preview(proposal with { HabitId = habit.Id, Minutes = minutes, GoalId = goal?.Id },
                     $"Log {minutes} min of {habit.Name}", [goal == null ? $"General practice · {clock.Today:dd MMM}"
-                        : $"{goal.Title} · {clock.Today:dd MMM}"], "Log minutes");
+                        : $"{goal.Title} · {clock.Today:dd MMM}"], "Log minutes") with { TracksTime = habit.TracksTime };
             default:
                 return await ProposeLightDayAsync("light", clock.Today, clock.Today, clock, ct, proposal.Id);
         }

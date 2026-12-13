@@ -57,7 +57,8 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
         // Only a literal instruction on this user turn can take the immediate path. Saved
         // preferences, previous messages, dashboard records and model output cannot trigger it.
         if (input.RequestId is Guid id && !ChatActions.IsPracticeReportInDiscussion(messages) &&
-            await actions.TryApplyDirectAsync(messages[^1].Content, id, clock, ct) is { } direct)
+            await actions.TryApplyDirectAsync(messages[^1].Content, id, clock, ct,
+                previousReply: messages.Count > 1 ? messages[^2].Content : null) is { } direct)
             return direct;
         if (await TryScheduleChatAsync(input, clock, ct) is { } schedule) return schedule;
         if (input.OweItemKey != null) return await ReplyToOweItemAsync(input, clock, ct);
@@ -400,6 +401,8 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
         For feedback, quote the preference faithfully and only propose saving it when asked. Ask for missing details. Only actions
         requested by the person in the conversation can be proposed. Clear direct commands are handled by the
         dashboard itself. Your proposals show a preview for confirmation when interpretation is needed.
+        For a timed habit, “add 15 to guitar” is a shortcut for logging 15 minutes today. Ask which
+        habit or unit was intended if it is unclear.
         Never claim to have applied a change yourself.
         For personal Gmail the dashboard supports “Clean up my personal email”, “Archive promotions
         older than 30 days”, “Find subscriptions I should unsubscribe from” and “Show me important
