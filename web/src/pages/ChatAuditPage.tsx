@@ -4,7 +4,7 @@ import { get } from '../api'
 import { Button, Card, Icon, Pill } from '../ui'
 import { auditMatches, expires, outcomes, scopes, type AuditItem } from './chatAudit'
 import { useWeeklyChatReview } from './useWeeklyChatReview'
-import { reviewHeadline, type Report, type ReviewState } from './weeklyChatReview'
+import { reportHeadline, reviewHeadline, reviewTarget, type Report, type ReviewState } from './weeklyChatReview'
 import { briefTimestamp } from './work/briefDates'
 import './SettingsPage.css'
 import './ChatAuditPage.css'
@@ -38,15 +38,39 @@ function ReviewFindings({ report, previous }: { report: Report; previous: boolea
   </>
 }
 
-function WeeklyReview({ data }: { data: ReviewState }) {
-  const { hash } = useLocation()
-  const linked = hash === '#weekly-review'
-  // The deep link can arrive before this lazy page and its report finish loading.
+function ChatReviews({ data }: { data: ReviewState }) {
+  const { hash, key } = useLocation()
+  const target = reviewTarget(hash, data)
+  const manual = data.manualReport
+  // Wait for the chat dialog to close and the layout to restore page focus.
+  // A new navigation key also covers re-opening a collapsed review at the same URL.
   useEffect(() => {
-    if (linked) document.getElementById('weekly-review')?.scrollIntoView({ block: 'start' })
-  }, [linked])
+    if (!target) return
+    const frame = requestAnimationFrame(() => {
+      const section = document.getElementById(target) as HTMLDetailsElement | null
+      if (!section) return
+      section.open = true
+      section.querySelector('summary')?.focus({ preventScroll: true })
+      section.scrollIntoView({ block: 'start' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [target, key])
   return <Card flush aria-label="Weekly chat review">
-    <details className="audit-item audit-review" id="weekly-review" open={linked}>
+    {manual && <details className="audit-item audit-review" id="manual-review" open={target === 'manual-review'}>
+      <summary>
+        <span className="audit-meta"><strong>Latest on-demand review</strong>
+          <time dateTime={manual.createdAt}>{briefTimestamp(manual.createdAt)}</time>
+          {manual.partial && <Pill tone="warn">Partial</Pill>}
+        </span>
+        <span className="audit-request" data-preview={!!manual.findings.length}>{reportHeadline(manual)}</span>
+        <Icon name="chevron" size={18} />
+      </summary>
+      <div className="audit-reply">
+        <ReviewFindings report={manual} previous={false} />
+        <small>The next completed weekly review replaces this preview.</small>
+      </div>
+    </details>}
+    <details className="audit-item audit-review" id="weekly-review" open={target === 'weekly-review'}>
       <summary>
         <span className="audit-meta"><strong>Weekly chat review</strong>
           {data.status === 'ready' && !!data.report?.findings.length && <span>· {data.report.findings.length}
@@ -61,7 +85,7 @@ function WeeklyReview({ data }: { data: ReviewState }) {
       </summary>
       <div className="audit-reply">
         {data.report && <ReviewFindings report={data.report} previous={data.status !== 'ready'} />}
-        <small>{data.enabled ? 'Every Monday at 9 am Dublin time, the dashboard reviews up to 150 entries from the past seven days with OpenAI. It masks common credentials and contact details before sending excerpts. Suggestions are for review only.'
+        <small>{data.enabled ? 'Every Monday at 9 am Dublin time, the dashboard reviews up to 150 entries from the past seven days with OpenAI. It masks common credentials and contact details before sending excerpts. Suggestions are for review only. For a preview, ask the assistant “Review my chats”.'
           : 'Automatic analysis with OpenAI is currently off. Your chat audit remains available.'}</small>
       </div>
     </details>
@@ -142,7 +166,7 @@ export default function ChatAuditPage() {
       <h1 ref={header} tabIndex={-1}>Chat audit</h1>
       <p className="st-head__sub">Your private record of requests and replies. Each entry expires after 7 days.</p>
     </header>
-    {weekly.data && <WeeklyReview data={weekly.data} />}
+    {weekly.data && <ChatReviews data={weekly.data} />}
     {weekly.error && <p className="st-error" role="alert">Couldn’t load the latest weekly review.{' '}
       <Button size="sm" variant="quiet" onClick={() => void weekly.refetch()}>Try again</Button></p>}
     {weekly.isPending && <p className="st-muted" role="status">Loading weekly review…</p>}

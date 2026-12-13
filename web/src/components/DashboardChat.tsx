@@ -15,8 +15,13 @@ import { focusGoalKey, focusGoalScope, getFocusGoals, refreshFocusGoals, type Fo
 import './DashboardChat.css'
 
 type Preview = { kind: string; token: string; title: string; details: string[]; confirmLabel: string }
-type Message = { role: 'user' | 'assistant'; content: string; action?: Preview; outcome?: string; suggestedPromise?: string; personalInbox?: PersonalInbox }
-const historyText = (message: Message) => message.outcome ? `${message.content}\n${message.outcome}` : message.content
+type ReplyExtras = { action?: Preview; suggestedPromise?: string; personalInbox?: PersonalInbox; reviewReady?: boolean }
+type Message = ReplyExtras & { role: 'user' | 'assistant'; content: string; outcome?: string }
+function historyText(message: Message) {
+  // Keep the private analysis out of subsequent model requests.
+  if (message.reviewReady) return 'The chat review is available in Chat audit.'
+  return message.outcome ? `${message.content}\n${message.outcome}` : message.content
+}
 type Status = { configured: boolean; capabilities: string[] }
 
 const endpoint = '/api/assistant'
@@ -27,7 +32,7 @@ const messageLimit = 41
 export function AssistantLauncher({ onOpen }: { onOpen: () => void }) {
   return <button type="button" className="assistant-launcher" onClick={onOpen}
     aria-haspopup="dialog" aria-label="Open assistant chat" title="Open assistant chat">
-    <Icon name="chat" size={22} />
+    <Icon name="ghost" size={24} />
   </button>
 }
 
@@ -130,9 +135,9 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
       if (submitted.current?.content !== content) submitted.current = { content, id: crypto.randomUUID(),
         focusGoal: draftScope.current ?? (goalDetail.data ? focusGoalScope(goalDetail.data) : undefined) }
       conversation.current ??= crypto.randomUUID()
-      const { reply, action, appliedKind, suggestedPromise, personalInbox } = await send<{
-        reply: string; action?: Preview; appliedKind?: string; suggestedPromise?: string; personalInbox?: PersonalInbox
-      }>(
+      const { reply, action, appliedKind, suggestedPromise, personalInbox, reviewReady } = await send<
+        ReplyExtras & { reply: string; appliedKind?: string }
+      >(
         'POST', endpoint + '/chat', { messages, requestId: submitted.current.id, conversationId: conversation.current,
           oweItemKey, focusGoal: submitted.current.focusGoal }, {
         cache: 'no-store', headers: { 'X-Dashboard-Action': '1' }, signal: request.signal,
@@ -144,10 +149,11 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
         setError('Personal Gmail disconnected. Reconnect in Settings to review mail.')
         return
       }
+      if (reviewReady) void queryClient.invalidateQueries({ queryKey: ['chat-review'] })
       if (appliedKind) reflectChange(appliedKind)
       else if (goalHabitId) void goalDetail.refetch()
       setHistory(previous => [...previous.map(m => m.action && !m.outcome ? { ...m, outcome: 'Superseded.' } : m),
-        message, { role: 'assistant', content: reply, action, suggestedPromise, personalInbox }])
+        message, { role: 'assistant', content: reply, action, suggestedPromise, personalInbox, reviewReady }])
       setDraft('')
     } catch (e) {
       if (!request.signal.aborted) setError(e instanceof Error ? e.message : 'Please try again.')
@@ -209,7 +215,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
         Ask “What should I do next?”, lighten a sick or travel day, or paste a link to track.
       </p>}
       {history.map((message, index) => <div key={index} ref={index === history.length - 1 ? latest : undefined}>
-        <ChatMessage message={message} sources={detail.data?.sources} />
+        <ChatMessage message={message} sources={detail.data?.sources} onClose={onClose} />
         {message.personalInbox && !message.action && <InboxResults inbox={message.personalInbox} onClose={onClose} />}
         {oweItemKey && detail.isSuccess && message.suggestedPromise &&
           <SuggestedPromise item={detail.data} title={message.suggestedPromise} />}
@@ -269,11 +275,13 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
   </Sheet>, document.body)
 }
 
-function ChatMessage({ message, sources }: { message: Message; sources?: BriefItem['sources'] }) {
+function ChatMessage({ message, sources, onClose }: { message: Message; sources?: BriefItem['sources']; onClose?: () => void }) {
   return <div className={'assistant-message assistant-message--' + message.role}>
     <span>{message.role === 'user' ? 'You' : 'Assistant'}</span>
     <p>{message.role === 'assistant' ? workCitations(message.content, sources).map((part, index) =>
       typeof part === 'string' ? part : <a key={index} href={part.href} target="_blank" rel="noopener noreferrer">{part.label}</a>
-    ) : message.content}</p>
+    ) : message.content}
+      {message.reviewReady && <>{' '}<Link to="/settings/chat-audit#manual-review" onClick={onClose}>View review</Link></>}
+    </p>
   </div>
 }

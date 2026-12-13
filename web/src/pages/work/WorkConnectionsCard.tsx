@@ -55,7 +55,7 @@ export function WorkConnectionsCard() {
         setup.isError ? <div className="cn-row"><p className="cn-error" role="alert">{setup.error.message}</p><Button size="sm" onClick={() => void setup.refetch()}>Retry</Button></div> :
         !personal?.configured && !personal?.connected ? <p className="cn-p">Personal Gmail needs server setup.</p> :
         <div className="cn-row">
-          {personal.connected && <Button size="sm" icon="chat" onClick={openChat}>Open chat</Button>}
+          {personal.connected && <Button size="sm" icon="ghost" onClick={openChat}>Open chat</Button>}
           {personal.configured && <Button size="sm" variant={personal.connected ? 'quiet' : 'primary'} disabled={!!busy}
             aria-label={personal.connected ? 'Reconnect personal Gmail' : 'Connect personal Gmail'}
             onClick={() => void change('personal-gmail', false)}>{personal.connected ? 'Reconnect' : 'Connect personal Gmail'}</Button>}

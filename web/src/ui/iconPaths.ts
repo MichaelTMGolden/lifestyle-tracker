@@ -6,6 +6,7 @@ export const iconPaths = {
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   feedback: 'M4 4h16v12H9l-5 4V4ZM8 8h8M8 12h5',
   chat: 'M21 11a8 8 0 0 1-8 8H9l-6 3 1.5-6A8 8 0 0 1 11 3h2a8 8 0 0 1 8 8ZM8 11h.01M12 11h.01M16 11h.01',
+  ghost: 'M4 20v-9.5a8 8 0 0 1 16 0V20q0 2-1.6.8L16 19l-3 2.2q-1 .7-2 0L8 19l-2.4 1.8Q4 22 4 20ZM9 10v2m6-2v2',
   schedule: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 7v5l3 2',
   health: 'M2 12h5l3-8 4 16 3-8h5',
   nutrition: 'M12 21c-6 0-9-4-9-10 6 0 9 3 9 10ZM12 21c0-9 2-15 9-18 1 8-2 16-9 18Z',

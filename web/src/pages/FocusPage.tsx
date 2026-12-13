@@ -238,13 +238,13 @@ function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error
           <div className="fx__choice-row"><button type="button" className="fx__choice fx__choice--work" onClick={() => void openWork()} disabled={!habits || workState === 'saving'}>
             <span className="fx__dot" aria-hidden="true" />Work<small>{work?.minutesToday ? `${work.minutesToday} min today` : 'Deep work sessions'}</small>
           </button>
-          {work && <Button variant="quiet" icon="chat" aria-haspopup="dialog" aria-label={'Open goal chat for ' + work.name}
+          {work && <Button variant="quiet" icon="ghost" aria-haspopup="dialog" aria-label={'Open goal chat for ' + work.name}
             title={'Open goal chat for ' + work.name} onClick={() => openGoalChat(work.id)} />}</div>
           {!['idle', 'saving'].includes(workState) && <p className="fx__error" role="alert">{workState}</p>}
         </li>
         {practice.map(h => <li key={h.id} className="fx__choice-row" style={habitStyle(h)}>
           <Link replace to={`/focus/${h.id}`} className="fx__choice"><span className="fx__dot" aria-hidden="true" />{h.name}<small>{h.minutesToday ? `${h.minutesToday} min today` : ''}</small></Link>
-          <Button variant="quiet" icon="chat" aria-haspopup="dialog" aria-label={'Open goal chat for ' + h.name}
+          <Button variant="quiet" icon="ghost" aria-haspopup="dialog" aria-label={'Open goal chat for ' + h.name}
             title={'Open goal chat for ' + h.name} onClick={() => openGoalChat(h.id)} />
         </li>)}
       </ul>
@@ -294,7 +294,7 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
     <div className="fx__top">
       <Link to={`/habits/${h.id}`} className="fx__link">{h.name} page</Link>
       <div className="fx__goal-tools">
-        <Button size="sm" variant="ghost" icon="chat" aria-haspopup="dialog" aria-label={'Open goal chat for ' + h.name} onClick={() => openGoalChat(h.id)}>Goal chat</Button>
+        <Button size="sm" variant="ghost" icon="ghost" aria-haspopup="dialog" aria-label={'Open goal chat for ' + h.name} onClick={() => openGoalChat(h.id)}>Goal chat</Button>
         <Button variant="quiet" icon="close" aria-label="Close focus" onClick={onClose} />
       </div>
     </div>
