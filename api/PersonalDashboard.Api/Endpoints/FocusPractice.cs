@@ -46,7 +46,7 @@ public static class FocusPractice
     }
 
     public static async Task<IResult> LogAsync(AppDbContext db, int habitId, ManualFocusInput input, DateTimeOffset now, DateOnly today,
-        Func<Task>? onApplied = null)
+        Func<FocusSession, HabitLog?, Task>? onApplied = null)
     {
         if (input.Minutes is < 1 or > 1440 || input.RequestId == Guid.Empty)
             return Results.BadRequest(new { message = "Enter 1 to 1440 minutes and a valid request ID." });
@@ -64,22 +64,44 @@ public static class FocusPractice
             if (title is null) return FocusChanged();
         }
 
+        var before = onApplied == null ? null : await SnapshotBeforeLogAsync(db, habitId, today);
         var saved = await HabitWrites.AddMinutesAsync(db, habitId, today, input.Minutes, input.RequestId, today);
-        if (saved == HabitWrites.Outcome.Applied)
-        {
-            await RecordAsync(db, habitId, input.SkillGoalId, title, null, now, input.Minutes);
-            if (onApplied != null) await onApplied();
-        }
+        if (saved != HabitWrites.Outcome.Applied) return Results.NoContent();
+        var session = await RecordAsync(db, habitId, input.SkillGoalId, title, null, now, input.Minutes);
+        if (onApplied != null) await onApplied(session, before);
         await tx.CommitAsync();
         return Results.NoContent();
     }
 
-    static async Task RecordAsync(AppDbContext db, int habitId, int? goalId, string? title, DateTimeOffset? start, DateTimeOffset end, int minutes)
+    private static async Task<HabitLog?> SnapshotBeforeLogAsync(AppDbContext db, int habitId, DateOnly day)
     {
-        db.FocusSessions.Add(new FocusSession { HabitId = habitId, SkillGoalId = goalId, GoalTitle = title,
-            StartedAt = start, EndedAt = end, Minutes = minutes });
+        // A missing row cannot be locked. Reserve the first entry within this transaction so a
+        // concurrent quick log cannot be mistaken for part of the chat entry on undo.
+        if (db.Database.IsNpgsql() && await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "HabitLogs" ("HabitId", "Date", "Completed", "Minutes") VALUES ({habitId}, {day}, FALSE, 0)
+            ON CONFLICT ("HabitId", "Date") DO NOTHING
+            """) == 1) return null;
+        var prior = await ReadDayForUpdateAsync(db, habitId, day, default);
+        return prior == null ? null : new HabitLog { Id = prior.Id, Minutes = prior.Minutes, Completed = prior.Completed };
+    }
+
+    // Called within the planning transaction. Quick logs can update the day outside the planning lock.
+    internal static async Task<HabitLog?> ReadDayForUpdateAsync(AppDbContext db, int habitId, DateOnly day, CancellationToken ct)
+    {
+        if (db.Database.IsNpgsql())
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"""SELECT 1 FROM "HabitLogs" WHERE "HabitId" = {habitId} AND "Date" = {day} FOR UPDATE""", ct);
+        return await db.HabitLogs.SingleOrDefaultAsync(l => l.HabitId == habitId && l.Date == day, ct);
+    }
+
+    static async Task<FocusSession> RecordAsync(AppDbContext db, int habitId, int? goalId, string? title, DateTimeOffset? start, DateTimeOffset end, int minutes)
+    {
+        var session = new FocusSession { HabitId = habitId, SkillGoalId = goalId, GoalTitle = title,
+            StartedAt = start, EndedAt = end, Minutes = minutes };
+        db.FocusSessions.Add(session);
         if (goalId is int id && minutes > 0 && await db.SkillGoals.FindAsync(id) is { } goal)
             goal.InvestedMinutes += minutes;
         await db.SaveChangesAsync();
+        return session;
     }
 }

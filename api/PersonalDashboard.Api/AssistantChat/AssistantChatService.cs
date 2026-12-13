@@ -11,7 +11,7 @@ public sealed record ChatMessage(string Role, string Content);
 public sealed record FocusGoalScope(int HabitId, [property: JsonRequired] int? ExpectedFocusGoalId,
     int? StepId = null, int? NextStepId = null);
 public sealed record ChatRequest(List<ChatMessage>? Messages, Guid? RequestId = null, string? OweItemKey = null,
-    FocusGoalScope? FocusGoal = null, Guid? ConversationId = null);
+    FocusGoalScope? FocusGoal = null, Guid? ConversationId = null, Guid? PreviousRequestId = null);
 public sealed record ChatReply(string Reply, ChatActionPreview? Action = null, string? AppliedKind = null,
     string? SuggestedPromise = null, InboxPanel? PersonalInbox = null)
 {
@@ -45,6 +45,8 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
             scope.ExpectedFocusGoalId is <= 0 || scope.StepId is <= 0 || scope.NextStepId is <= 0 ||
             !scope.ExpectedFocusGoalId.HasValue && (scope.StepId.HasValue || scope.NextStepId.HasValue)))
             throw new ChatException("Open goal chat from a habit in Focus.", 400);
+        if (ChatActions.ParsePracticeEdit(messages[^1].Content) is { } edit)
+            return await actions.EditPracticeAsync(input, edit, clock, ct);
         // A report requires an explicit request on this turn. Never expose the audit as a model tool.
         if (ChatReviewSchedule.IsCommand(messages[^1].Content))
         {
@@ -58,7 +60,7 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
         // preferences, previous messages, dashboard records and model output cannot trigger it.
         if (input.RequestId is Guid id && !ChatActions.IsPracticeReportInDiscussion(messages) &&
             await actions.TryApplyDirectAsync(messages[^1].Content, id, clock, ct,
-                previousReply: messages.Count > 1 ? messages[^2].Content : null) is { } direct)
+                previousReply: messages.Count > 1 ? messages[^2].Content : null, conversationId: input.ConversationId) is { } direct)
             return direct;
         if (await TryScheduleChatAsync(input, clock, ct) is { } schedule) return schedule;
         if (input.OweItemKey != null) return await ReplyToOweItemAsync(input, clock, ct);
@@ -109,7 +111,8 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
                     var call = calls[0];
                     if (call.Function.Name == "propose_lighten_today")
                         return new("Tell me the change and dates together, for example “Lighten tomorrow” or “I’m travelling Monday through Wednesday”.");
-                    var preview = await actions.ProposeAsync(call.Function.Name, ParseArguments(call), clock, ct, input.RequestId);
+                    var preview = await actions.ProposeAsync(call.Function.Name, ParseArguments(call), clock, ct,
+                        input.RequestId, input.ConversationId);
                     return new("Review this change before applying it.", preview);
                 }
                 // Choose reads together before any untrusted dashboard content reaches the model.
@@ -403,6 +406,8 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
         dashboard itself. Your proposals show a preview for confirmation when interpretation is needed.
         For a timed habit, “add 15 to guitar” is a shortcut for logging 15 minutes today. Ask which
         habit or unit was intended if it is unclear.
+        For a practice entry just saved in this chat, the dashboard handles “actually that was 30 minutes”
+        and “undo that” directly. Never propose logging extra minutes to correct an earlier entry.
         Never claim to have applied a change yourself.
         For personal Gmail the dashboard supports “Clean up my personal email”, “Archive promotions
         older than 30 days”, “Find subscriptions I should unsubscribe from” and “Show me important
