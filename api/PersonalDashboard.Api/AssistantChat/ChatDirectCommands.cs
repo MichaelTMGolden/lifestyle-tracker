@@ -35,7 +35,7 @@ public sealed partial class ChatActions
             @"\b(?:example|sample|quote|phrase|correction|correct(?:ing)?|already (?:logged|recorded)|yesterday|last week)\b", Options));
 
     internal async Task<ChatReply?> TryApplyDirectAsync(string message, Guid id, ClientClock clock, CancellationToken ct,
-        string? previousReply = null)
+        string? previousReply = null, Guid? conversationId = null)
     {
         var text = message.Trim();
         if (text.Any(char.IsControl) || text.Length > 650) return null;
@@ -59,7 +59,7 @@ public sealed partial class ChatActions
             return new("This request was already saved.", AppliedKind: command.Tool);
         try
         {
-            var preview = await ProposeAsync(command.Tool, command.Args, clock, ct, id);
+            var preview = await ProposeAsync(command.Tool, command.Args, clock, ct, id, conversationId);
             if (command.InferMinutes && !preview.TracksTime)
                 return new("This habit normally tracks completion. Did you mean to log minutes?", preview);
             // The previous turn can only add caution. An example or a correction may look like a new log.

@@ -92,7 +92,7 @@ export function TimerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!dataTick) return
     // Practice updates the same totals from every screen and device.
-    for (const queryKey of [['habits'], ['goals'], ['skill-goals'], ['focus-practice'], ['today-bundle'], ['stats']])
+    for (const queryKey of [['habits'], ['goals'], ['skill-goals'], ['focus-goals'], ['focus-practice'], ['today-bundle'], ['stats']])
       void qc.invalidateQueries({ queryKey })
   }, [qc, dataTick])
 

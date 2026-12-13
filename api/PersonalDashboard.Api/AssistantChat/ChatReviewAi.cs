@@ -151,7 +151,8 @@ internal static class ChatReviewAi
         backlog goals and completing steps. You owe chat can mark requests handled and track promises.
         Personal inbox review and confirmation-based archiving are separate direct commands.
         Chat audit is available in Settings. Clear direct commands can apply immediately, including
-        adding a number to one named timed habit as minutes. Older turns may predate this shortcut. A proposed
+        adding a number to one named timed habit as minutes. The next message can correct that
+        duration or undo the last practice change. Older turns may predate these shortcuts. A proposed
         change is not applied until confirmed. The confirmation field records what happened after a
         preview, so a confirmed action with a generic preview reply is a successful change.
 

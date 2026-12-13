@@ -72,9 +72,11 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
     sealed record BlockChoice(int Id, string Activity, int Start, int? Duration, DateOnly? Day = null);
     sealed record Proposal(Guid Id, string Tool, DateOnly Day, DateTime CreatedUtc, string? Title = null,
         int HabitId = 0, int Minutes = 0, int? GoalId = null, TaskChoice[]? Tasks = null, BlockChoice[]? Blocks = null,
-        AgentChange? AgentChange = null, LightWindow? LightWindow = null, ArchivePlan? Archive = null);
+        AgentChange? AgentChange = null, LightWindow? LightWindow = null, ArchivePlan? Archive = null,
+        Guid? ConversationId = null);
 
-    public async Task<ChatActionPreview> ProposeAsync(string tool, JsonElement input, ClientClock clock, CancellationToken ct, Guid? requestId = null)
+    public async Task<ChatActionPreview> ProposeAsync(string tool, JsonElement input, ClientClock clock, CancellationToken ct,
+        Guid? requestId = null, Guid? conversationId = null)
     {
         if (input.ValueKind != JsonValueKind.Object || !Supports(tool))
             throw new ChatException("This chat action is unavailable.", 422);
@@ -119,7 +121,7 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
                     throw new ChatException("Stop the running timer for this habit before logging minutes.", 409);
                 var goal = await db.SkillGoals.AsNoTracking().Where(g => g.HabitId == habit.Id &&
                     g.Placement == "focus" && g.DoneOn == null).Select(g => new { g.Id, g.Title }).SingleOrDefaultAsync(ct);
-                return Preview(proposal with { HabitId = habit.Id, Minutes = minutes, GoalId = goal?.Id },
+                return Preview(proposal with { HabitId = habit.Id, Minutes = minutes, GoalId = goal?.Id, ConversationId = conversationId },
                     $"Log {minutes} min of {habit.Name}", [goal == null ? $"General practice · {clock.Today:dd MMM}"
                         : $"{goal.Title} · {clock.Today:dd MMM}"], "Log minutes") with { TracksTime = habit.TracksTime };
             default:
@@ -164,7 +166,10 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
         {
             var result = await FocusPractice.LogAsync(db, p.HabitId, new(p.Minutes, p.Id, p.GoalId),
                 new DateTimeOffset(clock.UtcNow, TimeSpan.Zero), p.Day,
-                () => RecordDashboardWorkAsync(p, clock.UtcNow, ct));
+                async (session, before) => {
+                    await RememberPracticeAsync(p, session, before, ct);
+                    await RecordDashboardWorkAsync(p, clock.UtcNow, ct);
+                });
             return result is IStatusCodeHttpResult { StatusCode: 204 } ? Saved(Log) : result;
         }
         await using var tx = await db.Database.BeginTransactionAsync(ct);

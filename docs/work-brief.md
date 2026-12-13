@@ -130,12 +130,16 @@ On restart the worker checks the saved deadline. It marks incomplete periods as 
 | --- | --- |
 | “Add clean email to my to-do list.” | Adds the task directly to the Plan inbox. |
 | “Add 15 to guitar.” | Adds 15 minutes to today's total and credits the focused goal if Guitar tracks time. Chat asks before interpreting a number as minutes for a check-off habit. |
+| “Actually, that was 10 minutes.” | Replaces the duration of the session you just logged in chat. Earlier sessions stay intact. The original goal gets the difference, even if you have switched focus. |
+| “Undo that.” | After a new log, removes that session and restores the previous daily total and completion status. After a correction, restores the session’s previous duration. |
 | “Log 10 minutes of writing.” | Records the time immediately when the habit is clear. |
 | “I’m sick today. Lighten my schedule.” | The individual dashboard tasks to defer and routine blocks to use for recovery. Meetings keep their original times. |
 | “Remember to put blocked colleagues first.” | The wording of the preference before saving it for future chats and briefs. |
 | “Remember that I prefer a lighter plan on Fridays.” | Saves the preference for future chat replies and work briefs. Edit or forget it under **Give feedback → Saved feedback and settings**. |
 
 Clear commands return a receipt. If several habits match, give the full habit name. When chat shows a preview, confirm it to save the change.
+
+Use the correction or undo as your next message in the same chat on the same day. The server verifies the preceding request against one encrypted receipt for the latest practice change. If another session was saved, the day was edited, or the chat was reset, it leaves your time alone. These shortcuts apply only to practice logged through chat.
 
 ## Feedback and storage
 

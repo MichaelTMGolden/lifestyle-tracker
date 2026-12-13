@@ -16,7 +16,7 @@ import './DashboardChat.css'
 
 type Preview = { kind: string; token: string; title: string; details: string[]; confirmLabel: string }
 type ReplyExtras = { action?: Preview; suggestedPromise?: string; personalInbox?: PersonalInbox; reviewReady?: boolean }
-type Message = ReplyExtras & { role: 'user' | 'assistant'; content: string; outcome?: string }
+type Message = ReplyExtras & { role: 'user' | 'assistant'; content: string; outcome?: string; requestId?: string }
 function historyText(message: Message) {
   // Keep the private analysis out of subsequent model requests.
   if (message.reviewReady) return 'The chat review is available in Chat audit.'
@@ -50,7 +50,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
   const [actionError, setActionError] = useState('')
   const actionInFlight = useRef(false)
   const activeRequest = useRef<AbortController | null>(null)
-  const submitted = useRef<{ content: string; id: string; focusGoal?: FocusGoalScope } | null>(null)
+  const submitted = useRef<{ content: string; id: string; previousRequestId?: string; focusGoal?: FocusGoalScope } | null>(null)
   const draftScope = useRef<FocusGoalScope | undefined>(undefined)
   const log = useRef<HTMLDivElement>(null)
   const latest = useRef<HTMLDivElement>(null)
@@ -132,14 +132,20 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
     setError('')
     setActionError('')
     try {
-      if (submitted.current?.content !== content) submitted.current = { content, id: crypto.randomUUID(),
-        focusGoal: draftScope.current ?? (goalDetail.data ? focusGoalScope(goalDetail.data) : undefined) }
+      if (submitted.current?.content !== content) {
+        // Never skip over a local reply to reach an older action. Retries keep the same target.
+        const last = history.at(-1)
+        submitted.current = { content, id: crypto.randomUUID(),
+          previousRequestId: last?.role === 'assistant' ? last.requestId : undefined,
+          focusGoal: draftScope.current ?? (goalDetail.data ? focusGoalScope(goalDetail.data) : undefined) }
+      }
+      const { id: requestId, previousRequestId, focusGoal } = submitted.current
       conversation.current ??= crypto.randomUUID()
       const { reply, action, appliedKind, suggestedPromise, personalInbox, reviewReady } = await send<
         ReplyExtras & { reply: string; appliedKind?: string }
       >(
-        'POST', endpoint + '/chat', { messages, requestId: submitted.current.id, conversationId: conversation.current,
-          oweItemKey, focusGoal: submitted.current.focusGoal }, {
+        'POST', endpoint + '/chat', { messages, requestId, previousRequestId, conversationId: conversation.current,
+          oweItemKey, focusGoal }, {
         cache: 'no-store', headers: { 'X-Dashboard-Action': '1' }, signal: request.signal,
       })
       if (typeof reply !== 'string' || !reply.trim()) throw new Error('The assistant returned an empty reply.')
@@ -153,7 +159,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
       if (appliedKind) reflectChange(appliedKind)
       else if (goalHabitId) void goalDetail.refetch()
       setHistory(previous => [...previous.map(m => m.action && !m.outcome ? { ...m, outcome: 'Superseded.' } : m),
-        message, { role: 'assistant', content: reply, action, suggestedPromise, personalInbox, reviewReady }])
+        message, { role: 'assistant', requestId, content: reply, action, suggestedPromise, personalInbox, reviewReady }])
       setDraft('')
     } catch (e) {
       if (!request.signal.aborted) setError(e instanceof Error ? e.message : 'Please try again.')
@@ -212,7 +218,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
       {oweItemKey && <OweItemContext itemKey={oweItemKey} detail={detail} />}
       {goalHabitId != null && <FocusGoalContext details={goalDetail} chatBusy={!!pending || savingAction} />}
       {!oweItemKey && !goalHabitId && ready && !history.length && !pending && <p className="assistant-intro">
-        Ask what’s next, lighten your day, paste a link to track, or say “Add 15 to guitar” to log minutes.
+        Ask what’s next, lighten your day or track a link. Log time with “Add 15 to guitar”, then say “Actually, that was 10 minutes” or “Undo that”.
       </p>}
       {history.map((message, index) => <div key={index} ref={index === history.length - 1 ? latest : undefined}>
         <ChatMessage message={message} sources={detail.data?.sources} onClose={onClose} />
