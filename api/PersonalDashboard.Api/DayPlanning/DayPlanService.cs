@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Domain;
+using PersonalDashboard.Api.Endpoints;
 using PersonalDashboard.Api.Integrations;
 using PersonalDashboard.Api.WorkBrief;
 
@@ -113,7 +114,8 @@ internal sealed class DayPlanService(AppDbContext db, IHttpClientFactory clients
                     Candidates = input.Candidates.Where(c => c.Urgent || !saved.Deferred.Contains(c.Id)).ToList()
                 };
                 if (context.Candidates.Count == 0) return view with { Message = "All remaining items are set aside." };
-                var picks = await DayPlanAi.RankAsync(clients, config, context, clock, ct);
+                var picks = await DayPlanAi.RankAsync(clients, config, context, clock, ct,
+                    () => GhostPractice.ReadAsync(db, clock.Today, ct));
                 saved = saved with { LastAttempt = now };
                 if (picks.Count != 0)
                 {

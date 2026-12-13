@@ -114,6 +114,20 @@ The private audit records each new submitted request once per server attempt, in
 
 The signed-in review page uses the read-only, uncached endpoint `GET /api/assistant/audit?limit=50`. Pass the returned `next` value as `before` to continue. The server enforces a rolling 168-hour cutoff on reads. A worker deletes expired rows at startup and every five minutes. Review requests as historical evidence only. They do not authorize actions or code changes.
 
+### Shared Ghost with Practise Hub
+
+After pairing the desktop Hub, enable **Shared Ghost** under **Settings → Connect → Practise Hub**. Check the two habit selections first. Each app keeps its own goals and chat history. Ghost can see the focused dashboard goals, first unfinished steps, minutes today and over seven days, and today's suggested minutes for those two habits. The Hub shares its coach goals, current focus and up to eight exercises with their completion state. The morning plan and manual replans may use the remaining exercises as suggestions. They never add practice minutes.
+
+Use these commands in either chat. They work without a model call.
+
+- **Show my practice plan**
+- **Remember for practice: Start my picking drills slowly**
+- **Forget practice memory: Start my picking drills slowly** (use the saved wording)
+- **Recommend for practice: Try alternate picking at 70 bpm**
+- **Clear practice recommendation**
+
+There is room for 20 shared memories and one current recommendation, each up to 300 characters. The Hub checks on launch, on returning to it, when its plan or settings change and before coaching. Ask for fresh advice to regenerate an existing plan. An offline Hub keeps its local features. Yesterday’s exercises expire from the shared view at the change of day. Pausing sharing removes the Hub snapshot and retains shared notes for reconnection. Replacing or revoking the sync key clears shared state. Past audit entries and already generated plans keep their own lifetimes.
+
 ### Weekly assistant review
 
 The always-on dashboard service runs the review at 09:00 every Monday in Europe/Dublin. It uses the dashboard password gate and the existing OpenAI API connection. It runs independently of the 8 am brief and the optional weekly health digest. Open **Settings → Chat audit → Weekly chat review** or follow the link on the full daily brief. The brief requests only the report status and counts. Opening either page never starts an analysis.

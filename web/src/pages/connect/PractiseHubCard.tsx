@@ -23,14 +23,23 @@ export function PractiseHubCard() {
   const copy = (text: string, what: string) => { void navigator.clipboard?.writeText(text).then(() => toast.show({ message: `${what} copied` }), () => toast.show({ message: `Couldn't copy; select it instead.`, tone: 'error' })) }
 
   async function newKey() {
-    if (st?.hasKey && !confirm('Make a new key? The old one stops working, so paste the new one into Practise Hub too.')) return
+    if (st?.hasKey && !confirm('Make a new key? This disconnects the old key and clears shared Ghost notes. Paste the new key into Practise Hub and enable sharing again.')) return
     setBusy(true)
     try { setFresh((await api.practiseHubNewKey()).key); load() } catch (e) { toast.show({ message: message(e), tone: 'error' }) } finally { setBusy(false) }
   }
   async function revoke() {
-    if (!confirm('Turn off syncing? Practise Hub will be refused until you make a new key. Sessions already received stay.')) return
+    if (!confirm('Turn off syncing and clear shared Ghost notes? Sessions already received stay.')) return
     setBusy(true)
     try { await api.practiseHubRevokeKey(); setFresh(null); load() } catch (e) { toast.show({ message: message(e), tone: 'error' }) } finally { setBusy(false) }
+  }
+  async function toggleGhost() {
+    if (!st) return
+    setBusy(true)
+    try {
+      await api.setSharedGhost(!st.ghostEnabled)
+      setSt(await api.practiseHubStatus())
+    } catch (e) { toast.show({ message: message(e), tone: 'error' }) }
+    finally { setBusy(false) }
   }
   async function change(kind: keyof PractiseHabits, value: string) {
     if (!st) return
@@ -40,7 +49,7 @@ export function PractiseHubCard() {
   }
   const row = (kind: keyof PractiseHabits, label: string) => <label className="cn-map">
     <span>{label}</span>
-    <select className="cn-input cn-input--sm" value={st?.habits[kind] ?? ''} disabled={!st} onChange={e => void change(kind, e.target.value)}>
+    <select className="cn-input cn-input--sm" value={st?.habits[kind] ?? ''} disabled={!st || busy} onChange={e => void change(kind, e.target.value)}>
       <option value="">Automatic (by name)</option>
       {habits.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}
     </select>
@@ -59,6 +68,21 @@ export function PractiseHubCard() {
       {row('voice', 'Voice minutes')}
       {row('guitar', 'Guitar minutes')}
     </div>
+    {st?.hasKey && <>
+      <p className="cn-p" role="status"><b>Shared Ghost</b> · {st.ghostEnabled
+        ? st.ghostReceivedAt ? `Synced ${ago(st.ghostReceivedAt, '')}` : 'Waiting for Practise Hub'
+        : 'Off'}</p>
+      <p className="cn-muted cn-sub">Share the goals, next steps and minutes for these habits, today’s Hub exercises and the practice notes and recommendations you save in chat.</p>
+      <div className="cn-row">
+        <Button size="sm" variant="quiet" disabled={busy} onClick={() => void toggleGhost()}>{st.ghostEnabled ? 'Pause sharing' : 'Enable Shared Ghost'}</Button>
+        {st.ghostEnabled && <Button size="sm" variant="quiet" disabled={busy} onClick={load}>Check sync</Button>}
+      </div>
+      {st.ghostEnabled && <details className="cn-muted cn-sub">
+        <summary>Using Ghost in either chat</summary>
+        <p>Try “Show my practice plan”, “Remember for practice: Start slowly” or “Recommend for practice: Play scales at 70 bpm”.</p>
+        <p>Use “Forget practice memory: Start slowly” or “Clear practice recommendation” to remove them. Pausing keeps saved notes and session logging active.</p>
+      </details>}
+    </>}
     <div className="cn-row">
       <Button size="sm" variant={st?.hasKey ? 'quiet' : 'primary'} disabled={busy} onClick={() => void newKey()}>{st?.hasKey ? 'Make a new key' : 'Make a sync key'}</Button>
       {st?.hasKey && <Button size="sm" variant="quiet" disabled={busy} onClick={() => void revoke()}>Turn off syncing</Button>}

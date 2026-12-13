@@ -25,7 +25,8 @@ public record PractiseSessionInput(
     int? DurationMinutes,
     DateOnly? RecordedOn,
     DateTimeOffset? RecordedAt);
-public record PractiseIngestInput(List<PractiseSessionInput>? Sessions);
+public record PractiseIngestInput(List<PractiseSessionInput>? Sessions, JsonElement? Ghost = null);
+internal record GhostSharing(bool Enabled);
 public record PractiseHabits(int? Voice, int? Guitar);
 public record PractiseRejected(string? ExternalId, string Reason);
 public record PractiseIngestResult(int Created, int Updated, int MinutesAdded, int NotAddedToHabit, List<PractiseRejected> Rejected);
@@ -38,7 +39,7 @@ public record PractiseIngestResult(int Created, int Updated, int MinutesAdded, i
 public static class PractiseHubEndpoints
 {
     public const string IngestPath = "/api/ingest/practise-hub";
-    const string IngestKeySecret = "practisehub.ingest";
+    internal const string IngestKeySecret = "practisehub.ingest";
     const string HabitsKey = "practisehub.habits";
     const string SourceName = "Practise Hub";
     public const int MaxSessions = 500;
@@ -50,11 +51,15 @@ public static class PractiseHubEndpoints
 
     internal static void Map(RouteGroupBuilder api)
     {
-        api.MapGet("/connections/practise-hub", async (AppDbContext db) =>
+        api.MapGet("/connections/practise-hub", async (AppDbContext db, HttpContext http, CancellationToken ct) =>
         {
+            http.Response.Headers.CacheControl = "private, no-store";
+            var ghost = await GhostPractice.StatusAsync(db, ct);
             var src = await db.DataSources.AsNoTracking().FirstOrDefaultAsync(s => s.Kind == SourceKind.PractiseHub);
             return new
             {
+                ghostEnabled = ghost.Enabled,
+                ghostReceivedAt = ghost.ReceivedAt,
                 hasKey = await db.AppSecrets.AnyAsync(s => s.Key == IngestKeySecret),
                 lastReceivedAt = src?.LastSyncedAt,
                 sessions = await db.PractiseSessions.CountAsync(),
@@ -63,18 +68,30 @@ public static class PractiseHubEndpoints
             };
         });
 
+        api.MapPut("/connections/practise-hub/ghost", async (GhostSharing change, AppDbContext db,
+            HttpRequest req, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("APP_PASSWORD")) ||
+                req.Headers["X-Dashboard-Action"] != "1") return Results.StatusCode(403);
+            try
+            {
+                await GhostPractice.SetEnabledAsync(db, change.Enabled, ct);
+                return Results.NoContent();
+            }
+            catch (GhostPracticeException ex) { return Results.BadRequest(new { error = ex.Message }); }
+        });
+
         // A new key, shown this once; only its hash is kept. Replaces any old key.
         api.MapPost("/connections/practise-hub/key", async (AppDbContext db) =>
         {
             var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-            await SetSecretAsync(db, IngestKeySecret, Hash(key));
+            await ReplaceKeyAsync(db, Hash(key));
             return Results.Ok(new { key, path = IngestPath });
         });
 
         api.MapDelete("/connections/practise-hub/key", async (AppDbContext db) =>
         {
-            var row = await db.AppSecrets.FirstOrDefaultAsync(s => s.Key == IngestKeySecret);
-            if (row is not null) { db.AppSecrets.Remove(row); await db.SaveChangesAsync(); }
+            await ReplaceKeyAsync(db, null);
             return Results.NoContent();
         });
 
@@ -116,6 +133,7 @@ public static class PractiseHubEndpoints
     {
         app.MapPost(IngestPath, async (HttpRequest req, AppDbContext db) =>
         {
+            req.HttpContext.Response.Headers.CacheControl = "private, no-store";
             var stored = await db.AppSecrets.AsNoTracking().Where(s => s.Key == IngestKeySecret).Select(s => s.Value).FirstOrDefaultAsync();
             var auth = req.Headers.Authorization.ToString();
             var given = auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? auth[7..].Trim() : req.Headers["X-Ingest-Key"].ToString();
@@ -130,6 +148,23 @@ public static class PractiseHubEndpoints
             if (body?.Sessions is not { } sessions) return Results.BadRequest(new { message = "Send JSON: {\"sessions\": [...]}." });
             if (sessions.Count > MaxSessions)
                 return Results.Json(new { message = $"Too many sessions in one upload (over {MaxSessions})." }, statusCode: StatusCodes.Status413PayloadTooLarge);
+
+            // A context exchange never records a session or updates the session sync timestamp.
+            if (body.Ghost is JsonElement raw)
+            {
+                if (sessions.Count != 0 || raw.GetRawText().Length > 48_000)
+                    return Results.BadRequest(new { error = "Send Ghost context separately from sessions." });
+                try
+                {
+                    if (raw.Deserialize<GhostExchange>(JsonSerializerOptions.Web) is not { } exchange)
+                        return Results.BadRequest(new { error = "Missing Ghost context." });
+                    var ghost = await GhostPractice.ExchangeAsync(db, ClientClock.From(req).Today, exchange,
+                        stored, req.HttpContext.RequestAborted);
+                    return Results.Ok(new { ghost });
+                }
+                catch (JsonException) { return Results.BadRequest(new { error = "Check your practice context." }); }
+                catch (GhostPracticeException ex) { return Results.BadRequest(new { error = ex.Message }); }
+            }
 
             // The uploader's own "today" when it says its time zone; otherwise each session's own clock.
             DateOnly? clientToday = int.TryParse(req.Headers["X-Tz-Offset"].FirstOrDefault(), out _) ? ClientClock.From(req).Today : null;
@@ -234,8 +269,22 @@ public static class PractiseHubEndpoints
         var active = await db.Habits.AsNoTracking().Where(h => !h.Archived).OrderBy(h => h.Id).Select(h => new { h.Id, h.Name }).ToListAsync();
         int? Pick(int? id, params string[] names) =>
             id is int i && active.Any(h => h.Id == i) ? i
-            : active.FirstOrDefault(h => names.Any(n => h.Name.Contains(n, StringComparison.OrdinalIgnoreCase)))?.Id;
-        return new PractiseHabits(Pick(chosen.Voice, "sing", "voice", "vocal"), Pick(chosen.Guitar, "guitar"));
+            : active.FirstOrDefault(h => names.Any(n => Regex.IsMatch(h.Name, $@"\b{n}\b",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)))?.Id;
+        return new PractiseHabits(Pick(chosen.Voice, "sing", "singing", "voice", "vocals?"), Pick(chosen.Guitar, "guitars?"));
+    }
+
+    internal static async Task ReplaceKeyAsync(AppDbContext db, string? hash)
+    {
+        await using var tx = await SkillGoals.LockPlanningAsync(db);
+        if (await db.AppSecrets.FindAsync(GhostPractice.StateKey) is { } state) db.AppSecrets.Remove(state);
+        if (hash != null) await SetSecretAsync(db, IngestKeySecret, hash);
+        else
+        {
+            if (await db.AppSecrets.FindAsync(IngestKeySecret) is { } key) db.AppSecrets.Remove(key);
+            await db.SaveChangesAsync();
+        }
+        await tx.CommitAsync();
     }
 
     static string Hash(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("pd-practise-hub::" + key)));
