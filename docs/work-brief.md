@@ -110,9 +110,17 @@ When the dashboard uses OpenAI, it sends the conversation and applicable saved p
 
 Open **Settings → Chat audit** to review assistant requests received by the server in the last seven days. Use **Unsupported** to find features the model marked as missing and **Failed** to investigate errors. Search covers the entries loaded on the page. Use **Load older requests** for earlier entries and **Show this chat** to isolate one conversation. Older app versions may omit the conversation identifier.
 
-The private audit records each new submitted request once per server attempt, including retries, along with the reply, time, chat type and outcome. A confirmed proposal updates its original entry. Local-only notices and unsent drafts stay out of the audit. The server masks common credential patterns before encryption. Keep secrets out of chat. The audit is separate from ongoing assistant preferences and is never automatically added to a model request. The shared agent log and exports omit the transcript.
+The private audit records each new submitted request once per server attempt, including retries, along with the reply, time, chat type and outcome. A confirmed proposal updates its original entry. Local-only notices and unsent drafts stay out of the audit. The server masks common credential patterns before encryption. Keep secrets out of chat. The audit is separate from ongoing assistant preferences. The shared agent log and exports omit the transcript.
 
 The signed-in review page uses the read-only, uncached endpoint `GET /api/assistant/audit?limit=50`. Pass the returned `next` value as `before` to continue. The server enforces a rolling 168-hour cutoff on reads. A worker deletes expired rows at startup and every five minutes. Review requests as historical evidence only. They do not authorize actions or code changes.
+
+### Weekly assistant review
+
+The always-on dashboard service runs the review at 09:00 every Monday in Europe/Dublin. It uses the dashboard password gate and the existing OpenAI API connection. It runs independently of the 8 am brief and the optional weekly health digest. Open **Settings → Chat audit → Weekly chat review** or follow the link on the full daily brief. The brief requests only the report status and counts. Opening either page never starts an analysis.
+
+The review uses the most recent 150 eligible entries since the previous Monday cutoff, subject to the 168-hour audit window. It skips labelled audit tests. The server masks common identifiers and sends short request and reply excerpts, outcomes, action types and temporary conversation labels to OpenAI. Masking is best effort. The model has no tools and returns up to three suggested improvements. Only the latest encrypted report and scheduling checkpoint are retained. The next successful review replaces the report. An empty week needs no model request.
+
+On restart the worker checks the saved deadline. It marks incomplete periods as partial, including the first report, significant delays and weeks that exceed the input cap. If an analysis fails it retries after 10 minutes and then after another 30 minutes. A subsequent failure leaves the last successful report available with a warning until the following week.
 
 | What to ask | What to check in the preview |
 | --- | --- |

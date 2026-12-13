@@ -69,7 +69,7 @@ export default function SettingsPage() {
     </header>
     <Card as="div" flush>
       <ListRow to="/settings/connect" icon="connect" title="Connect" meta="Manage connected accounts and data sources" />
-      <ListRow to="/settings/chat-audit" icon="chat" title="Chat audit" meta="Review requests and replies from the last 7 days" />
+        <ListRow to="/settings/chat-audit" icon="chat" title="Chat audit" meta="Weekly suggestions and the last 7 days of chat" />
     </Card>
     {error && <p className="st-error" role="alert">{error} {!value && <Button size="sm" variant="quiet" onClick={() => void load()}>Try again</Button>}</p>}
     {!value && !error && <p className="st-muted" role="status">Loading settings…</p>}

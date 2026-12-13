@@ -27,6 +27,7 @@ public class AppDbContext : DbContext
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
     public DbSet<AppSecret> AppSecrets => Set<AppSecret>();
     internal DbSet<ChatAuditRow> ChatAudit => Set<ChatAuditRow>();
+    internal DbSet<ChatReviewState> ChatReview => Set<ChatReviewState>();
     public DbSet<WorkBriefConnection> WorkBriefConnections => Set<WorkBriefConnection>();
     public DbSet<WorkBriefNote> WorkBriefNotes => Set<WorkBriefNote>();
     public DbSet<AgentLogEvent> AgentLogEvents => Set<AgentLogEvent>();
@@ -85,6 +86,8 @@ public class AppDbContext : DbContext
 
         b.Entity<AppSecret>().HasKey(x => x.Key);
         b.Entity<ChatAuditRow>().ToTable("chat_audit");
+        b.Entity<ChatReviewState>().ToTable("chat_weekly_review");
+        b.Entity<ChatReviewState>().Property(x => x.Id).ValueGeneratedNever();
         b.Entity<ChatAuditRow>().HasIndex(x => x.At);
         b.Entity<ChatAuditRow>().Property(x => x.Payload).IsConcurrencyToken();
         b.Entity<ChatAuditRow>().HasIndex(x => x.PreviewDigest).IsUnique();

@@ -15,6 +15,15 @@ public static class AssistantChatEndpoints
         }));
         // Allows the full 48,000-character history even if every UTF-16 unit is JSON-escaped.
         group.MapPost("/chat", Reply).WithMetadata(new RequestSizeLimitAttribute(300_000));
+        group.MapGet("/weekly-review", async (ChatReviewSchedule schedule, AppDbContext db,
+            bool? summary, CancellationToken ct) =>
+        {
+            try { return Results.Ok(await schedule.ViewAsync(db, summary == true, ct)); }
+            catch (InvalidDataException)
+            {
+                return Results.Json(new { error = "Couldn’t open the encrypted assistant review." }, statusCode: 503);
+            }
+        });
         group.MapGet("/audit", async (ChatAudit audit, AppDbContext db, long? before, int? limit, CancellationToken ct) =>
         {
             if (before is <= 0 || limit is < 1 or > 100)

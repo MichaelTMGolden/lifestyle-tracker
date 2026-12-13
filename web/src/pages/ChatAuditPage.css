@@ -27,6 +27,13 @@
 .audit-reply .audit-confirmation--applied { color: var(--rite-good); }
 .audit-reply .audit-confirmation--failed { color: var(--rite-warn); }
 .audit-reply button { justify-self: start; padding-inline: 0; }
+.audit-review { scroll-margin-block-start: var(--rite-4); }
+.audit-review .audit-meta strong, .audit-review .audit-suggestion { color: var(--rite-accent-light); }
+.audit-review[open] .audit-request[data-preview=true] { display: none; }
+.audit-review summary > small, .audit-review .audit-request { grid-column: 1; }
+.audit-review summary > small, .audit-review .audit-reply small { font-size: 13px; line-height: 1.5; color: var(--rite-muted); }
+.audit-finding { display: grid; gap: var(--rite-2); padding-block: var(--rite-3); border-top: 1px solid var(--rite-border); }
+.audit-finding h2 { font: 600 16px/1.35 var(--font-body); margin: 0; }
 @media (max-width: 520px) {
   .audit-filters { grid-template-columns: minmax(0, 1fr); }
   .audit-item summary { padding: var(--rite-3); }

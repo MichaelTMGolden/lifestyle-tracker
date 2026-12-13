@@ -20,7 +20,7 @@ internal sealed record AuditPage(List<AuditItem> Items, string? Next);
 
 internal sealed class ChatAudit(IServiceScopeFactory scopes, TimeProvider time, ILogger<ChatAudit> log)
 {
-    private static readonly TimeSpan Retention = TimeSpan.FromDays(7);
+    internal static readonly TimeSpan Retention = TimeSpan.FromDays(7);
     // Cover common pasted credentials. If the detector identifies one, suppress the whole
     // message to avoid leaking the rest of a multiline secret or a quoted value.
     private static readonly Regex Credentials = new(
@@ -98,19 +98,20 @@ internal sealed class ChatAudit(IServiceScopeFactory scopes, TimeProvider time, 
         });
     }
 
+    internal static AuditItem ReadTurn(ChatAuditRow row)
+    {
+        var turn = Open(row) ?? throw new InvalidDataException("Chat audit entry could not be opened.");
+        return new(row.Id.ToString(CultureInfo.InvariantCulture), row.At, turn.Request, turn.Reply,
+            turn.Outcome, turn.Scope, turn.ConversationId, turn.Action, turn.ConfirmedAt, turn.Confirmation);
+    }
+
     internal async Task<AuditPage> ReadAsync(AppDbContext db, long? before, int limit, CancellationToken ct)
     {
         var cutoff = time.GetUtcNow() - Retention;
         var rows = db.ChatAudit.AsNoTracking().Where(r => r.At > cutoff);
         if (before is { } cursor) rows = rows.Where(r => r.Id < cursor);
         var page = await rows.OrderByDescending(r => r.Id).Take(limit + 1).ToListAsync(ct);
-        var items = new List<AuditItem>();
-        foreach (var row in page.Take(limit))
-        {
-            var turn = Open(row) ?? throw new InvalidDataException("Chat audit entry could not be opened.");
-            items.Add(new(row.Id.ToString(CultureInfo.InvariantCulture), row.At, turn.Request, turn.Reply,
-                turn.Outcome, turn.Scope, turn.ConversationId, turn.Action, turn.ConfirmedAt, turn.Confirmation));
-        }
+        var items = page.Take(limit).Select(ReadTurn).ToList();
         return new(items, page.Count > limit ? items[^1].Id : null);
     }
 

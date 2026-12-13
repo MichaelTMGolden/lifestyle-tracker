@@ -1,13 +1,72 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { get } from '../api'
 import { Button, Card, Icon, Pill } from '../ui'
 import { auditMatches, expires, outcomes, scopes, type AuditItem } from './chatAudit'
+import { useWeeklyChatReview } from './useWeeklyChatReview'
+import { reviewHeadline, type Report, type ReviewState } from './weeklyChatReview'
+import { briefTimestamp } from './work/briefDates'
 import './SettingsPage.css'
 import './ChatAuditPage.css'
 
 type AuditPage = { items: AuditItem[]; next: string | null }
 const timestamp = new Intl.DateTimeFormat('en-IE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
+const dublinDate = new Intl.DateTimeFormat('en-IE', { timeZone: 'Europe/Dublin', day: 'numeric', month: 'short' })
+
+function ReviewFindings({ report, previous }: { report: Report; previous: boolean }) {
+  const { findings, total, analyzed, partial } = report
+  return <>
+    <div className="audit-meta">
+      {previous && <b>Previous report</b>}
+      <span>{dublinDate.format(new Date(report.from))} – {dublinDate.format(new Date(report.to))}</span>
+      <span>· {analyzed} of {total} {total === 1 ? 'entry' : 'entries'} reviewed</span>
+      {previous && partial && <Pill tone="warn">Partial</Pill>}
+    </div>
+    {partial && <small>Only part of the week was available for analysis. Some patterns may be missing.</small>}
+    {findings.map((item, index) => <article key={index} className="audit-finding">
+      <div className="audit-meta">
+        {!index && <Pill tone="accent">Top suggestion</Pill>}
+        <span>{item.category}</span>
+        <span>· {item.requests} {item.requests === 1 ? 'request' : 'requests'}</span>
+      </div>
+      <h2>{item.title}</h2>
+      <p>{item.issue}</p>
+      <small>Example · {item.example}</small>
+      <p className="audit-suggestion">{item.suggestion}</p>
+    </article>)}
+    <small>Prepared <time dateTime={report.createdAt}>{briefTimestamp(report.createdAt)}</time></small>
+  </>
+}
+
+function WeeklyReview({ data }: { data: ReviewState }) {
+  const { hash } = useLocation()
+  const linked = hash === '#weekly-review'
+  // The deep link can arrive before this lazy page and its report finish loading.
+  useEffect(() => {
+    if (linked) document.getElementById('weekly-review')?.scrollIntoView({ block: 'start' })
+  }, [linked])
+  return <Card flush aria-label="Weekly chat review">
+    <details className="audit-item audit-review" id="weekly-review" open={linked}>
+      <summary>
+        <span className="audit-meta"><strong>Weekly chat review</strong>
+          {data.status === 'ready' && !!data.report?.findings.length && <span>· {data.report.findings.length}
+            {data.report.findings.length === 1 ? ' suggestion' : ' suggestions'}</span>}
+          {data.status === 'ready' && data.report?.partial && <Pill tone="warn">Partial</Pill>}
+        </span>
+        <span className="audit-request" data-preview={data.enabled && data.status === 'ready' && !!data.report?.findings.length}>
+          {reviewHeadline(data)}
+        </span>
+        {data.enabled && <small>Next · <time dateTime={data.nextRun}>{briefTimestamp(data.nextRun)}</time></small>}
+        <Icon name="chevron" size={18} />
+      </summary>
+      <div className="audit-reply">
+        {data.report && <ReviewFindings report={data.report} previous={data.status !== 'ready'} />}
+        <small>{data.enabled ? 'Every Monday at 9 am Dublin time, the dashboard reviews up to 150 entries from the past seven days with OpenAI. It masks common credentials and contact details before sending excerpts. Suggestions are for review only.'
+          : 'Automatic analysis with OpenAI is currently off. Your chat audit remains available.'}</small>
+      </div>
+    </details>
+  </Card>
+}
 
 // This page owns its data only while mounted. No transcript goes into the dashboard query cache.
 export default function ChatAuditPage() {
@@ -18,6 +77,7 @@ export default function ChatAuditPage() {
   const [outcome, setOutcome] = useState('')
   const [conversation, setConversation] = useState<string | null>(null)
   const header = useRef<HTMLHeadingElement>(null)
+  const weekly = useWeeklyChatReview('full')
 
   useEffect(() => {
     if (!load) return
@@ -73,12 +133,19 @@ export default function ChatAuditPage() {
   return <div className="st-page audit-page">
     <div className="audit-nav">
       <Link to="/settings"><Icon name="chevron" size={16}/>Settings</Link>
-      <Button size="sm" icon="refresh" variant="quiet" disabled={!!load} onClick={() => fetchPage(null)}>Refresh</Button>
+      <Button size="sm" icon="refresh" variant="quiet" disabled={!!load} onClick={() => {
+        fetchPage(null)
+        void weekly.refetch()
+      }}>Refresh</Button>
     </div>
     <header className="st-head">
       <h1 ref={header} tabIndex={-1}>Chat audit</h1>
       <p className="st-head__sub">Your private record of requests and replies. Each entry expires after 7 days.</p>
     </header>
+    {weekly.data && <WeeklyReview data={weekly.data} />}
+    {weekly.error && <p className="st-error" role="alert">Couldn’t load the latest weekly review.{' '}
+      <Button size="sm" variant="quiet" onClick={() => void weekly.refetch()}>Try again</Button></p>}
+    {weekly.isPending && <p className="st-muted" role="status">Loading weekly review…</p>}
     <div className="audit-filters">
       <input type="search" className="st-input" placeholder="Search requests and replies" aria-label="Search loaded requests and replies"
         autoComplete="off" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)} />
