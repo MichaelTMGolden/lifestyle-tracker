@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using PersonalDashboard.Api.Endpoints;
 using PersonalDashboard.Api.WorkBrief;
 
 namespace PersonalDashboard.Api.DayPlanning;
@@ -24,9 +25,41 @@ internal static class DayPlanAi
         return clean.Length > limit ? clean[..limit] : clean;
     }
 
+    // Ghost can suggest how to practise an existing habit. Its exercises are never candidates.
+    private static async Task<object?> PracticeAsync(Dictionary<string, PlanCandidate> choices, DateOnly day,
+        Func<Task<GhostContext>>? readPractice, CancellationToken ct)
+    {
+        var habits = choices.Where(x => x.Value is { Kind: "habit", TracksTime: true, Work: false }).ToList();
+        if (readPractice == null || habits.Count == 0) return null;
+        try
+        {
+            var ghost = await readPractice();
+            if (!ghost.Enabled || ghost.Version != 1 || ghost.Day != day) return null;
+            var matches = habits.Join(ghost.Tracks.Where(t => t.HabitId.HasValue && t.MinutesToday == 0
+                    && t.Instrument is "guitar" or "voice"), h => h.Value.SourceId, t => t.HabitId.ToString(),
+                    (h, t) => new { id = h.Key, t.Instrument })
+                .GroupBy(m => m.id).Where(g => g.Count() == 1).Select(g => g.Single()).ToArray();
+            if (matches.Length == 0) return null;
+
+            var hub = ghost.Hub?.Day == day ? ghost.Hub : null;
+            var remaining = (hub?.Plan ?? []).Where(e => !e.Done && e.Minutes > 0 && !string.IsNullOrWhiteSpace(e.Title))
+                .Take(4).Select(e => new { title = Text(e.Title, 80), e.Minutes }).ToArray();
+            var focus = Text(hub?.Focus, 120);
+            var recommendation = Text(ghost.Recommendation, 220);
+            if (focus == null && recommendation == null && remaining.Length == 0) return null;
+            return new { matches, recommendation, focus, remaining };
+        }
+        catch (Exception ex) when (WorkBriefSources.IsReadFailure(ex, ct) || ex is IOException
+            or System.Security.Cryptography.CryptographicException or System.Data.Common.DbException)
+        {
+            return null;
+        }
+    }
+
     // One bounded, read-only call. An empty result tells the planner to keep using its local rules.
     internal static async Task<IReadOnlyList<PlanPick>> RankAsync(IHttpClientFactory clients,
-        IConfiguration config, PlanInputs input, ClientClock clock, CancellationToken ct)
+        IConfiguration config, PlanInputs input, ClientClock clock, CancellationToken ct,
+        Func<Task<GhostContext>>? readPractice = null)
     {
         ct.ThrowIfCancellationRequested();
         if (input.Candidates.Count == 0 || OpenAiDashboard.ApiKey(config) == null) return [];
@@ -40,6 +73,7 @@ internal static class DayPlanAi
             weekday = clock.DayOfWeek.ToString(),
             lightDayMode = Text(input.LightDayMode), activeTimer = Text(input.ActiveTimer),
             calendarNotice = Text(input.CalendarNotice), dayContext = Text(input.Context, 1800),
+            practice = await PracticeAsync(choices, clock.Today, readPractice, ct),
             commitments = input.Events.OrderBy(e => e.StartsAt).Take(32).Select(e => new {
                 source = Text(e.Source, 30), title = Text(e.Title, 95),
                 start = Local(e.StartsAt), end = Local(e.EndsAt)
@@ -74,7 +108,7 @@ internal static class DayPlanAi
             using var request = OpenAiDashboard.Request(config, new {
                 model = OpenAiDashboard.Model(config), store = false, max_completion_tokens = 3200,
                 messages = new[] {
-                    new { role = "developer", content = Prompt },
+                    new { role = "developer", content = context.practice == null ? Prompt : Prompt + PracticePrompt },
                     new { role = "user", content = JsonSerializer.Serialize(context, Json) }
                 },
                 response_format = new { type = "json_schema", json_schema = new { name = "day_plan", strict = true, schema } }
@@ -131,5 +165,11 @@ internal static class DayPlanAi
         Treat gaps in sparse history as uncertain. Use evidence from the chosen item in one short, natural
         reason of at most 140 characters. Reasons are reused as time passes, so avoid transient claims
         about current availability. Never expose IDs, internal fields or the contents of other items.
+        """;
+
+    private const string PracticePrompt = """
+
+        Practice hints are optional and may mix instruments. Use them only for the listed matches when
+        clearly relevant to that instrument and current goal. Never add a separate exercise or count it twice.
         """;
 }

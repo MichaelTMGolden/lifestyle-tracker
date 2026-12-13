@@ -59,7 +59,8 @@ internal static class ChatDashboardArea
             DateTimeStyles.None, out day) && day.Year is >= 1900 and <= 9998);
     }
 
-    internal static async Task<object> ReadAsync(AppDbContext db, ClientClock clock, JsonElement arguments, CancellationToken ct)
+    internal static async Task<object> ReadAsync(AppDbContext db, ClientClock clock, JsonElement arguments, CancellationToken ct,
+        object? ghostPractice = null)
     {
         Arguments? input;
         try { input = arguments.Deserialize<Arguments>(JsonSerializerOptions.Web); }
@@ -156,7 +157,7 @@ internal static class ChatDashboardArea
             or "stats" or "practise_progress" or "saved_foods" or "meals" or "challenges")
             && (area != "tasks" || dateFilter);
         return new { area, asOf = clock.UtcNow, from = usesRange ? from : (DateOnly?)null,
-            through = usesRange ? to : (DateOnly?)null, data };
+            through = usesRange ? to : (DateOnly?)null, data, ghostPractice };
     }
 
     private static Task<Page<GoalItem>> GoalsAsync(AppDbContext db, string q, int offset, CancellationToken ct)

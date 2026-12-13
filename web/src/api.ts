@@ -5,7 +5,7 @@ export type { SeasonRow }
 export type HevySyncResult = { ok: boolean; error: string | null; created: number; updated: number; deleted: number }
 export type WorkoutHabits = { strength: number | null; run: number | null; other: number | null }
 export type PractiseHabits = { voice: number | null; guitar: number | null }
-export type PractiseHubStatus = { hasKey: boolean; lastReceivedAt: string | null; sessions: number; path: string; habits: PractiseHabits }
+export type PractiseHubStatus = { hasKey: boolean; lastReceivedAt: string | null; sessions: number; path: string; habits: PractiseHabits; ghostEnabled: boolean; ghostReceivedAt: string | null }
 export type PractiseInstrument = 'voice' | 'guitar'
 export type PractiseCompare = { minutes: number; sessions: number; days: number }
 export type PractisePoint = { date: string; value: number; display: string | null }
@@ -649,7 +649,8 @@ export const api = {
   /** A new upload key, returned this once. */
   healthNewKey: () => post<{ key: string; path: string }>('/api/connections/health/key'),
   healthRevokeKey: () => send<void>('DELETE', '/api/connections/health/key'),
-  practiseHubStatus: () => get<PractiseHubStatus>('/api/connections/practise-hub'),
+  practiseHubStatus: () => get<PractiseHubStatus>('/api/connections/practise-hub', { cache: 'no-store' }),
+  setSharedGhost: (enabled: boolean) => send<void>('PUT', '/api/connections/practise-hub/ghost', { enabled }, { headers: { 'X-Dashboard-Action': '1' } }),
   /** A new key for the Practise Hub desktop app, returned this once. */
   practiseHubNewKey: () => post<{ key: string; path: string }>('/api/connections/practise-hub/key'),
   practiseHubRevokeKey: () => send<void>('DELETE', '/api/connections/practise-hub/key'),

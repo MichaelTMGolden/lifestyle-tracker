@@ -12,7 +12,7 @@ internal static class ChatDayOverview
     internal static async Task<object> ReadAsync(AppDbContext db, ClientClock clock,
         IHttpClientFactory clients, IConfiguration config, CancellationToken ct,
         Func<DateOnly, CancellationToken, Task<WorkCalendarDay>>? readWorkDay = null,
-        IWorkTokenSource? tokens = null)
+        IWorkTokenSource? tokens = null, object? ghostPractice = null)
     {
         var day = clock.Today;
         var truncatedSections = new List<string>();
@@ -123,7 +123,7 @@ internal static class ChatDayOverview
         var lightDayMode = await LightDayPlan.ReadModeAsync(db, day, ct);
         var overview = new { dashboardDate = day, lightDayMode, localTime = TimeOnly.FromDateTime(clock.LocalNow),
             utcOffsetMinutes = -clock.OffsetMinutes, readAt = clock.UtcNow, workBrief, habitsToday, routine,
-            openTodos, checklist, pendingCarryForward, focusedGoals, personalCalendar, truncatedSections };
+            openTodos, checklist, pendingCarryForward, focusedGoals, personalCalendar, truncatedSections, ghostPractice };
         if (readWorkDay == null) return overview;
 
         var liveMeetings = await ChatPlanningWindow.ReadWorkAsync(clock, readWorkDay, ct);
