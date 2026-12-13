@@ -124,15 +124,18 @@ The weekly review covers the period since the previous Monday cutoff, subject to
 
 On restart the worker checks the saved deadline. It marks incomplete periods as partial, including the first report, significant delays and weeks that exceed the input cap. If an analysis fails it retries after 10 minutes and then after another 30 minutes. A subsequent failure leaves the last successful report available with a warning until the following week.
 
-| What to ask | What to check in the preview |
+## Chat shortcuts
+
+| What to ask | What happens |
 | --- | --- |
-| “Add clean email to my to-do list.” | The task title before adding it to the Plan inbox. |
-| “Log 10 minutes of writing.” | The habit and number of minutes before recording the session. |
+| “Add clean email to my to-do list.” | Adds the task directly to the Plan inbox. |
+| “Add 15 to guitar.” | Adds 15 minutes to today's total and credits the focused goal if Guitar tracks time. Chat asks before interpreting a number as minutes for a check-off habit. |
+| “Log 10 minutes of writing.” | Records the time immediately when the habit is clear. |
 | “I’m sick today. Lighten my schedule.” | The individual dashboard tasks to defer and routine blocks to use for recovery. Meetings keep their original times. |
 | “Remember to put blocked colleagues first.” | The wording of the preference before saving it for future chats and briefs. |
-| “Remember that I prefer a lighter plan on Fridays.” | The preference to save for future chat replies and work briefs. Edit or forget it under **Give feedback → Saved feedback and settings**. |
+| “Remember that I prefer a lighter plan on Fridays.” | Saves the preference for future chat replies and work briefs. Edit or forget it under **Give feedback → Saved feedback and settings**. |
 
-Confirm the preview to save the change.
+Clear commands return a receipt. If several habits match, give the full habit name. When chat shows a preview, confirm it to save the change.
 
 ## Feedback and storage
 
