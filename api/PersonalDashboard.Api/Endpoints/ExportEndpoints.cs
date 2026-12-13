@@ -20,7 +20,7 @@ public static class ExportEndpoints
 {
     public const int FormatVersion = 1;
 
-    static readonly HashSet<Type> Excluded = [typeof(AppSecret), typeof(WorkBriefConnection), typeof(ChatAuditRow)];
+    static readonly HashSet<Type> Excluded = [typeof(AppSecret), typeof(WorkBriefConnection), typeof(ChatAuditRow), typeof(ChatReviewState)];
 
     public static void MapExportEndpoints(this IEndpointRouteBuilder app)
     {

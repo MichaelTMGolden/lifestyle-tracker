@@ -9,6 +9,8 @@ import { PersonalBriefSection } from './work/PersonalBriefSection'
 import { BriefSchedule } from './work/BriefSchedule'
 import { WorkBriefSection } from './work/WorkBriefSection'
 import { tickMutationKey, useWorkBrief } from './work/useWorkBrief'
+import { useWeeklyChatReview } from './useWeeklyChatReview'
+import { reviewLink } from './weeklyChatReview'
 import './work/workBrief.css'
 
 const longDate = new Intl.DateTimeFormat('en-IE', {
@@ -19,6 +21,8 @@ export default function BriefPage() {
   const { feedbackRevision } = useOutletContext<{ feedbackRevision: number }>()
   const [appliedFeedback, setAppliedFeedback] = useState(feedbackRevision)
   const brief = useWorkBrief()
+  const review = useWeeklyChatReview('summary')
+  const reviewLabel = reviewLink(review.data)
   const cache = useQueryClient()
   const ticking = useIsMutating({ mutationKey: tickMutationKey })
   const refresh = useMutation({
@@ -30,6 +34,7 @@ export default function BriefPage() {
       cache.setQueryData(workResultKey, result)
       setAppliedFeedback(revision)
       void cache.invalidateQueries({ queryKey: ['today-bundle'] })
+      void review.refetch()
     },
   })
   const data = brief.data
@@ -48,6 +53,9 @@ export default function BriefPage() {
         {updated ? <> · Updated <time dateTime={updated} title={briefTimestamp(updated)}>{dublinTime(updated)}</time></> :
           data && ' · Agent activity'}
       </p>
+      {reviewLabel && <Link to="/settings/chat-audit#weekly-review">
+        <Icon name="chat" size={16}/> {reviewLabel} <Icon name="chevron" size={16}/>
+      </Link>}
     </header>
     {brief.error && <div className="wb-actions">
       <p className="wb-error" role="alert">{brief.error.message}{data && ' Showing the last saved brief.'}</p>

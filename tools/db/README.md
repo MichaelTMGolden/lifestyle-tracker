@@ -11,7 +11,7 @@ Docker (`postgres:18`, matching Render), so Docker Desktop is the only requireme
 | **Migration check** | Add `-CheckMigrations` to the drill. It runs the app's real startup migrations on the restored copy and fails if any table lost rows. Run it before deploying any change that adds a migration. |
 | **Download my data** | Settings → *Your data*, or `GET /api/export`. A JSON file with dashboard records and their row counts. Stored credentials and the seven-day chat audit are left out. |
 
-The nightly backup, on-demand dump and database move keep the schema of `public.chat_audit` and exclude its rows so a restore cannot reintroduce expired conversations.
+The nightly backup, on-demand dump and database move keep the schemas of `public.chat_audit` and `public.chat_weekly_review` and exclude their rows so a restore cannot reintroduce expired conversations or an earlier review.
 
 ## Restoring a nightly backup
 

@@ -89,6 +89,9 @@ builder.Services.AddScoped<AssistantChatService>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ChatAudit>();
 builder.Services.AddHostedService<ChatAuditCleanup>();
+builder.Services.AddSingleton<ChatReviewSchedule>();
+if (!string.IsNullOrWhiteSpace(appPassword))
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<ChatReviewSchedule>());
 builder.Services.AddScoped<GmailInbox>();
 builder.Services.AddDataProtection();
 builder.Services.AddScoped<ChatActions>();

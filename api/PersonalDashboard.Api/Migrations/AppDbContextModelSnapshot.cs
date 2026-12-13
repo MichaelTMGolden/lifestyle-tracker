@@ -404,6 +404,20 @@ namespace PersonalDashboard.Api.Migrations
                     b.ToTable("chat_audit", (string)null);
                 });
 
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.ChatReviewState", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("chat_weekly_review", (string)null);
+                });
+
             modelBuilder.Entity("PersonalDashboard.Api.Domain.DailyTodo", b =>
                 {
                     b.Property<long>("Id")
