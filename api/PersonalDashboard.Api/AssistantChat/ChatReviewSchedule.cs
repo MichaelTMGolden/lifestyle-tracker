@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.Data;
@@ -10,18 +11,21 @@ namespace PersonalDashboard.Api.AssistantChat;
 internal sealed record ChatReviewReport(DateTimeOffset ScheduledFor, DateTimeOffset From, DateTimeOffset To,
     DateTimeOffset CreatedAt, int Total, int Analyzed, bool Partial, ReviewFinding[] Findings);
 
-internal sealed record ChatReviewView(DateTimeOffset NextRun, bool Enabled, string Status, object? Report);
+internal sealed record ChatReviewView(DateTimeOffset NextRun, bool Enabled, string Status, object? Report,
+    ChatReviewReport? ManualReport);
 
 // Runs in the signed-in dashboard service independently of the health digest and daily brief.
-// The same encrypted row coordinates deploys and holds only the latest synthesized report.
-internal sealed class ChatReviewSchedule(IServiceScopeFactory scopes, TimeProvider time, IHttpClientFactory clients,
+// The same encrypted row coordinates deploys and holds the latest weekly and on-demand reports.
+public sealed partial class ChatReviewSchedule(IServiceScopeFactory scopes, TimeProvider time, IHttpClientFactory clients,
     IConfiguration config, ILogger<ChatReviewSchedule> log) : BackgroundService
 {
     private const int MaxTurns = 150;
     private const int MaxAttempts = 3;
     private static readonly SemaphoreSlim Writes = new(1, 1);
     private sealed record State(DateTimeOffset Due, int Attempts = 0, DateTimeOffset? RetryAt = null,
-        Guid? Claim = null, ChatReviewReport? Report = null, bool Failed = false);
+        Guid? Claim = null, ChatReviewReport? Report = null, bool Failed = false,
+        string? ReportKey = null, ManualReview? Manual = null, ManualLease? Lease = null);
+    private sealed record Sample(List<AuditItem> Items, int Total, string Key);
 
     private bool Enabled => !string.IsNullOrWhiteSpace(config["APP_PASSWORD"]) &&
         OpenAiDashboard.ApiKey(config) != null;
@@ -61,7 +65,8 @@ internal sealed class ChatReviewSchedule(IServiceScopeFactory scopes, TimeProvid
                 report.Partial, Count = report.Findings.Length };
         // Only advertise an active schedule once the worker has persisted a checkpoint.
         var now = time.GetUtcNow();
-        return new(state?.Due > now ? state.Due : Next(now), Enabled && state != null, status, visible);
+        return new(state?.Due > now ? state.Due : Next(now), Enabled && state != null, status, visible,
+            summary ? null : state?.Manual?.Report);
     }
 
     // Commit a short lease before contacting the provider. No transaction spans a model call.
@@ -101,36 +106,43 @@ internal sealed class ChatReviewSchedule(IServiceScopeFactory scopes, TimeProvid
         if (state.Due > now || state.RetryAt > now) return state;
         // If a server was down for more than a week, do not manufacture a report for expired data.
         var latestDue = Slot(Monday(Next(now)).AddDays(-7));
-        if (state.Due < latestDue) state = new(latestDue, Report: state.Report);
-        if (state.Attempts >= MaxAttempts) return new(Next(now), Report: state.Report, Failed: true);
+        if (state.Due < latestDue) state = state with { Due = latestDue, Attempts = 0 };
+        if (state.Attempts >= MaxAttempts) return state with {
+            Due = Next(now), Attempts = 0, RetryAt = null, Claim = null, Failed = true };
         return state with { Claim = claim, Attempts = state.Attempts + 1, Failed = false,
             RetryAt = now.AddMinutes(state.Attempts == 0 ? 10 : 30) };
     }
 
-    private async Task<ChatReviewReport> AnalyzeAsync(State state, DateTimeOffset now, CancellationToken ct)
+    private async Task<Sample> ReadSampleAsync(DateTimeOffset start, DateTimeOffset end, CancellationToken ct)
     {
-        var previous = Slot(Monday(state.Due).AddDays(-7));
-        var cutoff = now - ChatAudit.Retention;
-        var start = cutoff > previous ? cutoff : previous;
-        var partial = state.Report?.ScheduledFor != previous || (start - previous) > TimeSpan.FromMinutes(1);
         var items = new List<AuditItem>();
         var total = 0;
         await using (var scope = scopes.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            var rows = db.ChatAudit.AsNoTracking().Where(r => r.At > start && r.At <= state.Due)
+            var rows = db.ChatAudit.AsNoTracking().Where(r => r.At > start && r.At <= end)
                 .OrderByDescending(r => r.At).ThenByDescending(r => r.Id);
             await foreach (var row in rows.AsAsyncEnumerable().WithCancellation(ct))
             {
                 var turn = ChatAudit.ReadTurn(row);
-                if (turn.Request.StartsWith("Audit verification test.", StringComparison.OrdinalIgnoreCase)) continue;
+                if (turn.Request.StartsWith("Audit verification test.", StringComparison.OrdinalIgnoreCase) ||
+                    IsCommand(turn.Request)) continue;
                 total++;
                 if (items.Count < MaxTurns) items.Add(turn);
             }
         }
-        var findings = items.Count == 0 ? [] : await ChatReviewAi.AnalyzeAsync(clients, config, items, ct);
-        return new(state.Due, start, state.Due, time.GetUtcNow(), total, items.Count,
-            partial || total > items.Count, findings);
+        // The text of a turn is immutable, but confirmation can change its outcome in place.
+        var digest = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            items.Select(i => new { i.Id, i.Outcome, i.Confirmation })));
+        return new(items, total, Convert.ToHexString(digest));
+    }
+
+    private async Task<ChatReviewReport> AnalyzeAsync(Sample sample, DateTimeOffset start, DateTimeOffset end,
+        bool partial, ReviewFinding[]? existing, CancellationToken ct)
+    {
+        var findings = existing ?? await ChatReviewAi.AnalyzeAsync(clients, config, sample.Items, ct);
+        return new(end, start, end, time.GetUtcNow(), sample.Total, sample.Items.Count,
+            partial || sample.Total > sample.Items.Count, findings);
     }
 
     internal async Task<DateTimeOffset> RunOnceAsync(CancellationToken ct)
@@ -141,9 +153,17 @@ internal sealed class ChatReviewSchedule(IServiceScopeFactory scopes, TimeProvid
         var state = await UpdateAsync(now, old => Claim(old, now, claim), ct);
         if (state.Claim != claim) return state.RetryAt ?? state.Due;
         ChatReviewReport? report = null;
+        Sample? sample = null;
         try
         {
-            report = await AnalyzeAsync(state, now, ct);
+            var previous = Slot(Monday(state.Due).AddDays(-7));
+            var cutoff = now - ChatAudit.Retention;
+            var start = cutoff > previous ? cutoff : previous;
+            var partial = state.Report?.ScheduledFor != previous || (start - previous) > TimeSpan.FromMinutes(1);
+            sample = await ReadSampleAsync(start, state.Due, ct);
+            // Monday still publishes the weekly period even if a manual run already covered it.
+            var existing = state.Manual?.Key == sample.Key ? state.Manual.Report.Findings : null;
+            report = await AnalyzeAsync(sample, start, state.Due, partial, existing, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -152,8 +172,11 @@ internal sealed class ChatReviewSchedule(IServiceScopeFactory scopes, TimeProvid
                 state.Attempts, ex.GetType().Name);
             if (state.Attempts < MaxAttempts) return state.RetryAt!.Value;
         }
-        var saved = await UpdateAsync(now, old => old.Claim != claim ? old :
-            new(Next(now), Report: report ?? old.Report, Failed: report == null), ct);
+        var saved = await UpdateAsync(now, old => old.Claim != claim ? old : old with {
+            Due = Next(now), Attempts = 0, RetryAt = null, Claim = null, Failed = report == null,
+            Report = report ?? old.Report, ReportKey = report == null ? old.ReportKey : sample!.Key,
+            Manual = report == null || old.Manual?.Report.To > state.Due ? old.Manual : null
+        }, ct);
         return saved.RetryAt ?? saved.Due;
     }
 

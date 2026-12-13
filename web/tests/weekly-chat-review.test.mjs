@@ -1,10 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { reviewHeadline, reviewLink, nextReviewRead } from '../src/pages/weeklyChatReview.ts'
+import { reportHeadline, reviewHeadline, reviewLink, reviewTarget, nextReviewRead } from '../src/pages/weeklyChatReview.ts'
 import { briefTimestamp } from '../src/pages/work/briefDates.ts'
 
 const waiting = { status: 'waiting', enabled: true, nextRun: '2026-12-14T09:00:00Z', report: null }
 const ready = { ...waiting, status: 'ready', report: { total: 4, analyzed: 4, findings: [{ title: 'Find my pinned tasks' }] } }
+
+test('a manual review has its own link without replacing the Monday status or appearing in the brief', () => {
+  const preview = { ...waiting, manualReport: ready.report }
+  assert.equal(reportHeadline(preview.manualReport), 'Find my pinned tasks')
+  assert.match(reviewHeadline(preview), /first report/)
+  assert.equal(reviewLink(preview), null)
+  assert.equal(reviewTarget('#manual-review', preview), 'manual-review')
+  assert.equal(reviewTarget('#weekly-review', preview), 'weekly-review')
+  assert.equal(reviewTarget('', preview), null)
+  assert.equal(reviewTarget('#manual-review', ready), 'weekly-review')
+})
 
 test('a report leads with the highest-ranked suggestion and distinguishes empty weeks and missing data', () => {
   assert.match(reviewHeadline(waiting), /first report/)

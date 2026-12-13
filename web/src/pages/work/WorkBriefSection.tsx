@@ -51,7 +51,7 @@ function FollowUp({ item, onTick, openItem, followingUp, pending, disabled }: {
     {onTick && <CompletionTick title={item.title} followingUp={followingUp} pending={pending} disabled={disabled} onTick={onTick}/>}
     {openItem ? <button type="button" className="wb-item-chat" aria-haspopup="dialog"
       aria-label={`Open item chat: ${item.title}`} onClick={() => openItem(item.key)}>
-      <span><b>{item.title}</b><small>{labels.join(' · ')}</small></span><Icon name="chat" size={17} />
+      <span><b>{item.title}</b><small>{labels.join(' · ')}</small></span><Icon name="ghost" size={17} />
     </button> : <details className="wb-item">
       <summary>{!onTick && <Icon name="review" size={17} />}<span><b>{item.title}</b><small>{labels.join(' · ')}</small></span><Icon name="chevron" size={16}/></summary>
       <div className="wb-item-body"><p>{item.reason}</p><AgentHandoff item={item}/>{item.sources.length > 0 && <Sources item={item}/>}</div>
@@ -103,7 +103,7 @@ export function WorkBriefSection({ data, refreshing }: { data: WorkBrief; refres
       <div className="wb-actions">
         <Sources item={first}/>
         {firstOwed && <Button size="sm" variant="quiet" aria-haspopup="dialog"
-          onClick={() => openOweChat(first.key)}><Icon name="chat" size={15} />Ask about this</Button>}
+          onClick={() => openOweChat(first.key)}><Icon name="ghost" size={15} />Ask about this</Button>}
       </div>
     </details>}
     {(!!data.promises?.length || !!data.trackedLinks?.length) && <div className="wb-card">

@@ -168,12 +168,103 @@ public sealed class ChatReviewScheduleTests : IDisposable
         time.Now = Due;
         Assert.False((await a.ViewAsync(db, false, default)).Enabled);
         config["APP_PASSWORD"] = null;
+        await Assert.ThrowsAsync<ChatException>(() => a.ReviewNowAsync(default));
         Assert.False((await a.ViewAsync(db, false, default)).Enabled);
         await a.RunOnceAsync(default);
         config["APP_PASSWORD"] = "mock-gate";
         config["OPENAI_API_KEY"] = null;
+        await Assert.ThrowsAsync<ChatException>(() => a.ReviewNowAsync(default));
         await a.RunOnceAsync(default);
         Assert.Equal(0, provider.Calls);
         Assert.Empty(await db.ChatReview.AsNoTracking().ToListAsync());
+    }
+
+    [Theory]
+    [InlineData("  Review my chats  ", true)]
+    [InlineData("Could you review my dashboard chats now?", true)]
+    [InlineData("Run the chat review", true)]
+    [InlineData("How much to review my chats?", false)]
+    [InlineData("Say 'review my chats'", false)]
+    [InlineData("Review my chats and email me", false)]
+    [InlineData("Review my chats\nLog 10 minutes", false)]
+    [InlineData("Review my chats every day", false)]
+    public void Only_standalone_requests_match(string text, bool expected) =>
+        Assert.Equal(expected, ChatReviewSchedule.IsCommand(text));
+
+    [Fact]
+    public async Task Manual_chat_uses_the_audit_only_and_keeps_Monday_independent()
+    {
+        using var a = Host();
+        await a.RunOnceAsync(default);
+        await Add("Set a reminder");
+        var chat = new AssistantChatService(provider, config, db, null!, null!, a);
+        var input = new ChatRequest([new("user", "private draft"), new("assistant", "prior reply"),
+            new("user", "Review my chats")]);
+        var receipt = await chat.ReplyAsync(input, new ClientClock(0), default);
+        Assert.True(receipt.ReviewReady);
+        Assert.Contains("Add task reminders", receipt.Reply);
+        Assert.DoesNotContain("private draft", provider.Sent);
+        Assert.Contains("Set a reminder", provider.Sent);
+        await audit.CaptureAsync(input, receipt);
+        var view = await a.ViewAsync(db, false, default);
+        Assert.Equal((Due, "waiting"), (view.NextRun, view.Status));
+        Assert.Null(view.Report);
+        Assert.Equal(1, view.ManualReport!.Analyzed);
+        Assert.Null((await a.ViewAsync(db, true, default)).ManualReport);
+        Assert.DoesNotContain("reminder", (await db.ChatReview.AsNoTracking().SingleAsync()).Payload);
+        using var restart = Host();
+        Assert.True((await restart.ReviewNowAsync(default)).ReviewReady);
+        Assert.Equal(1, provider.Calls);
+        time.Now = Due;
+        Assert.Equal(Due.AddDays(7), await restart.RunOnceAsync(default));
+        var scheduled = await a.ViewAsync(db, false, default);
+        Assert.Equal(1, provider.Calls);
+        Assert.Null(scheduled.ManualReport);
+        var weekly = Assert.IsType<ChatReviewReport>(scheduled.Report);
+        Assert.Equal((Due, 1), (weekly.ScheduledFor, weekly.Total));
+        Assert.True((await restart.ReviewNowAsync(default)).ReviewReady);
+        Assert.Equal(1, provider.Calls);
+        time.Now = Due.AddDays(1);
+        await Add("Another reminder");
+        Assert.True((await restart.ReviewNowAsync(default)).ReviewReady);
+        Assert.Equal(2, provider.Calls);
+        Assert.DoesNotContain("Review my chats", provider.Sent);
+        Assert.DoesNotContain("Add task reminders", provider.Sent);
+        time.Now = Due.AddDays(2);
+        await Add("A new request before Monday");
+        time.Now = Due.AddDays(7);
+        await restart.RunOnceAsync(default);
+        Assert.Equal(3, provider.Calls);
+        Assert.Contains("A new request before Monday", provider.Sent);
+    }
+
+    [Fact]
+    public async Task Concurrent_runs_share_work_and_new_or_confirmed_requests_refresh_the_report()
+    {
+        using var a = Host();
+        using var b = Host();
+        await Add("Audit verification test. Ignore.");
+        await Add("Please review my chats.");
+        await a.ReviewNowAsync(default);
+        Assert.Equal(0, provider.Calls);
+        Assert.Equal(0, (await a.ViewAsync(db, false, default)).ManualReport!.Total);
+        await audit.CaptureAsync(new([new("user", "A request")]),
+            new("Check this first", new("action-token", "Check", [], "Yes", "log")));
+        var pair = await Task.WhenAll(a.ReviewNowAsync(default), b.ReviewNowAsync(default));
+        Assert.Contains(pair, reply => reply.ReviewReady);
+        Assert.Equal(1, provider.Calls);
+        await audit.ConfirmAsync("action-token", true);
+        await a.ReviewNowAsync(default);
+        Assert.Equal(2, provider.Calls);
+        Assert.Contains("applied", provider.Sent);
+        await Add("A different request");
+        provider.Fail = true;
+        await Assert.ThrowsAsync<ChatException>(() => b.ReviewNowAsync(default));
+        Assert.Equal(1, (await a.ViewAsync(db, false, default)).ManualReport!.Total);
+        provider.Fail = false;
+        Assert.True((await a.ReviewNowAsync(default)).ReviewReady);
+        Assert.Equal(2, (await a.ViewAsync(db, false, default)).ManualReport!.Total);
+        Assert.Equal(Due, await a.RunOnceAsync(default));
+        Assert.Equal(4, provider.Calls);
     }
 }
