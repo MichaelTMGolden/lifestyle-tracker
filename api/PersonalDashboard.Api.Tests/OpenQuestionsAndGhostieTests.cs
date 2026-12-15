@@ -542,6 +542,250 @@ public sealed class OpenQuestionsAndGhostieTests
         Assert.Equal("personal", createdTodo.Scope);
     }
 
+    [Fact]
+    public async Task Slack_thread_reply_Im_happy_closes_root_channel_question_and_OpenQuestions_supersedes_stale_WorkBrief_on_Focus()
+    {
+        var now = DateTimeOffset.Parse("2026-12-15T17:00:00Z");
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["WORK_SLACK_TEAM_ID"] = "TTEST",
+            ["WORK_SLACK_USER_ID"] = "UOWNER",
+        }).Build();
+
+        const string askTs = "1765400000.000100";   // ~5 days before `now` (> 72h ago!)
+        const string replyTs = "1765400600.000200"; // owner replied "I'm happy" in thread 10 min later
+        const string neighborTs = "1765400900.000300"; // unrelated channel post right after
+
+        // 1. Verify SlackFollowUpMatcher & WorkBriefSources root-channel thread hydration recognize "I'm happy" on "15 Jan or pushed back?"
+        Assert.True(SlackFollowUpMatcher.Decide(
+            "<@UOWNER> Should the Unisson accounts be ready by 15 Jan or pushed back?",
+            "I'm happy",
+            adjacent: true,
+            threaded: true));
+
+        using (var briefHttp = new HttpClient(new FakeSlackThreadReplyHandler(askTs, replyTs, neighborTs)))
+        {
+            var briefSources = new WorkBriefSources(briefHttp, config);
+            var evidence = await briefSources.SlackAsync("slack-token", now.AddDays(-7), [], default, hydrateChannelThreadsThrough: now);
+            var unisson = Assert.Single(evidence, e => e.Link.Url.Contains("COPS"));
+            Assert.Single(unisson.VerifiedSlackReplies);
+            Assert.DoesNotContain(unisson.DirectStatements, s => !s.IsOwner);
+            Assert.Contains("You: I'm happy", unisson.Excerpt);
+        }
+
+        // 2. Verify OpenQuestionSlackSource (7-day from:<@owner> + in:<#COPS> hydration without neighbor thread_ts bleeding)
+        using (var oqHttp = new HttpClient(new FakeSlackThreadReplyHandler(askTs, replyTs, neighborTs)))
+        {
+            var slackSource = new OpenQuestionSlackSource(oqHttp, config);
+            var tracked = new HashSet<string>(StringComparer.Ordinal) { $"th:COPS:{askTs}" };
+            var read = await slackSource.ReadSinceAsync("slack-token", now.AddHours(-3), now, fullSweep: false, tracked, default);
+
+            var threadConv = Assert.Single(read.Conversations, c => c.ThreadId == $"th:COPS:{askTs}");
+            Assert.Contains(threadConv.Turns, t => !t.IsOwner && t.Text.Contains("Unisson"));
+            Assert.Contains(threadConv.Turns, t => t.IsOwner && t.Text.Contains("I'm happy"));
+            // Unrelated channel neighbor must NOT have inherited the reply's thread_ts!
+            Assert.DoesNotContain(threadConv.Turns, t => t.Text.Contains("Unrelated channel question"));
+
+            var existingOpen = new OpenQuestion
+            {
+                Id = 77,
+                QuestionKey = $"slack:th:COPS:{askTs}:{askTs}",
+                Provider = "slack",
+                Scope = "work",
+                Status = "open",
+                ThreadId = $"th:COPS:{askTs}",
+                MessageId = askTs,
+                SenderName = "Georgia",
+                Title = "Decide whether the Unisson accounts should be ready by 15 Jan or pushed back",
+                AskedAt = DateTimeOffset.FromUnixTimeSeconds(1765400000),
+            };
+            var existingLookup = new Dictionary<string, List<OpenQuestion>>(StringComparer.Ordinal)
+            {
+                [$"slack|th:COPS:{askTs}"] = [existingOpen]
+            };
+
+            var classified = OpenQuestionClassifier.ClassifyHeuristic(read.Conversations, existingLookup);
+            Assert.DoesNotContain(classified.Detected, d => d.ThreadId == $"th:COPS:{askTs}");
+            var closed = Assert.Single(classified.Updates, u => u.QuestionKey == existingOpen.QuestionKey);
+            Assert.Equal("answered", closed.NewStatus);
+        }
+
+        // 3. Verify Today/Focus (DayPlanReader) & /brief (WorkBriefOpenQuestionBridge) suppress the frozen 08:00 WorkBrief item!
+        await using var db = CreateDb();
+        db.Habits.Add(new Habit { Id = 1, Name = "Production/Mixing", TracksTime = true, Cadence = "daily", TargetPerPeriod = 1 });
+        db.QuestionSyncCursors.Add(new QuestionSyncCursor
+        {
+            Provider = "slack",
+            WatermarkUtc = now,
+            LastCheckedAt = now,
+        });
+        db.OpenQuestions.Add(new OpenQuestion
+        {
+            QuestionKey = $"slack:th:COPS:{askTs}:{askTs}",
+            Provider = "slack",
+            Scope = "work",
+            Status = "answered",
+            ThreadId = $"th:COPS:{askTs}",
+            MessageId = askTs,
+            SenderName = "Georgia",
+            Title = "Decide whether the Unisson accounts should be ready by 15 Jan or pushed back",
+            Summary = "Direct timing decision answered in thread.",
+            SourceUrl = "https://team.slack.com/archives/COPS/p1765400000000100",
+            AskedAt = now.AddDays(-5),
+            LastActivityAt = now.AddDays(-5),
+            ResolvedAt = now.AddMinutes(-5),
+        });
+        await db.SaveChangesAsync();
+
+        var staleBriefItem = new BriefItem(
+            "wb_unisson",
+            "Decide whether the Unisson accounts should be ready by 15 Jan or pushed back",
+            "Direct timing decision still open; Georgia asked if 15 Jan should hold or move.",
+            [new("Slack · Georgia", "https://team.slack.com/archives/COPS/p1765400000000100")])
+        {
+            DirectRequestKind = "reply",
+            RequestedBy = "Georgia",
+        };
+        var day = new DateOnly(2026, 12, 15);
+        var staleBrief = new WorkBriefResult(day, staleBriefItem, [], [], [])
+        {
+            Promises = [new("prom1", "wb_other", "Send Q1 forecast spreadsheet", "Finance", now.AddHours(-4), null)]
+        };
+
+        // /brief filter removes the answered Slack item from the saved WorkBrief snapshot
+        var filteredBrief = await WorkBriefOpenQuestionBridge.FilterResolvedAsync(staleBrief, db, default);
+        Assert.Null(filteredBrief!.First);
+        Assert.Empty(filteredBrief.Owe);
+
+        // Today/Focus planner suppresses Slack brief-* items even if passed raw staleBrief because OpenQuestions owns Slack!
+        var workClock = new ClientClock(0) { UtcNow = new DateTime(2026, 12, 15, 14, 0, 0, DateTimeKind.Utc) };
+        var planInputs = await PersonalDashboard.Api.DayPlanning.DayPlanReader.ReadAsync(
+            db, new OfflineSidecarHttpFactory(), config, workClock, staleBrief, default);
+        Assert.DoesNotContain(planInputs.Candidates, c => c.Id == "brief-wb_unisson");
+        Assert.Contains(planInputs.Candidates, c => c.Id == "promise-prom1" && c.WorkPriorityTier >= 1);
+    }
+
+    private sealed class FakeSlackThreadReplyHandler(string askTs, string replyTs, string neighborTs) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        {
+            var uri = req.RequestUri!;
+            if (uri.AbsolutePath.EndsWith("/auth.test"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new { ok = true, user_id = "UOWNER", user = "michael", team_id = "TTEST" })
+                };
+            }
+            if (uri.AbsolutePath.EndsWith("/users.info"))
+            {
+                var q = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
+                var uid = q.TryGetValue("user", out var u) ? u.ToString() : "";
+                var name = uid == "UGEORGIA" ? "Georgia" : uid == "UOTHER" ? "Liam" : "Michael";
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new { ok = true, user = new { id = uid, real_name = name, name } })
+                };
+            }
+            if (uri.AbsolutePath.EndsWith("/assistant.search.context"))
+            {
+                var body = await req.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                var query = body.GetProperty("query").GetString() ?? "";
+                var isDm = body.GetProperty("channel_types")[0].GetString() == "im";
+                var messages = new List<object>();
+                if (!isDm && query == "<@UOWNER>")
+                {
+                    messages.Add(new
+                    {
+                        team_id = "TTEST",
+                        channel_id = "COPS",
+                        author_user_id = "UGEORGIA",
+                        author_name = "Georgia",
+                        content = "<@UOWNER> Should the Unisson accounts be ready by 15 Jan or pushed back?",
+                        message_ts = askTs,
+                        thread_ts = "",
+                        permalink = $"https://team.slack.com/archives/COPS/p{askTs.Replace(".", "")}",
+                        is_author_bot = false,
+                        context_messages = new { after = Array.Empty<object>() }
+                    });
+                }
+                else if (!isDm && query.StartsWith("from:<@UOWNER> in:<#COPS>", StringComparison.Ordinal))
+                {
+                    messages.Add(new
+                    {
+                        team_id = "TTEST",
+                        channel_id = "COPS",
+                        author_user_id = "UOWNER",
+                        author_name = "Michael",
+                        content = "I'm happy",
+                        message_ts = replyTs,
+                        thread_ts = askTs,
+                        permalink = $"https://team.slack.com/archives/COPS/p{replyTs.Replace(".", "")}?thread_ts={askTs}&cid=COPS",
+                        is_author_bot = false
+                    });
+                }
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new { ok = true, results = new { messages } })
+                };
+            }
+            if (uri.AbsolutePath.EndsWith("/search.messages"))
+            {
+                var q = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
+                var query = q.TryGetValue("query", out var qv) ? qv.ToString() : "";
+                var matches = new List<object>();
+
+                // Simulate delta sweep (sinceUtc = 3h ago): initial 3h queries miss the 5-day-old ask,
+                // while 7-day `from:<@UOWNER>` AND `in:<#COPS>` hydration return the thread ask + owner's "I'm happy" reply!
+                if (query.Contains("in:<#COPS>", StringComparison.Ordinal) && !query.Contains("from:", StringComparison.Ordinal))
+                {
+                    matches.Add(new
+                    {
+                        ts = askTs,
+                        user = "UGEORGIA",
+                        username = "Georgia",
+                        text = "<@UOWNER> Should the Unisson accounts be ready by 15 Jan or pushed back?",
+                        permalink = $"https://team.slack.com/archives/COPS/p{askTs.Replace(".", "")}",
+                        channel = new { id = "COPS", name = "ops", is_im = false, is_mpim = false }
+                    });
+                }
+                if (query.Contains("from:<@UOWNER>", StringComparison.Ordinal))
+                {
+                    matches.Add(new
+                    {
+                        ts = replyTs,
+                        user = "UOWNER",
+                        username = "michael",
+                        text = "I'm happy",
+                        permalink = $"https://team.slack.com/archives/COPS/p{replyTs.Replace(".", "")}?thread_ts={askTs}&cid=COPS",
+                        channel = new { id = "COPS", name = "ops", is_im = false, is_mpim = false },
+                        next = new
+                        {
+                            ts = neighborTs,
+                            user = "UOTHER",
+                            username = "Liam",
+                            text = "Unrelated channel question for someone else?"
+                        }
+                    });
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new
+                    {
+                        ok = true,
+                        messages = new
+                        {
+                            paging = new { pages = 1 },
+                            matches
+                        }
+                    })
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+    }
+
     private sealed class OfflineSidecarHttpFactory : HttpMessageHandler, IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new(this, false);

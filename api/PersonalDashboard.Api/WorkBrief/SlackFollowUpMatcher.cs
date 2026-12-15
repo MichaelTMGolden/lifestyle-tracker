@@ -26,6 +26,13 @@ internal static class SlackFollowUpMatcher
             return Is(ask, @"\b(?:can|could|would|will|should|do|did|are|is|have)\s+(?:you|we|i|it|that|this)\b") &&
                 !Is(ask, @"\b(?:which|what|when|where|why|how|or|versus)\b");
 
+        // In-thread conversational status-quo approvals (e.g. "I'm happy", "Fine by me", "Works for me")
+        // confirm the proposed date/plan even when the ask phrased a status-quo check ("ready by 15 Jan or pushed back?").
+        if (threaded &&
+            Is(answer, @"^(?:(?:yes|yep|yeah|sure|ok|okay)[,!.\s]+)?(?:i'?m happy(?: with (?:that|this|it|the current[\w\s]*))?|happy (?:with (?:that|this|it)|as is|to hold)|fine (?:by|with) me|works for me|good (?:with me|as is)|all good(?: here| with me)?|keep (?:it|that)(?: as is)?|let'?s (?:hold|stick with (?:that|it)))[.!,\s]*$") &&
+            !Is(ask, @"\b(?:which|what|when|where|why|how)\b"))
+            return true;
+
         if (Is(ask, @"\b(?:when|what time|which day)\b") &&
             Is(answer, @"^(?:(?:on|at|by|this|next)\s+)?(?:today|tomorrow|morning|afternoon|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}(?::\d\d|\s?[ap]m))[.!\s]*$"))
             return true;

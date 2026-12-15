@@ -92,7 +92,7 @@ public sealed class WorkBriefGenerator(IWorkTokenSource tokens, IHttpClientFacto
                         }
                     }
                     evidence.AddRange(source == "gmail" ? await sources.GmailAsync(token, since, warnings, ct)
-                        : await sources.SlackAsync(token, since, warnings, ct));
+                        : await sources.SlackAsync(token, since, warnings, ct, inbox != null ? now : null));
                 }
                 if (!sourcesRead.Contains(label)) sourcesRead.Add(label);
             }

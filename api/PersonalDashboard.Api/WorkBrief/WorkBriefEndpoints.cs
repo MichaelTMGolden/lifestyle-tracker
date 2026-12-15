@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Domain;
+using PersonalDashboard.Api.OpenQuestions;
 
 namespace PersonalDashboard.Api.WorkBrief;
 
@@ -63,6 +64,7 @@ public static class WorkBriefEndpoints
     internal static async Task<WorkBriefResult?> VisibleAsync(WorkBriefResult? brief, AppDbContext db, CancellationToken ct)
     {
         var visible = await WorkQuestionCompletion.FilterAsync(await AgentBriefOverlay.ReadAsync(brief, db, ct), db, ct);
+        visible = await WorkBriefOpenQuestionBridge.FilterResolvedAsync(visible, db, ct);
         var promises = await WorkOweItems.OpenPromisesAsync(db, ct);
         var trackedLinks = await WorkTrackedLinks.OpenAsync(db, ct);
         if (visible == null && promises.Count == 0 && trackedLinks.Count == 0) return null;

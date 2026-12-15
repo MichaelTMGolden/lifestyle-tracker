@@ -4,6 +4,7 @@ using PersonalDashboard.Api.AssistantChat;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Endpoints;
 using PersonalDashboard.Api.Health;
+using PersonalDashboard.Api.OpenQuestions;
 using PersonalDashboard.Api.Schedule;
 using PersonalDashboard.Api.WorkBrief;
 
@@ -29,7 +30,7 @@ internal static partial class DayPlanReader
         var candidates = new List<PlanCandidate>();
         await AddTasksAsync(db, day, candidates, claims, ct);
         var completed = await AddHabitsAsync(db, day, timers.Select(t => t.HabitId).ToHashSet(), candidates, claims, ct);
-        if (brief != null) AddWork(brief, dublinDay, candidates, claims);
+        if (brief != null) await AddWorkAsync(db, brief, dublinDay, candidates, claims, ct);
         await AddOpenQuestionsAsync(db, candidates, claims, ct);
         await AddBacklogAsync(db, clock, candidates, claims, saved, ct);
         var context = completed.Count == 0 ? null : "Already logged today: " + string.Join(", ", completed.Take(12));
@@ -194,14 +195,49 @@ internal static partial class DayPlanReader
             .Select(h => Clip(h.Name, 60) + (h.Today > 0 ? $" ({h.Today} min)" : "")).ToList();
     }
 
-    private static void AddWork(WorkBriefResult brief, DateOnly day, List<PlanCandidate> candidates, AgentBriefOverlay.Claims claims)
+    private static async Task AddWorkAsync(AppDbContext db, WorkBriefResult brief, DateOnly day,
+        List<PlanCandidate> candidates, AgentBriefOverlay.Claims claims, CancellationToken ct)
     {
         if (brief.Day == day)
         {
+            // When OpenQuestions has actively synced Slack or Work Gmail, OpenQuestions is the single live
+            // source of truth for Slack/email questions on Today & Focus so frozen 08:00 WorkBrief snapshots
+            // can never resurface threads you already answered.
+            var syncedProviders = (await db.QuestionSyncCursors.AsNoTracking()
+                    .Where(c => c.LastCheckedAt > DateTimeOffset.MinValue)
+                    .Select(c => c.Provider)
+                    .ToListAsync(ct))
+                .ToHashSet(StringComparer.Ordinal);
+            var trackedRows = await db.OpenQuestions.AsNoTracking()
+                .Select(q => new { q.Provider, q.ThreadId, q.MessageId, q.SourceUrl, q.Title })
+                .ToListAsync(ct);
+
+            bool openQuestionsOwnsSlack = syncedProviders.Contains("slack") || trackedRows.Any(q => q.Provider == "slack");
+            bool openQuestionsOwnsWorkGmail = syncedProviders.Contains("work_gmail") || trackedRows.Any(q => q.Provider == "work_gmail");
+            var knownTokens = WorkBriefOpenQuestionBridge.BuildOpenQuestionTokens(
+                trackedRows.Select(q => (q.Provider, q.ThreadId, q.MessageId, q.SourceUrl)));
+            var knownTitles = trackedRows.Select(q => q.Title.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
             var visible = DirectWorkActions.Filter(brief);
             var owed = visible.First == null ? visible.Owe : visible.Owe.Prepend(visible.First);
             foreach (var item in owed.DistinctBy(i => i.Key).Where(i => !claims.Covers(i)).Take(8))
             {
+                var providers = item.Sources
+                    .Select(s => WorkQuestionCompletion.SourceProvider(s.Url))
+                    .OfType<string>()
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
+
+                bool supersededByOpenQuestions = providers.Count > 0 && providers.All(p =>
+                    (p == "slack" && openQuestionsOwnsSlack) ||
+                    (p == "gmail" && openQuestionsOwnsWorkGmail));
+                if (supersededByOpenQuestions)
+                    continue;
+
+                if (knownTitles.Contains(item.Title.Trim()) ||
+                    WorkBriefOpenQuestionBridge.ExtractCoordinateTokens(item.Sources.Select(s => s.Url)).Any(knownTokens.Contains))
+                    continue;
+
                 var detail = item.RequestedBy is { Length: > 0 } who ? $"Requested by {who}" : "Direct request";
                 candidates.Add(new($"brief-{item.Key}", "brief", item.Key, Clip(item.Title), Clip(detail),
                     item.DirectRequestKind == "deliverable" ? 25 : 10, Work: true, Evidence: Clip(item.Reason, 200),

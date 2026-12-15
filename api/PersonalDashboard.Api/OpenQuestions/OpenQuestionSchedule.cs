@@ -1,4 +1,6 @@
 using System.Globalization;
+using Microsoft.EntityFrameworkCore;
+using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.DayPlanning;
 using PersonalDashboard.Api.WorkBrief;
 
@@ -92,8 +94,37 @@ public sealed class OpenQuestionSchedule(
         return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(unspecified, WorkCalendar.Dublin), TimeSpan.Zero);
     }
 
+    private async Task RunStartupCatchUpIfNeededAsync(CancellationToken ct)
+    {
+        try
+        {
+            // Give startup migrations & readiness probes a few seconds before checking whether an immediate delta reconciliation is helpful.
+            await Task.Delay(TimeSpan.FromSeconds(10), ct);
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var now = DateTimeOffset.UtcNow;
+            var latestCheck = await db.QuestionSyncCursors.AsNoTracking()
+                .MaxAsync(c => (DateTimeOffset?)c.LastCheckedAt, ct);
+            bool hasActiveOpen = await db.OpenQuestions.AsNoTracking()
+                .AnyAsync(q => q.Status == "open" || q.Status == "promised_followup", ct);
+
+            if (latestCheck == null || latestCheck < now.AddMinutes(-15) || (hasActiveOpen && latestCheck < now.AddMinutes(-2)))
+            {
+                var sync = scope.ServiceProvider.GetRequiredService<OpenQuestionSyncService>();
+                await sync.SyncAsync(fullSweep: false, requestedProviders: null, ct);
+                log.LogInformation("OpenQuestions startup catch-up delta sweep completed.");
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning("OpenQuestions startup catch-up skipped ({Type}).", ex.GetType().Name);
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
+        await RunStartupCatchUpIfNeededAsync(ct);
+
         while (!ct.IsCancellationRequested)
         {
             var checkpoints = ParseCheckpoints(config);

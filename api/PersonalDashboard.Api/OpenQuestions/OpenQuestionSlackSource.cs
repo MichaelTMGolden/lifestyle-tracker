@@ -58,10 +58,11 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
         if (!string.IsNullOrWhiteSpace(ownerName) && ownerName.Length >= 3)
             await CollectSearchAsync(accessToken, $"\"{ownerName}\" after:{afterDate}", 1, sinceUtc, seenMsgKeys, rawHits, ct);
 
-        // Capture recent owner outbound Slack messages (72h) so cross-channel replies to emails/WhatsApp are detected!
-        var outboundCutoff = nowUtc.AddHours(-72);
+        // Capture recent owner outbound Slack messages across at least 7 days (or the full sweep window)
+        // so every in-thread reply (e.g. "I'm happy") lands in its parent thread bucket AND cross-channel replies are detected!
+        var outboundCutoff = sinceUtc < nowUtc.AddDays(-7) ? sinceUtc : nowUtc.AddDays(-7);
         var outboundAfterDate = outboundCutoff.UtcDateTime.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        await CollectSearchAsync(accessToken, $"from:<@{ownerId}> after:{outboundAfterDate}", 2, outboundCutoff, seenMsgKeys, rawHits, ct);
+        await CollectSearchAsync(accessToken, $"from:<@{ownerId}> after:{outboundAfterDate}", fullSweep ? 4 : 3, outboundCutoff, seenMsgKeys, rawHits, ct);
 
         var userNames = new Dictionary<string, string>(StringComparer.Ordinal) { [ownerId] = "YOU(Owner)" };
         var grouped = new Dictionary<string, GroupBucket>(StringComparer.Ordinal);
@@ -82,17 +83,25 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
             bucket.AddHit(hit);
         }
 
-        // Pull fuller thread/channel context for open tracked threads AND multi-reply channel threads so teammate replies aren't missed.
-        var threadsToHydrate = trackedThreadIds.Take(10)
-            .Concat(grouped.Where(kv => !kv.Value.IsDirect && kv.Value.Hits.Count <= 2).Select(kv => kv.Key).Take(8))
+        // Pull fuller thread/channel context for open tracked threads AND candidate channel threads lacking an owner turn
+        // so owner or teammate replies in-thread are never missed.
+        var threadsToHydrate = trackedThreadIds.Take(25)
+            .Concat(grouped.Where(kv => !kv.Value.IsDirect && (!kv.Value.Hits.Any(h => h.UserId == ownerId) || kv.Value.Hits.Count <= 2))
+                .Select(kv => kv.Key).Take(12))
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
+        var hydratedChannels = new HashSet<string>(StringComparer.Ordinal);
         foreach (var targetThread in threadsToHydrate)
         {
             var parts = targetThread.Split(':', 3);
             if (parts.Length < 2 || string.IsNullOrWhiteSpace(parts[1])) continue;
-            await CollectChannelTailAsync(accessToken, parts[1], targetThread, sinceUtc.AddDays(-7), seenMsgKeys, grouped, ct);
+            var channelId = parts[1];
+            if (channelId.StartsWith('D')) continue;
+            bool isTracked = trackedThreadIds.Contains(targetThread);
+            var hydrateCutoff = isTracked ? nowUtc.AddDays(-21) : outboundCutoff;
+            if (hydratedChannels.Add($"{channelId}:{isTracked}"))
+                await CollectChannelTailAsync(accessToken, channelId, ownerId, hydrateCutoff, trackedThreadIds, seenMsgKeys, grouped, ct);
         }
 
         var maxSeen = sinceUtc;
@@ -332,48 +341,60 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
     private async Task CollectChannelTailAsync(
         string token,
         string channelId,
-        string threadKey,
+        string ownerId,
         DateTimeOffset cutoff,
+        IReadOnlySet<string> trackedThreadIds,
         HashSet<string> seenKeys,
         Dictionary<string, GroupBucket> grouped,
         CancellationToken ct)
     {
         var afterDate = cutoff.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var url = QueryHelpers.AddQueryString(ApiBase + "search.messages", new Dictionary<string, string?>
+        // Query both general channel activity AND specifically the owner's messages in <#channelId> so an owner's
+        // in-thread reply (e.g. "I'm happy") is guaranteed to be found even in a busy channel.
+        var queries = new[]
         {
-            ["query"] = $"in:{channelId} after:{afterDate}",
-            ["sort"] = "timestamp",
-            ["sort_dir"] = "desc",
-            ["count"] = "40",
-            ["page"] = "1",
-        });
-        try
+            $"in:<#{channelId}> after:{afterDate}",
+            $"from:<@{ownerId}> in:<#{channelId}> after:{afterDate}",
+        };
+
+        foreach (var q in queries)
         {
-            using var doc = await GetSlackJsonAsync(token, url, ct);
-            if (!doc.RootElement.TryGetProperty("messages", out var messagesObj) ||
-                !messagesObj.TryGetProperty("matches", out var arr) || arr.ValueKind != JsonValueKind.Array)
-                return;
-            foreach (var match in arr.EnumerateArray())
+            var url = QueryHelpers.AddQueryString(ApiBase + "search.messages", new Dictionary<string, string?>
             {
-                foreach (var hit in ExtractHitsWithContext(match))
+                ["query"] = q,
+                ["sort"] = "timestamp",
+                ["sort_dir"] = "desc",
+                ["count"] = "50",
+                ["page"] = "1",
+            });
+            try
+            {
+                using var doc = await GetSlackJsonAsync(token, url, ct);
+                if (!doc.RootElement.TryGetProperty("messages", out var messagesObj) ||
+                    !messagesObj.TryGetProperty("matches", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                    continue;
+                foreach (var match in arr.EnumerateArray())
                 {
-                    var root = string.IsNullOrEmpty(hit.ThreadTs) ? hit.Ts : hit.ThreadTs;
-                    var key = hit.IsDirect && string.IsNullOrEmpty(hit.ThreadTs)
-                        ? $"dm:{hit.ChannelId}"
-                        : $"th:{hit.ChannelId}:{root}";
-                    if (key != threadKey) continue;
-                    if (!grouped.TryGetValue(threadKey, out var bucket))
+                    foreach (var hit in ExtractHitsWithContext(match))
                     {
-                        bucket = new GroupBucket(hit.ChannelId, hit.ChannelName, hit.IsDirect,
-                            PriorityChannels.Matches(hit.ChannelName, config), hit.Permalink);
-                        grouped[threadKey] = bucket;
+                        var root = string.IsNullOrEmpty(hit.ThreadTs) ? hit.Ts : hit.ThreadTs;
+                        var key = hit.IsDirect && string.IsNullOrEmpty(hit.ThreadTs)
+                            ? $"dm:{hit.ChannelId}"
+                            : $"th:{hit.ChannelId}:{root}";
+                        if (!grouped.TryGetValue(key, out var bucket))
+                        {
+                            if (!trackedThreadIds.Contains(key)) continue;
+                            bucket = new GroupBucket(hit.ChannelId, hit.ChannelName, hit.IsDirect,
+                                PriorityChannels.Matches(hit.ChannelName, config), hit.Permalink);
+                            grouped[key] = bucket;
+                        }
+                        if (seenKeys.Add($"{hit.ChannelId}:{hit.Ts}"))
+                            bucket.AddHit(hit);
                     }
-                    if (seenKeys.Add($"{hit.ChannelId}:{hit.Ts}"))
-                        bucket.AddHit(hit);
                 }
             }
+            catch (WorkConnectionException) { }
         }
-        catch (WorkConnectionException) { }
     }
 
     private static IEnumerable<RawSlackHit> ExtractHitsWithContext(JsonElement match)
@@ -389,11 +410,13 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
         var permalink = Str(match, "permalink");
         var threadTs = ExtractThreadTs(permalink);
 
+        // Note: Slack search's previous/next context objects are channel-timeline neighbors, not guaranteed members
+        // of `match`'s thread. Pass `null` fallback threadTs so neighbors only join a thread when they carry `thread_ts`.
         foreach (var ctxProp in new[] { "previous_2", "previous" })
         {
             if (match.TryGetProperty(ctxProp, out var prev) && prev.ValueKind == JsonValueKind.Object)
             {
-                if (ParseHit(prev, channelId, channelName, isDirect, threadTs, null) is { } prevHit)
+                if (ParseHit(prev, channelId, channelName, isDirect, null, null) is { } prevHit)
                     yield return prevHit;
             }
         }
@@ -403,7 +426,7 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
         {
             if (match.TryGetProperty(ctxProp, out var nxt) && nxt.ValueKind == JsonValueKind.Object)
             {
-                if (ParseHit(nxt, channelId, channelName, isDirect, threadTs, null) is { } nextHit)
+                if (ParseHit(nxt, channelId, channelName, isDirect, null, null) is { } nextHit)
                     yield return nextHit;
             }
         }
