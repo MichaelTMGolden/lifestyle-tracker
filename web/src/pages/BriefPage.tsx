@@ -2,9 +2,11 @@ import { useState } from 'react'
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useOutletContext } from 'react-router-dom'
 import { Button, Card, Icon } from '../ui'
+import { openQuestionsKey } from '../openQuestions'
 import { workBriefApi, workResultKey, type FeedbackContext } from '../workBrief'
 import { briefTimestamp, dublinDay, dublinTime } from './work/briefDates'
 import { BriefSyncDetails } from './work/BriefSyncDetails'
+import { OpenQuestionsSection } from './work/OpenQuestionsSection'
 import { PersonalBriefSection } from './work/PersonalBriefSection'
 import { BriefSchedule } from './work/BriefSchedule'
 import { WorkBriefSection } from './work/WorkBriefSection'
@@ -18,7 +20,11 @@ const longDate = new Intl.DateTimeFormat('en-IE', {
 })
 
 export default function BriefPage() {
-  const { feedbackRevision, openFeedback } = useOutletContext<{ feedbackRevision: number; openFeedback?: (context?: FeedbackContext) => void }>()
+  const { feedbackRevision, openFeedback, openChat } = useOutletContext<{
+    feedbackRevision: number
+    openFeedback?: (context?: FeedbackContext) => void
+    openChat?: () => void
+  }>()
   const [appliedFeedback, setAppliedFeedback] = useState(feedbackRevision)
   const brief = useWorkBrief()
   const review = useWeeklyChatReview('summary')
@@ -34,6 +40,7 @@ export default function BriefPage() {
       cache.setQueryData(workResultKey, result)
       setAppliedFeedback(revision)
       void cache.invalidateQueries({ queryKey: ['today-bundle'] })
+      void cache.invalidateQueries({ queryKey: openQuestionsKey })
       void review.refetch()
     },
   })
@@ -65,13 +72,17 @@ export default function BriefPage() {
       <Button size="sm" variant="quiet" onClick={() => void brief.refetch()}>Retry loading</Button>
     </div>}
     {refresh.error && <p className="wb-error" role="alert">{refresh.error.message}{data && ' Showing the last saved brief.'}</p>}
+    <OpenQuestionsSection onAskGhostie={openChat ? prompt => {
+      openChat()
+      window.setTimeout(() => window.dispatchEvent(new CustomEvent('ghostie-prefill', { detail: prompt })), 30)
+    } : undefined} />
     {!data && brief.isPending && <p className="wb-hint" role="status">Loading the daily brief…</p>}
-    {!data && brief.isSuccess && <Card as="div"><p className="wb-note">Your daily brief runs at 8 am Dublin time, including weekends. Choose Refresh to prepare it now.</p></Card>}
+    {!data && brief.isSuccess && <Card as="div"><p className="wb-note">Your morning sweep runs at 7:30 am Dublin time with 3-hour delta checks until 22:00. Choose Refresh to prepare the full brief now.</p></Card>}
     {data && appliedFeedback !== feedbackRevision && <p className="wb-revision" role="status">Feedback changed. Refresh this brief to apply it.</p>}
     {data && <WorkBriefSection data={data} refreshing={refresh.isPending}/>}
     <BriefSchedule brief={data}/>
     {data?.personal && <PersonalBriefSection data={data.personal} day={day}/>}
     {data && <BriefSyncDetails warnings={data.warnings} questionScan={data.questionScan}/>}
-    {data && <p className="wb-hint">Daily at 8 am Dublin time</p>}
+    {data && <p className="wb-hint">07:30 morning sweep · 3-hour delta checks through 22:00 Dublin time</p>}
   </div>
 }

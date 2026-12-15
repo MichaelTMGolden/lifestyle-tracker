@@ -18,6 +18,14 @@ RUN dotnet restore api/PersonalDashboard.Api/PersonalDashboard.Api.csproj
 COPY api/PersonalDashboard.Api/ api/PersonalDashboard.Api/
 RUN dotnet publish api/PersonalDashboard.Api/PersonalDashboard.Api.csproj -c Release -o /app/publish
 
+# ---- 2b. build the static Go WhatsApp Linked-Device sidecar ----
+FROM golang:1.26-alpine AS whatsapp
+WORKDIR /src
+COPY whatsapp-sidecar/go.mod whatsapp-sidecar/go.sum ./
+RUN go mod download
+COPY whatsapp-sidecar/ ./
+RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /out/whatsapp-sidecar .
+
 # ---- 3. runtime: API serves the SPA + runs the Python Garmin sidecar ----
 FROM mcr.microsoft.com/dotnet/aspnet:9.0 AS final
 WORKDIR /app
@@ -45,9 +53,10 @@ RUN python3 -m venv /opt/sidecar-venv \
     && /opt/sidecar-venv/bin/pip install --no-cache-dir -r ./sidecar/requirements.txt
 
 COPY --from=api /app/publish ./
+COPY --from=whatsapp /out/whatsapp-sidecar ./whatsapp-sidecar
 COPY --from=web /web/dist ./wwwroot
 COPY entrypoint.sh ./entrypoint.sh
-RUN chmod +x ./entrypoint.sh
+RUN chmod +x ./entrypoint.sh ./whatsapp-sidecar
 
 ENV ASPNETCORE_ENVIRONMENT=Production
 EXPOSE 10000

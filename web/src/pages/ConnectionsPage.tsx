@@ -8,6 +8,7 @@ import { Button, Card, Icon, Pill } from '../ui'
 import { useToast } from '../ui/hooks'
 import { HealthCard, HevyCard, StravaCard, WorkoutHabitsCard } from './connect/WorkoutCards'
 import { PractiseHubCard } from './connect/PractiseHubCard'
+import { WhatsAppCard } from './connect/WhatsAppCard'
 import { WorkConnectionsCard } from './work/WorkConnectionsCard'
 import './connect/connect.css'
 
@@ -45,7 +46,7 @@ export default function ConnectionsPage() {
   const { hash } = useLocation()
   // A bookmarked OAuth result can arrive before this lazy-loaded page mounts.
   useEffect(() => {
-    if (hash === '#work-brief' || hash === '#personal-gmail')
+    if (hash === '#work-brief' || hash === '#personal-gmail' || hash === '#whatsapp')
       document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
   }, [hash])
   const [conns, setConns] = useState<Connection[] | null>(null)
@@ -62,6 +63,7 @@ export default function ConnectionsPage() {
       <p className="cn-head__sub">Manage your dashboard’s data sources.</p>
     </header>
     <WorkConnectionsCard />
+    <WhatsAppCard />
     <HevyCard />
     <StravaCard />
     <HealthCard />

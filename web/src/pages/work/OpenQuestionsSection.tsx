@@ -1,0 +1,293 @@
+import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
+import { Button, Icon, Pill } from '../../ui'
+import { useToast } from '../../ui/hooks'
+import {
+  filterOpenQuestions,
+  formatQuestionAge,
+  kindLabel,
+  nextMondayIso,
+  openQuestionsApi,
+  openQuestionsKey,
+  providerLabel,
+  tomorrowIso,
+  useOpenQuestions,
+  type OpenQuestionItem,
+  type QuestionFocusFilter,
+  type QuestionProviderFilter,
+} from '../../openQuestions'
+import { dublinDay, dublinTime } from './briefDates'
+import './openQuestions.css'
+
+export function OpenQuestionsSection({ onAskGhostie }: { onAskGhostie?: (prompt: string) => void }) {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const query = useOpenQuestions()
+  const [providerFilter, setProviderFilter] = useState<QuestionProviderFilter>('all')
+  const [focusFilter, setFocusFilter] = useState<QuestionFocusFilter>('all')
+  const [busyId, setBusyId] = useState<number | null>(null)
+
+  const syncMutation = useMutation({
+    mutationFn: (fullSweep: boolean) => openQuestionsApi.sync(fullSweep),
+    onSuccess: data => {
+      qc.setQueryData(openQuestionsKey, data)
+      toast.show({ message: `Checked connected channels · ${data.counts.totalActive} active open ${data.counts.totalActive === 1 ? 'item' : 'items'}.` })
+    },
+    onError: e => {
+      toast.show({ message: e instanceof Error ? e.message : String(e), tone: 'error' })
+    },
+  })
+
+  async function triage(
+    item: OpenQuestionItem,
+    action: 'resolve' | 'dismiss' | 'snooze' | 'promised' | 'reopen' | 'todo',
+    snoozeUntil?: string,
+  ) {
+    setBusyId(item.id)
+    try {
+      await openQuestionsApi.triage(item.id, { action, snoozeUntil })
+      await qc.invalidateQueries({ queryKey: openQuestionsKey })
+      if (action === 'todo') {
+        void qc.invalidateQueries({ queryKey: ['todos'] })
+        void qc.invalidateQueries({ queryKey: ['today-bundle'] })
+      }
+      const msg =
+        action === 'resolve' ? 'Marked handled.' :
+        action === 'dismiss' ? 'Dismissed.' :
+        action === 'snooze' ? `Snoozed until ${snoozeUntil}.` :
+        action === 'reopen' ? 'Reopened.' :
+        action === 'todo' ? 'Added to your Plan tasks.' :
+        'Marked as promised follow-up.'
+      toast.show({ message: msg })
+    } catch (e) {
+      toast.show({ message: e instanceof Error ? e.message : String(e), tone: 'error' })
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const bundle = query.data
+  const today = dublinDay()
+  const items = bundle?.items ?? []
+  const filtered = filterOpenQuestions(items, providerFilter, focusFilter)
+  const counts = bundle?.counts
+  const lastChecked = bundle?.providers
+    .map(p => p.lastCheckedAt)
+    .filter((v): v is string => !!v)
+    .sort()
+    .at(-1)
+
+  const whatsAppProvider = bundle?.providers.find(p => p.provider === 'whatsapp')
+
+  const providerTabs: { key: QuestionProviderFilter; label: string; count: number }[] = [
+    { key: 'all', label: 'All', count: counts?.totalActive ?? 0 },
+    { key: 'slack', label: 'Slack', count: counts?.byProvider?.slack ?? 0 },
+    { key: 'work_gmail', label: 'Work Email', count: counts?.byProvider?.work_gmail ?? 0 },
+    { key: 'personal_gmail', label: 'Personal Email', count: counts?.byProvider?.personal_gmail ?? 0 },
+    { key: 'whatsapp', label: 'WhatsApp', count: counts?.byProvider?.whatsapp ?? 0 },
+  ]
+
+  return (
+    <section className="oq-section" aria-labelledby="oq-heading">
+      <div className="oq-header">
+        <div className="oq-header__title">
+          <h2 id="oq-heading">
+            Open questions &amp; follow-ups
+            {counts && <Pill tone={counts.totalActive > 0 ? 'warn' : 'good'}>{counts.totalActive}</Pill>}
+          </h2>
+          <p className="oq-header__sub">
+            {bundle?.schedule
+              ? `${bundle.schedule.morningSweepLocal} morning sweep · ${bundle.schedule.deltaCheckpointsLocal.join(', ')} delta checks`
+              : 'Slack, Work & Personal Gmail, and WhatsApp'}
+            {lastChecked && <> · Checked {dublinTime(lastChecked)}</>}
+          </p>
+        </div>
+        <div className="oq-header__actions">
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={syncMutation.isPending}
+            onClick={() => syncMutation.mutate(false)}
+          >
+            <Icon name="refresh" size={15} /> {syncMutation.isPending ? 'Checking…' : 'Check new'}
+          </Button>
+          <Button
+            size="sm"
+            variant="quiet"
+            disabled={syncMutation.isPending}
+            onClick={() => syncMutation.mutate(true)}
+            title="Re-scan the last 7 days across all connected channels"
+          >
+            7-day sweep
+          </Button>
+        </div>
+      </div>
+
+      <div className="oq-filters" role="group" aria-label="Filter open questions by channel">
+        {providerTabs.map(tab => (
+          <button
+            key={tab.key}
+            type="button"
+            className="oq-pill"
+            aria-pressed={providerFilter === tab.key}
+            onClick={() => setProviderFilter(tab.key)}
+          >
+            {tab.label} <span>{tab.count}</span>
+          </button>
+        ))}
+      </div>
+
+      {(items.length > 0 || focusFilter !== 'all') && (
+        <div className="oq-subfilters" role="group" aria-label="Filter open questions by state">
+          <button type="button" className="oq-subpill" aria-pressed={focusFilter === 'all'} onClick={() => setFocusFilter('all')}>
+            All active ({items.length})
+          </button>
+          <button type="button" className="oq-subpill" aria-pressed={focusFilter === 'promised'} onClick={() => setFocusFilter('promised')}>
+            Promised follow-up ({counts?.promisedFollowup ?? 0})
+          </button>
+          <button type="button" className="oq-subpill" aria-pressed={focusFilter === 'reviews_alerts'} onClick={() => setFocusFilter('reviews_alerts')}>
+            Reviews &amp; Alerts ({counts?.reviewsAndAlerts ?? 0})
+          </button>
+          <button type="button" className="oq-subpill" aria-pressed={focusFilter === 'aging'} onClick={() => setFocusFilter('aging')}>
+            Aging &gt; 24h ({items.filter(i => i.ageHours >= 24).length})
+          </button>
+        </div>
+      )}
+
+      {providerFilter === 'whatsapp' && whatsAppProvider && !whatsAppProvider.connected && (
+        <div className="wb-card" style={{ padding: '12px 14px' }}>
+          <p className="wb-note">
+            WhatsApp isn’t paired yet.{' '}
+            <Link className="wb-link" to="/settings/connect#whatsapp">Pair your WhatsApp Linked Device in Connect ↗</Link>
+          </p>
+        </div>
+      )}
+
+      <div className="wb-card wb-list">
+        {query.isPending ? (
+          <p className="wb-hint wb-empty" role="status">Loading open questions…</p>
+        ) : filtered.length === 0 ? (
+          <p className="wb-hint wb-empty">
+            {items.length === 0
+              ? 'No unanswered questions right now. Choose “Check new” or “7-day sweep” to scan connected channels.'
+              : 'No open questions match this filter.'}
+          </p>
+        ) : (
+          filtered.map(item => {
+            const isBusy = busyId === item.id
+            const ageText = formatQuestionAge(item.ageHours)
+            return (
+              <div key={item.id} className="wb-row wb-row--action">
+                <label className="wb-tick" title="Mark as handled">
+                  <input
+                    type="checkbox"
+                    aria-label={`Mark handled: ${item.title}`}
+                    checked={false}
+                    disabled={isBusy}
+                    onChange={() => void triage(item, 'resolve')}
+                  />
+                </label>
+                <details className="wb-item">
+                  <summary>
+                    <div>
+                      <b>{item.title}</b>
+                      <div className="oq-meta">
+                        <span className="oq-badge">{providerLabel(item.provider)}</span>
+                        {item.channelName && <span>{item.channelName}</span>}
+                        <span>From {item.senderName}</span>
+                        <span className={item.ageHours >= 24 ? 'oq-badge oq-badge--aging' : ''}>{ageText}</span>
+                        {item.kind !== 'question' && (
+                          <span className={item.priorityChannel ? 'oq-badge oq-badge--priority' : 'oq-badge'}>
+                            {kindLabel(item.kind)}
+                          </span>
+                        )}
+                        {item.status === 'promised_followup' && (
+                          <span className="oq-badge oq-badge--promised">Promised follow-up</span>
+                        )}
+                      </div>
+                      {item.status === 'promised_followup' && item.ownerAckNote && (
+                        <p className="oq-ack">Still owed · {item.ownerAckNote}</p>
+                      )}
+                    </div>
+                    <Icon name="chevron" size={16} />
+                  </summary>
+                  <div className="wb-item-body">
+                    <p>{item.summary}</p>
+                    {item.quote && <blockquote className="oq-quote">{item.quote}</blockquote>}
+                    <div className="oq-triage-bar">
+                      {item.sourceUrl && (
+                        <a className="wb-link" href={item.sourceUrl} target="_blank" rel="noopener noreferrer">
+                          Open in {providerLabel(item.provider)} ↗
+                        </a>
+                      )}
+                      {onAskGhostie && (
+                        <Button
+                          size="sm"
+                          variant="quiet"
+                          onClick={() =>
+                            onAskGhostie(
+                              `Help me draft a concise reply to ${item.senderName}'s ${providerLabel(item.provider)} ${item.kind}: "${item.title}"`
+                            )
+                          }
+                        >
+                          <Icon name="ghost" size={15} /> Draft reply
+                        </Button>
+                      )}
+                      <Button size="sm" variant="quiet" disabled={isBusy} onClick={() => void triage(item, 'snooze', tomorrowIso(today))}>
+                        Snooze tomorrow
+                      </Button>
+                      <Button size="sm" variant="quiet" disabled={isBusy} onClick={() => void triage(item, 'snooze', nextMondayIso(today))}>
+                        Snooze Monday
+                      </Button>
+                      <Button size="sm" variant="quiet" disabled={isBusy} onClick={() => void triage(item, 'todo')}>
+                        + Plan task
+                      </Button>
+                      <Button size="sm" variant="quiet" disabled={isBusy} onClick={() => void triage(item, 'dismiss')}>
+                        Dismiss
+                      </Button>
+                    </div>
+                  </div>
+                </details>
+              </div>
+            )
+          })
+        )}
+      </div>
+
+      {!!bundle?.snoozedItems.length && (
+        <details className="wb-card oq-drawer">
+          <summary>Snoozed ({bundle.snoozedItems.length})</summary>
+          {bundle.snoozedItems.map(item => (
+            <div key={item.id} className="oq-drawer-row">
+              <div>
+                <b>{item.title}</b>
+                <small>{providerLabel(item.provider)} · {item.senderName} · Until {item.snoozedUntil}</small>
+              </div>
+              <Button size="sm" variant="quiet" disabled={busyId === item.id} onClick={() => void triage(item, 'reopen')}>
+                Wake now
+              </Button>
+            </div>
+          ))}
+        </details>
+      )}
+
+      {!!bundle?.recentlyResolved.length && (
+        <details className="wb-card oq-drawer">
+          <summary>Recently resolved ({bundle.recentlyResolved.length})</summary>
+          {bundle.recentlyResolved.map(item => (
+            <div key={item.id} className="oq-drawer-row">
+              <div>
+                <span>{item.title}</span>
+                <small>{providerLabel(item.provider)} · {item.senderName} · {item.resolutionReason ?? item.status}</small>
+              </div>
+              <Button size="sm" variant="quiet" disabled={busyId === item.id} onClick={() => void triage(item, 'reopen')}>
+                Reopen
+              </Button>
+            </div>
+          ))}
+        </details>
+      )}
+    </section>
+  )
+}

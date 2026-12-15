@@ -142,8 +142,36 @@ internal static class ChatDayOverview
                 slippedToday = x.Challenge.Entries.Any(e => e.Date == day && e.IsSlip),
             })
             .ToArray();
+        var openQuestionRows = await db.OpenQuestions.AsNoTracking()
+            .Where(q => q.Status == "open" || q.Status == "promised_followup")
+            .OrderByDescending(q => q.Status == "promised_followup")
+            .ThenByDescending(q => q.PriorityChannel)
+            .ThenBy(q => q.AskedAt)
+            .Take(26)
+            .ToListAsync(ct);
+        var openQuestions = new
+        {
+            totalActive = openQuestionRows.Count,
+            promisedFollowupCount = openQuestionRows.Count(q => q.Status == "promised_followup"),
+            items = Limit(openQuestionRows, 25, "openQuestions").Select(q => new
+            {
+                q.Id,
+                q.Provider,
+                q.Scope,
+                q.Kind,
+                q.Status,
+                channel = Clip(q.ChannelName, 80),
+                sender = Clip(q.SenderName, 80),
+                title = Clip(q.Title, 180),
+                summary = Clip(q.Summary, 260),
+                q.PriorityChannel,
+                q.AskedAt,
+                ownerAckNote = Clip(q.OwnerAckNote, 160),
+                q.SourceUrl
+            }).ToArray()
+        };
         var overview = new { dashboardDate = day, lightDayMode, localTime = TimeOnly.FromDateTime(clock.LocalNow),
-            utcOffsetMinutes = -clock.OffsetMinutes, readAt = clock.UtcNow, workBrief, habitsToday, routine,
+            utcOffsetMinutes = -clock.OffsetMinutes, readAt = clock.UtcNow, workBrief, openQuestions, habitsToday, routine,
             openTodos, checklist, pendingCarryForward, focusedGoals, activeChains, personalCalendar, truncatedSections, ghostPractice };
         if (readWorkDay == null) return overview;
 

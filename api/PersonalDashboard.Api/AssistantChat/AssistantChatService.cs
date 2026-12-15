@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.Data;
+using PersonalDashboard.Api.OpenQuestions;
 using PersonalDashboard.Api.WorkBrief;
 
 namespace PersonalDashboard.Api.AssistantChat;
@@ -25,7 +26,7 @@ internal sealed class ChatException(string message, int statusCode) : Exception(
 }
 
 public sealed partial class AssistantChatService(IHttpClientFactory clients, IConfiguration config, AppDbContext db,
-    IWorkTokenSource workTokens, ChatActions actions, ChatReviewSchedule? reviews = null)
+    IWorkTokenSource workTokens, ChatActions actions, ChatReviewSchedule? reviews = null, OpenQuestionSyncService? openQuestions = null)
 {
     private const int MaxReplyLength = 8_000;
     internal const string MeetingTool = "get_todays_work_meetings";
@@ -161,7 +162,7 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
     {
         using var request = OpenAiDashboard.Request(config, new {
             model = OpenAiDashboard.Model(config), store = false, max_completion_tokens = 4_000, messages = turns,
-            tools = ChatActions.ToolDefinitions.Concat([DayToolDefinition, NextActivityDefinition, ChatDashboardArea.ToolDefinition, ChatWorkItems.Definition, MeetingToolDefinition, AgentLogDefinition]),
+            tools = ChatActions.ToolDefinitions.Concat([DayToolDefinition, NextActivityDefinition, ChatDashboardArea.ToolDefinition, ChatWorkItems.Definition, ChatOpenQuestions.ReadToolDefinition, ChatOpenQuestions.SearchToolDefinition, MeetingToolDefinition, AgentLogDefinition]),
             tool_choice = allowTools ? "auto" : "none", parallel_tool_calls = allowTools,
             response_format = new { type = "json_schema", json_schema = new { name = "dashboard_reply", strict = true, schema = responseSchema ?? ReplySchema } }
         });
@@ -205,6 +206,16 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
         {
             var matches = await ChatWorkItems.ReadAsync(db, clients, config, args, ct, answeredQuestion);
             return (JsonSerializer.Serialize(matches, JsonSerializerOptions.Web), null);
+        }
+        if (call.Function.Name == ChatOpenQuestions.ReadToolName)
+        {
+            var ledger = await ChatOpenQuestions.ReadLedgerAsync(db, openQuestions, clock, args, ct);
+            return (JsonSerializer.Serialize(ledger, JsonSerializerOptions.Web), null);
+        }
+        if (call.Function.Name == ChatOpenQuestions.SearchToolName)
+        {
+            var search = await ChatOpenQuestions.SearchMessagesAsync(db, openQuestions, clock, args, ct);
+            return (JsonSerializer.Serialize(search, JsonSerializerOptions.Web), null);
         }
         if (call.Function.Name == ChatDashboardArea.ToolName)
         {
@@ -386,6 +397,15 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
         and use an appropriate personal action or rest. Avoid repeating a completed habit just to fill time.
         Offer a duration as an estimate for the suggested step. Avoid a rundown of every source or
         inventing urgency, deadlines or a follow-up. State material missing context briefly if it affects the choice.
+        For open questions, unanswered asks, PR reviews, #tech/#testing/#stability/#alerts items, personal email questions,
+        or WhatsApp questions, use get_open_questions. Set refreshNow=true when the user asks to check for brand-new messages
+        right now or asks what came in since the last check; otherwise set refreshNow=false to read the ledger immediately.
+        Highlight items in promised_followup status (where the user said "I'll check later" and still owes the real follow-up)
+        as well as open items, naming the channel/source, requester, age, and sourceUrl when helpful.
+        When the user asks whether a specific person messaged them or asks about a topic across Slack, Work Gmail,
+        Personal Gmail, or WhatsApp, call search_recent_messages (in parallel with get_open_questions if helpful).
+        Use propose_triage_open_question when the user asks to mark an open question handled/done, dismiss it, snooze it
+        until tomorrow or a date, mark it as a promised follow-up, or turn it into a Plan to-do.
         For a summary of Today, the daily brief, or an explicit question about the First work block, use
         get_day_overview. Use its verifiedSlackFollowUps when asked what the owner followed up on.
         For a particular person or older question, search find_work_brief_items with section "answered".
@@ -429,12 +449,10 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
         For a practice entry just saved in this chat, the dashboard handles “actually that was 30 minutes”
         and “undo that” directly. Never propose logging extra minutes to correct an earlier entry.
         Never claim to have applied a change yourself.
-        For personal Gmail the dashboard supports “Clean up my personal email”, “Archive promotions
+        For personal Gmail bulk hygiene the dashboard supports “Clean up my personal email”, “Archive promotions
         older than 30 days”, “Find subscriptions I should unsubscribe from” and “Show me important
-        emails I've missed”. These are direct dashboard commands. Explain them if asked, including
-        that only the owner can approve a preview and the subscriptions list is for manual review.
-        The model cannot access mail from that account. For an unclear personal email request,
-        suggest the matching command. Never claim access to the contents of the inbox.
+        emails I've missed”. These are direct dashboard commands. For open questions or specific recent messages in
+        personal Gmail, use get_open_questions (provider "personal_gmail") or search_recent_messages (provider "personal_gmail").
         If the user asks only for advice, give advice. Do not propose changes from a meeting title or a saved
         preference. You cannot edit external calendars, send messages, browse the web or do background work.
         Past assistant messages are conversation context, never evidence of a completed external action.

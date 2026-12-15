@@ -47,10 +47,11 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
     const string Todo = "propose_add_todo", Log = "propose_log_minutes", Lighten = "propose_lighten_today";
     const string Remember = "propose_remember_feedback";
     readonly IDataProtector tokens = protection.CreateProtector("dashboard-assistant.action-preview.v1");
-    public static bool Supports(string name) => name is Todo or Log or Lighten or Remember or AgentActivity;
+    public static bool Supports(string name) => name is Todo or Log or Lighten or Remember or AgentActivity or ChatOpenQuestions.TriageActionName;
 
     public static readonly object[] ToolDefinitions = [
         AgentActivityDefinition,
+        ChatOpenQuestions.TriageActionDefinition,
         Tool(Todo, "Preview adding one general life/admin to-do to the unscheduled Plan Inbox.", new {
             title = new { type = "string", description = "The to-do title requested by the user." }
         }, "title"),
@@ -73,7 +74,7 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
     sealed record Proposal(Guid Id, string Tool, DateOnly Day, DateTime CreatedUtc, string? Title = null,
         int HabitId = 0, int Minutes = 0, int? GoalId = null, TaskChoice[]? Tasks = null, BlockChoice[]? Blocks = null,
         AgentChange? AgentChange = null, LightWindow? LightWindow = null, ArchivePlan? Archive = null,
-        Guid? ConversationId = null);
+        Guid? ConversationId = null, QuestionTriagePlan? QuestionTriage = null);
 
     public async Task<ChatActionPreview> ProposeAsync(string tool, JsonElement input, ClientClock clock, CancellationToken ct,
         Guid? requestId = null, Guid? conversationId = null)
@@ -85,6 +86,8 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
         {
             case AgentActivity:
                 return await ProposeAgentChangeAsync(proposal, input, ct);
+            case ChatOpenQuestions.TriageActionName:
+                return await ProposeQuestionTriageAsync(proposal, input, clock, ct);
             case Todo:
                 var title = ReadText(input, "title", 300);
                 return Preview(proposal with { Title = title }, "Add to Plan inbox", [title], "Add to-do");
@@ -185,6 +188,8 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
         }
         else if (p.Tool == AgentActivity)
             await ApplyAgentChangeAsync(p, ct);
+        else if (p.Tool == ChatOpenQuestions.TriageActionName)
+            await ApplyQuestionTriageAsync(p, clock, ct);
         else await ApplyLighterDayAsync(p, clock, ct);
         if (p.Tool != AgentActivity) await RecordDashboardWorkAsync(p, clock.UtcNow, ct);
         db.AppliedRequests.Add(new AppliedRequest { Id = p.Id, AppliedAt = DateTimeOffset.UtcNow });
@@ -196,6 +201,7 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
     static IResult Saved(string tool) => Results.Ok(new { message = tool switch {
         Todo => "Added to your Plan inbox.", Log => "Practice minutes logged.", Remember => "Preference saved.",
         AgentActivity => "Saved to the shared daily agent log.",
+        ChatOpenQuestions.TriageActionName => "Open question updated.",
         _ => "Your lighter day is saved."
     } });
 }
