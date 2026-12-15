@@ -229,11 +229,11 @@ public static partial class ApiEndpoints
             if (pw is null) return Results.Json(new { error = "stored credentials can't be read — reconnect Garmin" }, statusCode: StatusCodes.Status400BadRequest);
 
             var days = Math.Clamp(body?.Days ?? 14, 1, 365);
-            var (ok, err, samples, workouts) = await GarminSyncService.PullBundleAsync(http, cfg, email, pw, days, null);
+            var clock = ClientClock.From(req);
+            var (ok, err, samples, workouts) = await GarminSyncService.PullBundleAsync(http, cfg, email, pw, days, clock.Today.ToString("yyyy-MM-dd"));
             if (!ok) return Results.Json(new { error = err }, statusCode: StatusCodes.Status502BadGateway);
 
             var written = await GarminSyncService.UpsertAsync(db, samples!);
-            var clock = ClientClock.From(req);
             var workoutsWritten = await GarminSyncService.UpsertWorkoutsAsync(db, workouts, clock.Today, await WorkoutStore.UserDayAsync(db, clock.OffsetMinutes));
             return Results.Ok(new { written, workoutsWritten, days });
         });

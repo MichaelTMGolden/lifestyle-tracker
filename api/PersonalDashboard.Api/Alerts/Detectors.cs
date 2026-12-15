@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.Domain;
+using PersonalDashboard.Api.Endpoints;
 using PersonalDashboard.Api.Goals;
 
 namespace PersonalDashboard.Api.Alerts;
@@ -120,9 +121,15 @@ public class StreakBreakDetector : IAlertDetector
             return Array.Empty<Alert>();
 
         var alerts = new List<Alert>();
-        var habits = await ctx.Db.Habits.Where(h => !h.Archived)
-            .Select(h => new { h.Id, h.Name, h.TracksTime, h.Cadence, Dates = h.Logs.Where(l => l.Completed).Select(l => l.Date).ToList() })
+        var season = await Seasons.CurrentAsync(ctx.Db, ctx.Today);
+        var since = ctx.Today.AddDays(-400);
+        var allHabits = await ctx.Db.Habits.AsNoTracking().Where(h => !h.Archived)
+            .Select(h => new { h.Id, h.Name, h.TracksTime, h.Cadence, Dates = h.Logs.Where(l => l.Completed && l.Date >= since).Select(l => l.Date).ToList() })
             .ToListAsync(ct);
+        var focusSet = season is { HabitIds.Count: > 0 } && allHabits.Any(h => season.HabitIds.Contains(h.Id))
+            ? season.HabitIds.ToHashSet()
+            : null;
+        var habits = focusSet is null ? allHabits : allHabits.Where(h => focusSet.Contains(h.Id)).ToList();
 
         foreach (var h in habits)
         {
@@ -179,11 +186,18 @@ public class GoalOffPaceDetector : IAlertDetector
         if (await ctx.Db.LightDays.AsNoTracking().AnyAsync(d => d.Date == ctx.Today, ct))
             return Array.Empty<Alert>();
 
+        var season = await Seasons.CurrentAsync(ctx.Db, ctx.Today);
+        var activeHabitIds = await ctx.Db.Habits.AsNoTracking().Where(h => !h.Archived).Select(h => h.Id).ToListAsync(ct);
+        var focusSet = season is { HabitIds.Count: > 0 } && activeHabitIds.Any(id => season.HabitIds.Contains(id))
+            ? season.HabitIds.ToHashSet()
+            : null;
+
         var pacings = await GoalPacingService.ComputeAsync(ctx.Db, ctx.Today);
         var alerts = new List<Alert>();
         foreach (var g in pacings)
         {
             if (g.Archived || g.TargetDate is null || g.State == "complete") continue;
+            if (focusSet is not null && g.Sources.Count > 0 && !g.Sources.Any(s => focusSet.Contains(s.HabitId))) continue;
             if (g.AccumulatedMinutes == 0) continue;            // untouched — don't nag
             // PaceGapDays: + = behind, − = ahead of the straight-line plan. Same measure as
             // the card's pill, so the alert and the goal card never contradict each other.

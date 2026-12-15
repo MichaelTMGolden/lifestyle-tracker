@@ -79,7 +79,7 @@ public static partial class ApiEndpoints
                     sourceName = m.DataSource!.Name, sourceKind = m.DataSource.Kind,
                     isDerived = m.DataSource.Name.Contains("(sample)") ||
                         (m.DataSource.Name.Contains("(imported)") &&
-                         (m.MetricKey == "sleep_score" || m.MetricKey == "stress_avg" || m.MetricKey == "resting_hr")) })
+                         (m.MetricKey == "sleep_score" || m.MetricKey == "stress_avg" || m.MetricKey == "resting_hr" || m.MetricKey == "hrv")) })
                 .ToListAsync();
             return Results.Ok(data);
         });
@@ -93,13 +93,20 @@ public static partial class ApiEndpoints
             if (source.Id == 0) { db.DataSources.Add(source); await db.SaveChangesAsync(); }
 
             var clock = ClientClock.From(req);
-            var dayStart = clock.TodayStartUtc;
-            var when = dayStart.AddHours(7);
+            // Anchor at 12:00 UTC on the user's local calendar date (matching Garmin daily snapshots)
+            // so DailyMetricAggregation never shifts weight to yesterday when travelling east of UTC+7.
+            var utcDayStart = new DateTimeOffset(clock.Today.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+            var utcDayEnd = utcDayStart.AddDays(1);
+            var when = utcDayStart.AddHours(12);
+            var minStart = clock.TodayStartUtc < utcDayStart ? clock.TodayStartUtc : utcDayStart;
+            var maxEnd = clock.TodayEndUtc > utcDayEnd ? clock.TodayEndUtc : utcDayEnd;
             // Replace any existing manual weight for today so re-entry overwrites.
-            await db.MetricSamples
-                .Where(m => m.MetricKey == "weight_kg" && m.DataSourceId == source.Id
-                    && m.RecordedAt >= dayStart && m.RecordedAt < clock.TodayEndUtc)
-                .ExecuteDeleteAsync();
+            var existingQuery = db.MetricSamples.Where(m => m.MetricKey == "weight_kg" && m.DataSourceId == source.Id
+                && m.RecordedAt >= minStart && m.RecordedAt < maxEnd
+                && ((m.RecordedAt >= utcDayStart && m.RecordedAt < utcDayEnd)
+                    || (m.RecordedAt >= clock.TodayStartUtc && m.RecordedAt < clock.TodayEndUtc)));
+            if (db.Database.IsNpgsql()) await existingQuery.ExecuteDeleteAsync();
+            else db.MetricSamples.RemoveRange(await existingQuery.ToListAsync());
             db.MetricSamples.Add(new MetricSample
             {
                 DataSourceId = source.Id, MetricKey = "weight_kg",

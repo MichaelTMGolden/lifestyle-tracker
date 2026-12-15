@@ -68,8 +68,16 @@ export function WorkFeedbackSheet({ context, onChange, onClose }: { context: Fee
       <form className="wb-form" onSubmit={save}>
         <label className="wb-field">What should change?
           <textarea ref={inputRef} value={draft.text} onChange={e => setDraft({ ...draft, text: e.target.value })} rows={3}
-            maxLength={500} required disabled={busy} aria-describedby="feedback-audience" /></label>
-        <p id="feedback-audience" className="wb-hint">{audience.label}</p>
+            maxLength={500} required disabled={busy} /></label>
+        <label className="wb-field">Apply feedback to
+          <select value={audience.label} disabled={busy} onChange={e => {
+            const next = choices.find(choice => choice.label === e.target.value)
+            if (next) setDraft({ ...draft, target: next.target, scope: next.scope,
+              itemKey: next.target === 'item' ? itemKey ?? null : null })
+          }}>
+            {choices.map(choice => <option key={choice.label}>{choice.label}</option>)}
+          </select>
+        </label>
         <div className="wb-actions">
           <Button type="submit" variant="primary" disabled={!draft.text.trim() || busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save feedback'}</Button>
           {editing && <Button variant="quiet" disabled={busy} onClick={() => edit(null)}>Cancel edit</Button>}
@@ -77,17 +85,8 @@ export function WorkFeedbackSheet({ context, onChange, onClose }: { context: Fee
       </form>
       <div>
         <Button size="sm" variant="quiet" aria-expanded={manage} aria-controls="feedback-management"
-          onClick={() => setManage(open => !open)}>Saved feedback and settings</Button>
+          onClick={() => setManage(open => !open)}>Saved feedback</Button>
         {manage && <div className="wb-saved" id="feedback-management">
-          <label className="wb-field">Apply feedback to
-            <select value={audience.label} disabled={busy} onChange={e => {
-              const next = choices.find(choice => choice.label === e.target.value)
-              if (next) setDraft({ ...draft, target: next.target, scope: next.scope,
-                itemKey: next.target === 'item' ? itemKey ?? null : null })
-            }}>
-              {choices.map(choice => <option key={choice.label}>{choice.label}</option>)}
-            </select>
-          </label>
           <strong>Saved feedback</strong>
           {notes.isPending ? <p className="wb-hint" role="status">Loading feedback…</p> :
             notes.isError ? <><p className="wb-error" role="alert">{notes.error.message}</p><Button size="sm" onClick={() => void notes.refetch()}>Retry</Button></> :

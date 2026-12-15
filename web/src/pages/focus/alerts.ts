@@ -66,10 +66,11 @@ export function chime() {
 }
 
 /** Vibrate (Android) and, if the page is hidden and notifications are allowed, notify. */
-export function sessionDone(name: string, minutes: number) {
+export function sessionDone(name: string, minutes: number, habitId?: number) {
   try { navigator.vibrate?.([200, 100, 200, 100, 400]) } catch { /* unsupported */ }
   if (document.visibilityState === 'visible' || !('Notification' in window) || Notification.permission !== 'granted') return
   void navigator.serviceWorker?.ready.then(reg => reg.showNotification(`${name}: ${minutes} min done`, {
     body: 'Stop and log it, or keep going.', tag: 'focus-session', icon: '/icon-192.png',
+    data: { url: habitId != null ? `/focus/${habitId}` : '/focus' },
   })).catch(() => { /* no worker */ })
 }

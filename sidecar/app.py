@@ -5,6 +5,7 @@ on Render, or standalone) and is reachable only on localhost / behind a shared
 token. The .NET side owns the database; this just fetches and returns samples.
 """
 from __future__ import annotations
+import hmac
 import os
 
 from fastapi import FastAPI, Header, HTTPException
@@ -18,7 +19,7 @@ TOKEN = os.environ.get("SIDECAR_TOKEN")
 
 def _auth(token: str | None):
     # When SIDECAR_TOKEN is set, require it. (In-container the API passes it.)
-    if TOKEN and token != TOKEN:
+    if TOKEN and (not token or not hmac.compare_digest(token, TOKEN)):
         raise HTTPException(status_code=401, detail="bad sidecar token")
 
 

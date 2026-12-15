@@ -99,7 +99,10 @@ export default function HabitsPage() {
   }
 
   // TimerProvider shows the error banner.
-  const startTimer = (h: Habit) => { void start(h.id, h.name).catch(() => {}) }
+  const startTimer = (h: Habit) => {
+    const focused = skillGoals.find(g => g.habitId === h.id && g.placement === 'focus' && !g.doneOn)
+    void start(h.id, h.name, focused?.id).catch(() => {})
+  }
   const stopTimer = (h: Habit) => { void stop(h.id).catch(() => {}) }
 
   const celebrating = goals.find(g => g.state === 'complete' && !g.archived && !celebrated.includes(g.id)) ?? null

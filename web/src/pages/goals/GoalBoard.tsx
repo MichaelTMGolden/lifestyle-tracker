@@ -1,8 +1,10 @@
 import { useSearchParams, Link } from 'react-router-dom'
 import type { Habit } from '../../api'
 import { habitStyle } from '../../habitColor'
-import { skillGoalsApi, type GoalHorizon, type GoalPlacement, type SkillGoal } from '../../skillGoals'
+import { skillGoalsApi, stepCount, type GoalHorizon, type GoalPlacement, type SkillGoal } from '../../skillGoals'
 import { Button, Card, Icon, ListRow, Pill, Progress, SectionHead, Tabs } from '../../ui'
+import { haptic } from '../../ui/feedback'
+import { useToast } from '../../ui/hooks'
 import { useGoalAction } from './useGoalAction'
 import { TimeTargets } from '../habits/Goals'
 import GoalHabitLabel from './GoalHabitLabel'
@@ -14,7 +16,10 @@ const pageSize = 20
 
 function FocusCard({ goal, habit }: { goal: SkillGoal; habit?: Habit }) {
   const action = useGoalAction()
+  const toast = useToast()
   const canLog = goal.countTarget != null && goal.countValue < goal.countTarget
+  const { done: doneSteps, total: totalSteps } = stepCount(goal)
+  const nextStep = goal.steps.find(s => !s.doneOn)
   return <article className="sg-card goal-progress-card" style={habit && habitStyle(habit)} aria-label={goal.title}>
     <div className="sg-card__head"><div>
       <h3 className="sg-card__title"><Link to={goalUrl(goal.id)}>{goal.title}</Link></h3>
@@ -25,9 +30,24 @@ function FocusCard({ goal, habit }: { goal: SkillGoal; habit?: Habit }) {
       <div className="sg-card__line"><span>{countLabel(goal)}</span>{!canLog && <span className="sg-good">Target reached</span>}</div>
       <Progress value={goal.countValue} max={goal.countTarget} label={goal.title + ' progress'}/>
     </>}
+    {totalSteps > 0 && <>
+      <div className="sg-card__line"><span>{doneSteps} of {totalSteps} steps</span>{!nextStep && <span className="sg-good">All steps done</span>}</div>
+      <Progress value={doneSteps} max={totalSteps} label={`${goal.title}: ${doneSteps} of ${totalSteps} steps`} />
+      {nextStep && <label className="sg-step" style={{ marginTop: 4 }}>
+        <input type="checkbox" checked={false} disabled={action.isPending} onChange={() => {
+          haptic()
+          action.mutate(() => skillGoalsApi.editStep(goal.id, nextStep.id, { done: true }))
+        }} />
+        <span>Next: {nextStep.title}</span>
+      </label>}
+    </>}
     <div className="hb-sheet__row hb-sheet__row--wrap goal-actions">
-      <Button size="sm" icon={canLog ? 'plus' : 'check'} disabled={action.isPending}
-        onClick={() => action.mutate(() => canLog ? skillGoalsApi.setCount(goal.id, goal.countValue + 1, goal.countValue) : skillGoalsApi.setDone(goal.id, true))}>
+      <Button size="sm" variant={!canLog && nextStep ? 'ghost' : 'primary'} icon={canLog ? 'plus' : 'check'}
+        disabled={action.isPending || (!canLog && !!nextStep)}
+        onClick={() => action.mutate(
+          () => canLog ? skillGoalsApi.setCount(goal.id, goal.countValue + 1, goal.countValue) : skillGoalsApi.setDone(goal.id, true),
+          { onSuccess: saved => { if (!canLog && 'doneOn' in saved && saved.doneOn) toast.show({ message: `Goal complete · +${saved.rewardXp.toLocaleString()} XP` }) } },
+        )}>
         {canLog ? logUnit(goal.countUnit) : 'Mark complete'}
       </Button>
       {habit && <Link className="ui-btn ui-btn--quiet ui-btn--sm" to={'/focus/' + habit.id} aria-label={'Open Focus for ' + habit.name}><Icon name="play" size={16}/>Open Focus</Link>}

@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { api, type Habit } from '../../api'
+import { api, type Habit, type PractiseInstrument } from '../../api'
 import { newRequestId } from '../../offline/habitSync'
 import type { SkillGoal } from '../../skillGoals'
 import { useTimer } from '../../timer/useTimer'
@@ -82,6 +82,32 @@ export function FocusPractice({ habit, active, goal, goalId, snapshotTitle, runn
     {loadError != null && <p className="fx__error" role="alert">Couldn’t refresh goals. <Button size="sm" variant="quiet" onClick={retry}>Retry</Button></p>}
     {working ? <GoalCard key={working.id} compact habit={habit} goal={working} onReached={setReached} />
       : title ? <p className="fx__muted">{title}</p> : loaded && !loadError && !running && <Link className="fx__link" to="/goals">View goals</Link>}
+    <PractiseFocusCue habitId={habit.id} />
     {reached && <GoalReached reached={reached} onDone={() => setReached(null)} />}
   </section>
+}
+
+const AREA_LABELS: Record<string, string> = {
+  pitch_ear: 'Pitch & ear', breath_efficiency: 'Breath & support', range_register: 'Range', distortion_extreme: 'Grit & extreme vocals',
+  technique_speed: 'Technique & speed', fretboard_harmony: 'Fretboard & chords', ear_fluency: 'Ear', rhythm_groove: 'Rhythm & timing',
+}
+
+function PractiseFocusCue({ habitId }: { habitId: number }) {
+  const status = useQuery({ queryKey: ['practise-hub-status'], queryFn: api.practiseHubStatus })
+  const instrument: PractiseInstrument | null = status.data?.habits?.voice === habitId ? 'voice'
+    : status.data?.habits?.guitar === habitId ? 'guitar' : null
+  const progress = useQuery({
+    queryKey: ['practise-progress', instrument],
+    queryFn: () => api.practiseProgress(instrument!),
+    enabled: instrument != null,
+  })
+  const p = progress.data
+  if (!p?.hasData) return null
+  const quiet = p.quietAreas.map(a => AREA_LABELS[a] ?? a.replace(/_/g, ' '))
+  const best = p.recentBests[0]
+  if (!quiet.length && !best) return null
+  return <p className="fx__muted" style={{ marginTop: 8 }}>
+    {quiet.length > 0 && <>Quiet lately: <b>{quiet.slice(0, 2).join(', ')}</b>{best ? ' · ' : ''}</>}
+    {best && <>Recent PB: <b>{best.name} {best.display}</b></>}
+  </p>
 }

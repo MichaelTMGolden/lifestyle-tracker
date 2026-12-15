@@ -170,6 +170,8 @@ namespace PersonalDashboard.Api.Migrations
 
                     b.HasIndex("Status");
 
+                    b.HasIndex("Status", "ForDate");
+
                     b.ToTable("Alerts");
                 });
 
@@ -196,6 +198,8 @@ namespace PersonalDashboard.Api.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AppliedAt");
 
                     b.ToTable("AppliedRequests");
                 });
@@ -816,6 +820,8 @@ namespace PersonalDashboard.Api.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Date");
+
                     b.HasIndex("HabitId", "Date")
                         .IsUnique();
 
@@ -1006,6 +1012,8 @@ namespace PersonalDashboard.Api.Migrations
                         .IsUnique();
 
                     b.HasIndex("RecordedOn");
+
+                    b.HasIndex("Instrument", "RecordedAt");
 
                     b.ToTable("PractiseSessions");
                 });
@@ -1618,6 +1626,9 @@ namespace PersonalDashboard.Api.Migrations
                         .HasColumnType("text");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CompletedAt")
+                        .HasFilter("\"CompletedAt\" IS NULL");
 
                     b.HasIndex("DueAt");
 

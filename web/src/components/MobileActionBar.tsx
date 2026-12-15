@@ -1,24 +1,20 @@
-import { useState } from 'react'
 import { useTimer } from '../timer/useTimer'
 import { useIsMobile } from '../hooks'
 import { fmtElapsed } from '../lib'
-import { QuickLogSheet } from './QuickLog'
 import '../dailyPlanning.css'
 
 /**
- * Mobile-only sticky utility bar: Quick log (habit time, ticks, timers or a
+ * Mobile & tablet sticky utility bar: Quick log (habit time, ticks, timers or a
  * to-do from one box) and a pill per running timer (glance + stop from anywhere).
  */
-export function MobileActionBar() {
-  const isMobile = useIsMobile()
+export function MobileActionBar({ onQuickLog }: { onQuickLog: () => void }) {
+  const isMobile = useIsMobile(1023)
   const { timers, elapsedMs, stop } = useTimer()
-  const [open, setOpen] = useState(false)
   if (!isMobile) return null
 
-  return <>
-    <QuickLogSheet open={open} onClose={() => setOpen(false)} />
+  return (
     <div className="action-bar">
-      <button className="ab-add" onClick={() => setOpen(true)} aria-label="Quick log" aria-haspopup="dialog">
+      <button className="ab-add" onClick={onQuickLog} aria-label="Quick log" aria-haspopup="dialog">
         <span className="ab-plus" aria-hidden>＋</span> Quick log
       </button>
       {timers.length > 0 && (
@@ -35,5 +31,5 @@ export function MobileActionBar() {
         </div>
       )}
     </div>
-  </>
+  )
 }

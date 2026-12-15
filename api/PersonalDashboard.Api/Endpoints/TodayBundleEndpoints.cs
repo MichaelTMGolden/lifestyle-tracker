@@ -31,7 +31,7 @@ public static class TodayBundleEndpoints
         var schedule = await ApiEndpoints.ScheduleTodayAsync(db, clock);
         var habits = await ApiEndpoints.HabitRowsAsync(db, clock.Today);
         var heatmap = await ApiEndpoints.HabitHeatmapAsync(db, clock.Today, 30);
-        var todos = await ApiEndpoints.TodosAsync(db);
+        var todos = await ApiEndpoints.TodosAsync(db, completedSince: clock.TodayStartUtc);
         var dailyTodos = await ApiEndpoints.DailyTodosAsync(db, clock.Today);
         var pending = await DailyPlanningEndpoints.PendingAsync(db, clock.Today);
         var lightDayMode = await LightDayPlan.ReadModeAsync(db, clock.Today, req.HttpContext.RequestAborted);

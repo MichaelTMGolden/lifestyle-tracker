@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useOutletContext } from 'react-router-dom'
 import { Button, Card, Icon } from '../ui'
-import { workBriefApi, workResultKey } from '../workBrief'
+import { workBriefApi, workResultKey, type FeedbackContext } from '../workBrief'
 import { briefTimestamp, dublinDay, dublinTime } from './work/briefDates'
 import { BriefSyncDetails } from './work/BriefSyncDetails'
 import { PersonalBriefSection } from './work/PersonalBriefSection'
@@ -18,7 +18,7 @@ const longDate = new Intl.DateTimeFormat('en-IE', {
 })
 
 export default function BriefPage() {
-  const { feedbackRevision } = useOutletContext<{ feedbackRevision: number }>()
+  const { feedbackRevision, openFeedback } = useOutletContext<{ feedbackRevision: number; openFeedback?: (context?: FeedbackContext) => void }>()
   const [appliedFeedback, setAppliedFeedback] = useState(feedbackRevision)
   const brief = useWorkBrief()
   const review = useWeeklyChatReview('summary')
@@ -45,8 +45,11 @@ export default function BriefPage() {
     <header className="wb-heading">
       <div>
         <Link to="/"><Icon name="today" size={17}/> Today</Link>
-        <button type="button" disabled={!!ticking || refresh.isPending} onClick={() => refresh.mutate()}
-          aria-label="Refresh brief"><Icon name="refresh" size={16}/> {refresh.isPending ? 'Refreshing…' : 'Refresh'}</button>
+        <div style={{ display: 'inline-flex', gap: 12, alignItems: 'center' }}>
+          {openFeedback && <button type="button" onClick={() => openFeedback()} aria-label="Give feedback on brief"><Icon name="feedback" size={16}/> Feedback</button>}
+          <button type="button" disabled={!!ticking || refresh.isPending} onClick={() => refresh.mutate()}
+            aria-label="Refresh brief"><Icon name="refresh" size={16}/> {refresh.isPending ? 'Refreshing…' : 'Refresh'}</button>
+        </div>
       </div>
       <h1>Daily brief</h1>
       <p>{day !== today && 'Last saved · '}<time dateTime={day}>{longDate.format(new Date(day + 'T12:00:00Z'))}</time>

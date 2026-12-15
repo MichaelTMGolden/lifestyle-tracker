@@ -152,6 +152,16 @@ internal sealed class DayPlanService(AppDbContext db, IHttpClientFactory clients
                 var adjusted = DayPlan.Adjust(saved, view, action, now);
                 if (adjusted == null) return null;
                 saved = adjusted;
+                if (action.Action == "usual")
+                {
+                    var lightRow = await db.LightDays.FindAsync([clock.Today], ct);
+                    if (lightRow != null)
+                    {
+                        db.LightDays.Remove(lightRow);
+                        await db.SaveChangesAsync(ct);
+                    }
+                    input = input with { LightDayMode = null };
+                }
                 message = action.Action switch
                 {
                     "defer" => "Snoozed for today. Restore it in Plan.",

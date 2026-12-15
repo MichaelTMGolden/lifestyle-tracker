@@ -31,7 +31,7 @@ export function SessionWatcher() {
       if (wasFired(k)) continue
       markFired(k)
       if (over > LATE_MS) continue
-      chime(); sessionDone(t.habitName, target.minutes)
+      chime(); sessionDone(t.habitName, target.minutes, t.habitId)
     }
   })
   return null

@@ -34,9 +34,20 @@ public static class GoalPacingService
         var weekAgo = today.AddDays(-7);
 
         var goals = await db.Goals
-            .Include(g => g.Sources).ThenInclude(s => s.Habit).ThenInclude(h => h!.Logs)
+            .Include(g => g.Sources).ThenInclude(s => s.Habit)
             .OrderByDescending(g => g.TargetMinutes)
             .ToListAsync();
+
+        var feederHabitIds = goals.SelectMany(g => g.Sources).Select(s => s.HabitId).Distinct().ToList();
+        var logRows = feederHabitIds.Count == 0
+            ? []
+            : await db.HabitLogs.AsNoTracking()
+                .Where(l => feederHabitIds.Contains(l.HabitId) && l.Minutes > 0)
+                .Select(l => new { l.HabitId, l.Date, l.Minutes })
+                .ToListAsync();
+        var logsByHabit = logRows
+            .GroupBy(l => l.HabitId)
+            .ToDictionary(grp => grp.Key, grp => grp.Select(x => (x.Date, x.Minutes)).ToList());
 
         var result = new List<GoalPacing>();
         var newlyCompleted = false;
@@ -50,9 +61,12 @@ public static class GoalPacingService
             var countFrom = g.CountAllTime ? DateOnly.MinValue : start;
             var feeders = g.Sources.Where(s => s.Habit is not null).ToList();
             var sources = feeders
-                .Select(s => new GoalSourceDto(
-                    s.HabitId, s.Habit!.Name,
-                    s.Habit!.Logs.Where(l => l.Date >= countFrom).Sum(l => l.Minutes)))
+                .Select(s =>
+                {
+                    var hLogs = logsByHabit.GetValueOrDefault(s.HabitId);
+                    var mins = hLogs is null ? 0 : hLogs.Where(l => l.Date >= countFrom).Sum(l => l.Minutes);
+                    return new GoalSourceDto(s.HabitId, s.Habit!.Name, mins);
+                })
                 .OrderByDescending(s => s.Minutes)
                 .ToList();
 
@@ -60,8 +74,10 @@ public static class GoalPacingService
             var remaining = Math.Max(0, g.TargetMinutes - accumulated);
             var progress = g.TargetMinutes > 0 ? Math.Min(1.0, accumulated / (double)g.TargetMinutes) : 0;
 
-            var logs = feeders.SelectMany(s => s.Habit!.Logs)
-                .Where(l => l.Date >= countFrom).ToList();
+            var logs = feeders
+                .SelectMany(s => logsByHabit.GetValueOrDefault(s.HabitId) ?? [])
+                .Where(l => l.Date >= countFrom)
+                .ToList();
             var weekly = logs.Where(l => l.Date >= weekAgo).Sum(l => l.Minutes);
             var dailyRate = logs.Where(l => l.Date >= since28).Sum(l => l.Minutes) / 28.0;
 

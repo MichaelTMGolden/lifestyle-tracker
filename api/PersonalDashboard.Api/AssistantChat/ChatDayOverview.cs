@@ -123,9 +123,28 @@ internal static class ChatDayOverview
             }).ToArray() };
 
         var lightDayMode = await LightDayPlan.ReadModeAsync(db, day, ct);
+        var rawChains = await db.Challenges.AsNoTracking()
+            .Where(c => !c.Archived && !c.Completed && c.Mode == Domain.ChallengeMode.Daily)
+            .Include(c => c.Entries)
+            .OrderBy(c => c.Id)
+            .Take(16)
+            .ToListAsync(ct);
+        var activeChains = rawChains
+            .Select(c => new { Challenge = c, Progress = Challenges.ChallengeProgress.Compute(c, day) })
+            .Where(x => !x.Progress.IsComplete)
+            .Select(x => new
+            {
+                name = Clip(x.Challenge.Name, 80),
+                kind = Challenges.ChallengeProgress.NormalizeKind(x.Challenge.Kind),
+                x.Progress.CurrentStreak,
+                x.Challenge.Target,
+                loggedToday = x.Challenge.Entries.Any(e => e.Date == day && !e.IsSlip),
+                slippedToday = x.Challenge.Entries.Any(e => e.Date == day && e.IsSlip),
+            })
+            .ToArray();
         var overview = new { dashboardDate = day, lightDayMode, localTime = TimeOnly.FromDateTime(clock.LocalNow),
             utcOffsetMinutes = -clock.OffsetMinutes, readAt = clock.UtcNow, workBrief, habitsToday, routine,
-            openTodos, checklist, pendingCarryForward, focusedGoals, personalCalendar, truncatedSections, ghostPractice };
+            openTodos, checklist, pendingCarryForward, focusedGoals, activeChains, personalCalendar, truncatedSections, ghostPractice };
         if (readWorkDay == null) return overview;
 
         var liveMeetings = await ChatPlanningWindow.ReadWorkAsync(clock, readWorkDay, ct);

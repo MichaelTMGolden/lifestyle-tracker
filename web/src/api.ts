@@ -769,8 +769,8 @@ export const api = {
   importGarmin: async (files: File[]) => {
     const fd = new FormData()
     files.forEach((f) => fd.append('files', f))
-    const res = await fetch('/api/connections/garmin/import', { method: 'POST', headers: tzHeaders(), body: fd })
-    if (!res.ok) throw new Error(`import -> ${res.status}`)
+    const res = await fetch('/api/connections/garmin/import', { method: 'POST', headers: tzHeaders(), credentials: 'include', body: fd })
+    if (!res.ok) throw await errorFrom(res)
     return res.json() as Promise<{ ok: boolean; filesSaved: number; records: number; message: string }>
   },
 

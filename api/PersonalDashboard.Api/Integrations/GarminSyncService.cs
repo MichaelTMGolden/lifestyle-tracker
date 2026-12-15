@@ -125,10 +125,10 @@ public static class GarminSyncService
         var pw = SecretCrypto.Decrypt(pwEnc);
         if (pw is null) return (false, "stored credentials can't be decrypted", 0);
 
-        var (ok, err, samples, workouts) = await PullBundleAsync(http, cfg, email, pw, days, null);
+        var clock = await Push.DeviceClock.CurrentAsync(db, DateTime.UtcNow);
+        var (ok, err, samples, workouts) = await PullBundleAsync(http, cfg, email, pw, days, clock.Today.ToString("yyyy-MM-dd"));
         if (!ok) return (false, err, 0);
         var written = await UpsertAsync(db, samples!);
-        var clock = await Push.DeviceClock.CurrentAsync(db, DateTime.UtcNow);
         var dayOf = await WorkoutStore.UserDayAsync(db, clock.OffsetMinutes);
         await UpsertWorkoutsAsync(db, workouts, clock.Today, dayOf);
         return (true, null, written);

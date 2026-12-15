@@ -7,6 +7,7 @@ import { useTimer } from '../timer/useTimer'
 import { oweDetailKey, workBriefApi, workFeedbackKey, workResultKey, type BriefItem } from '../workBrief'
 import { Button, Icon, Sheet } from '../ui'
 import { workCitations } from './workCitations'
+import type { FeedbackContext } from '../workBrief'
 import { OweItemContext, SuggestedPromise } from './OweItemContext'
 import { acceptsSuggestedPromise, trackedSuggestion } from './promiseSuggestion'
 import { FocusGoalContext } from './FocusGoalContext'
@@ -36,8 +37,9 @@ export function AssistantLauncher({ onOpen }: { onOpen: () => void }) {
   </button>
 }
 
-export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedbackSaved }: {
+export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedbackSaved, onOpenFeedback }: {
   open: boolean; oweItemKey?: string; goalHabitId?: number; onClose: () => void; onFeedbackSaved: () => void
+  onOpenFeedback?: (context: FeedbackContext) => void
 }) {
   const queryClient = useQueryClient()
   const { notifyChange } = useTimer()
@@ -215,7 +217,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
       <Link to="/settings/chat-audit" onClick={onClose}>Chat audit</Link>
     </div>
     <div ref={log} className="assistant-log" role="log" aria-label="Conversation">
-      {oweItemKey && <OweItemContext itemKey={oweItemKey} detail={detail} />}
+      {oweItemKey && <OweItemContext itemKey={oweItemKey} detail={detail} onOpenFeedback={onOpenFeedback} />}
       {goalHabitId != null && <FocusGoalContext details={goalDetail} chatBusy={!!pending || savingAction} />}
       {!oweItemKey && !goalHabitId && ready && !history.length && !pending && <p className="assistant-intro">
         Ask what’s next, lighten your day or track a link. Log time with “Add 15 to guitar”, then say “Actually, that was 10 minutes” or “Undo that”.

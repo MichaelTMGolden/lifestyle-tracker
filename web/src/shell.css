@@ -51,27 +51,15 @@
 @media (max-width: 1023px) {
   .desktop-sidebar { display: none; }
   .shell-content { margin-left: 0; }
-  /* Installed on iOS the status bar is translucent, so pages start below it. */
-  .shell-content > main { padding: calc(24px + env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) calc(var(--rite-tabbar) + 32px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left)); }
+  /* Installed on iOS the status bar is translucent, so pages start below it, with room for the sticky action bar above the tab bar. */
+  .shell-content > main { padding: calc(20px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(var(--rite-tabbar) + 96px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
   .dashboard-shell .skip-link { left: 12px; }
   .tab-bar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 55; height: calc(var(--rite-tabbar) + env(safe-area-inset-bottom)); padding: 6px max(12px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(12px, env(safe-area-inset-left)); background: var(--rite-bg); border-top: 1px solid var(--rite-hair); }
-  .ui-toasts { --ui-toast-offset: calc(var(--rite-tabbar) + 16px); }
-}
-@media (max-width: 768px) {
-  /* Room for the quick-add bar that sits on top of the tab bar. */
-  .shell-content > main { padding: calc(20px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(var(--rite-tabbar) + 96px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
   .ui-toasts { --ui-toast-offset: calc(var(--rite-tabbar) + 76px); }
-}
-
-/* Offline taps waiting to sync: a quiet strip above the tab bar (top on desktop). */
-.sync-note { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--rite-tabbar) + 72px + env(safe-area-inset-bottom)); z-index: 60; margin: 0; padding: 6px 14px; border-radius: var(--rite-pill); background: var(--rite-surface-3); border: 1px solid var(--rite-border-strong); color: var(--rite-text); font-size: 12px; white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; }
-@media (min-width: 1024px) { .sync-note { bottom: auto; top: 16px; } }
-.sidebar-quick { color: var(--rite-accent-light); margin-bottom: 6px; }
-/* Keep chat beside Quick log on the short Today and brief screens. */
-@media (max-width: 768px) {
-  body:has(.ct-page, .wb-section) .action-bar { padding-right: calc(68px + env(safe-area-inset-right)); }
-  body:has(.ct-page, .wb-section) .action-bar .ab-add { min-width: 100px; }
-  body:has(.ct-page, .wb-section) .action-bar + .assistant-launcher {
+  /* Dock Ghost beside Quick log across all mobile and tablet screens. */
+  .action-bar { padding-right: calc(68px + env(safe-area-inset-right)); }
+  .action-bar .ab-add { min-width: 100px; }
+  .action-bar + .assistant-launcher {
     bottom: calc(var(--rite-tabbar) + 8px + env(safe-area-inset-bottom));
     right: calc(12px + env(safe-area-inset-right));
     height: 44px;
@@ -79,3 +67,8 @@
     z-index: 51;
   }
 }
+
+/* Offline taps waiting to sync: a quiet strip above the action bar (top on desktop). */
+.sync-note { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--rite-tabbar) + 72px + env(safe-area-inset-bottom)); z-index: 60; margin: 0; padding: 6px 14px; border-radius: var(--rite-pill); background: var(--rite-surface-3); border: 1px solid var(--rite-border-strong); color: var(--rite-text); font-size: 12px; white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; }
+@media (min-width: 1024px) { .sync-note { bottom: auto; top: 16px; } }
+.sidebar-quick { color: var(--rite-accent-light); margin-bottom: 6px; }
