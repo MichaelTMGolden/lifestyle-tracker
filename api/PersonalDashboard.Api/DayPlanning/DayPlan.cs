@@ -28,7 +28,7 @@ internal sealed record SavedPlan(DateOnly Day)
 internal sealed record DayAction(string Action, DateOnly Day, string? Id = null);
 internal sealed record DayItem(string Id, string Kind, string SourceId, string Title, string Detail, int Minutes,
     string Reason, string When, bool Pinned, bool Urgent, bool Fits, bool TracksTime, int? GoalId, bool Ai,
-    bool CheckIn = false, DateOnly? PauseUntil = null, bool OutsideWork = false);
+    bool CheckIn = false, DateOnly? PauseUntil = null, bool OutsideWork = false, string? SourceUrl = null);
 internal sealed record DayView(DateOnly Day, DateTimeOffset? GeneratedAt, DateTimeOffset? LastAttempt, bool NeedsPlan,
     DayItem? Current, DayItem[] Later, DayItem[] Aside, PlanEvent[] Events,
     string? CalendarNotice, int Available, string? LightDayMode, bool Lighter, bool Short,
@@ -93,27 +93,33 @@ internal static class DayPlan
             var absent = !urgent && !pinned && (light || Snoozed(saved, c));
             var label = c.Starter ?? (c.Kind == "habit" ? "A habit in your current focus." :
                 c.Work ? "A follow-up in your daily brief." : "On your list for today.");
-            // Respect deliberate selections. Avoid routinely putting work ahead of personal time.
+            // Respect deliberate selections. During weekday work hours (08:00–18:00), unanswered or
+            // uninvestigated work open questions take priority ahead of personal creative/music habits;
+            // outside work hours and on weekends they step aside automatically.
             var outsideWork = c.Work && (clock.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday ||
                 clock.LocalNow.Hour is < 8 or >= 18);
+            bool activeWorkQuestion = !outsideWork && c.Work && c.WorkPriorityTier > 0;
             var checkIn = !urgent && !pinned && feedback is { DaysSkipped: >= 2 } && paused == null;
             var item = new DayItem(c.Id, c.Kind, c.SourceId, c.Title, c.Detail, minutes,
                 pick?.Reason ?? label, when, pinned, urgent, available >= minutes, c.TracksTime, c.GoalId, pick != null,
-                checkIn, paused, outsideWork && !pinned);
-            var priority = c.Id == saved.Selected ? 0 : urgent ? 1 : item.OutsideWork ? 7 :
-                c.Id == saved.KeepCurrent && saved.Pins.Length > 0 ? 2 : pinned ? 3 : pick != null ? 4 :
-                c.Kind == "backlog" ? 6 : 5;
-            return (item, absent, priority, slot: Part(part, clock.LocalNow.Hour),
+                checkIn, paused, outsideWork && !pinned, c.SourceUrl);
+            var priority = c.Id == saved.Selected ? 0 : urgent ? 1 : item.OutsideWork ? 8 :
+                c.Id == saved.KeepCurrent && saved.Pins.Length > 0 ? 2 : pinned ? 3 :
+                activeWorkQuestion ? 4 : pick != null ? 5 :
+                c.Kind == "backlog" ? 7 : 6;
+            return (item, absent, priority, workTier: c.WorkPriorityTier, slot: Part(part, clock.LocalNow.Hour),
                 rank: pick == null ? int.MaxValue : index, normal: c.Minutes);
-        }).OrderBy(x => x.priority).ThenBy(x => x.slot).ThenBy(x => x.rank).ToArray();
+        }).OrderBy(x => x.priority).ThenByDescending(x => x.workTier).ThenBy(x => x.slot).ThenBy(x => x.rank).ToArray();
 
         var open = ranked.Where(x => !x.absent).ToArray();
-        var eligible = open.Where(x => (!limited || x.item.Minutes <= 10) && x.priority < 7 &&
+        var eligible = open.Where(x => (!limited || x.item.Minutes <= 10) && x.priority < 8 &&
             (!light || x.item.Urgent || x.priority == 0));
         // Current means the next idea. Fits governs immediate starts only. Only an explicit
         // time limit changes the ranking to favour a naturally short option.
-        var current = eligible.OrderBy(x => limited ? Math.Min(x.priority, 4) : x.priority)
-            .ThenBy(x => limited && x.normal > 10).Select(x => x.item).FirstOrDefault();
+        var current = eligible.OrderBy(x => limited ? Math.Min(x.priority, 5) : x.priority)
+            .ThenBy(x => limited && x.normal > 10)
+            .ThenByDescending(x => x.workTier)
+            .Select(x => x.item).FirstOrDefault();
         var canRank = input.Candidates.Any(c => !Snoozed(saved, c));
         return new(clock.Today, saved.GeneratedAt, saved.LastAttempt, !input.AwaitingBrief && NeedsPlan(saved, clock) && canRank,
             current, open.Where(x => x.item != current).Select(x => x.item).ToArray(),

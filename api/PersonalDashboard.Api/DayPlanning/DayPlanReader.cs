@@ -30,6 +30,7 @@ internal static partial class DayPlanReader
         await AddTasksAsync(db, day, candidates, claims, ct);
         var completed = await AddHabitsAsync(db, day, timers.Select(t => t.HabitId).ToHashSet(), candidates, claims, ct);
         if (brief != null) AddWork(brief, dublinDay, candidates, claims);
+        await AddOpenQuestionsAsync(db, candidates, claims, ct);
         await AddBacklogAsync(db, clock, candidates, claims, saved, ct);
         var context = completed.Count == 0 ? null : "Already logged today: " + string.Join(", ", completed.Take(12));
         return new(candidates, events, mode, notice, context, timers.Count == 0 ? null : Clip(timers[0].Name),
@@ -211,6 +212,72 @@ internal static partial class DayPlanReader
                      !DirectWorkActions.IsExcludedTask(p.Title, "")).Take(4))
             candidates.Add(new($"promise-{p.Id}", "promise", p.Id, Clip(p.Title), "Open promise", 15,
                 Work: true, Evidence: $"Promised {p.CreatedAt:yyyy-MM-dd} · {Clip(p.SourceTitle, 100)}"));
+    }
+
+    private static async Task AddOpenQuestionsAsync(AppDbContext db, List<PlanCandidate> candidates,
+        AgentBriefOverlay.Claims claims, CancellationToken ct)
+    {
+        var active = await db.OpenQuestions.AsNoTracking()
+            .Where(q => q.Status == "open" || q.Status == "promised_followup")
+            .ToListAsync(ct);
+        if (active.Count == 0) return;
+
+        static int Rank(string imp) => imp switch { "critical" => 3, "high" => 2, "normal" => 1, _ => 0 };
+        var existingTitles = candidates
+            .Select(c => c.Title.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var ordered = active
+            .OrderByDescending(q => Rank(q.Importance))
+            .ThenByDescending(q => q.Status == "promised_followup")
+            .ThenByDescending(q => q.PriorityChannel)
+            .ThenBy(q => q.AskedAt)
+            .Take(12);
+
+        foreach (var q in ordered)
+        {
+            if (claims.Covers(q.Title) || existingTitles.Contains(q.Title.Trim()))
+                continue;
+
+            bool isWork = q.Scope == "work";
+            int tier = isWork ? Math.Max(1, Rank(q.Importance)) : 0;
+            var providerName = q.Provider switch
+            {
+                "slack" => "Slack",
+                "work_gmail" => "Work Email",
+                "personal_gmail" => "Personal Email",
+                "whatsapp" => "WhatsApp",
+                _ => q.Provider
+            };
+            var channel = string.IsNullOrWhiteSpace(q.ChannelName) ? "" : $" ({Clip(q.ChannelName, 40)})";
+            var attention = q.Status == "promised_followup" ? "Promised follow-up"
+                : q.AttentionType switch
+                {
+                    "investigate" => "Needs investigation",
+                    "decision" => "Decision needed",
+                    "review" => "Review requested",
+                    _ => "Needs reply"
+                };
+
+            var detail = $"{providerName}{channel} · {attention} · From {q.SenderName}";
+            var reason = !string.IsNullOrWhiteSpace(q.WhyMine) ? q.WhyMine! : q.Summary;
+            int mins = Math.Clamp(q.EstimatedMinutes > 0 ? q.EstimatedMinutes : 10, 5, 60);
+
+            candidates.Add(new(
+                $"oq-{q.Id}",
+                "open_question",
+                q.Id.ToString(),
+                Clip(q.Title),
+                Clip(detail, 240),
+                mins,
+                Urgent: isWork && q.Importance == "critical",
+                Work: isWork,
+                Evidence: Clip($"{q.Importance} importance · {attention} · {q.Summary}", 280),
+                Starter: Clip(reason, 160),
+                WorkPriorityTier: tier,
+                SourceUrl: q.SourceUrl));
+            existingTitles.Add(q.Title.Trim());
+        }
     }
 
     private static string Clip(string value, int limit = 180) =>

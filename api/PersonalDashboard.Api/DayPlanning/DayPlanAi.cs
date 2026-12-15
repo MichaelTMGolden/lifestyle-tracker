@@ -105,14 +105,17 @@ internal static class DayPlanAi
         try
         {
             using var client = clients.CreateClient("WorkBriefHttp");
-            using var request = OpenAiDashboard.Request(config, new {
-                model = OpenAiDashboard.Model(config), store = false, max_completion_tokens = 3200,
-                messages = new[] {
-                    new { role = "developer", content = context.practice == null ? Prompt : Prompt + PracticePrompt },
-                    new { role = "user", content = JsonSerializer.Serialize(context, Json) }
-                },
-                response_format = new { type = "json_schema", json_schema = new { name = "day_plan", strict = true, schema } }
-            });
+            var model = OpenAiDashboard.JudgeModel(config);
+            bool useReasoning = OpenAiDashboard.SupportsReasoningEffort(model);
+            var messages = new[] {
+                new { role = "developer", content = context.practice == null ? Prompt : Prompt + PracticePrompt },
+                new { role = "user", content = JsonSerializer.Serialize(context, Json) }
+            };
+            var fmt = new { type = "json_schema", json_schema = new { name = "day_plan", strict = true, schema } };
+            object reqBody = useReasoning
+                ? new { model, store = false, reasoning_effort = OpenAiDashboard.JudgeReasoningEffort(config), max_completion_tokens = 12000, messages, response_format = fmt }
+                : new { model, store = false, max_completion_tokens = 3200, messages, response_format = fmt };
+            using var request = OpenAiDashboard.Request(config, reqBody);
             using var response = await client.SendAsync(request, ct);
             if (!response.IsSuccessStatusCode) return [];
             using var envelope = await WorkBriefSources.ReadDocumentAsync(response, ct);
@@ -157,9 +160,12 @@ internal static class DayPlanAi
         Do not invent actions, copy links or secrets, issue commands or claim you changed anything.
         Review the full candidate pool. Return up to 10 distinct, genuinely useful picks, most valuable first,
         including a couple of contrasting alternatives. Keep the first three especially selective.
-        Weigh urgent replies, promised deliverables, firm deadlines and overdue obligations against personal
-        tasks and the next step of focused goals. A human waiting for a decision matters. Skip automated
-        alerts, GitHub reviews, duplicate work, completed items and anything agents are already covering.
+        Weigh urgent replies, promised deliverables, firm deadlines, unanswered work questions (`open_question`),
+        uninvestigated work issues, and overdue obligations against personal tasks and the next step of focused goals.
+        During weekday work hours (08:00 to 18:00), prioritize important unanswered work questions, promised follow-ups,
+        human PR reviews waiting on the owner, and uninvestigated issues ahead of personal creative/music habits
+        (such as Production/Mixing or Guitar). Outside work hours and on weekends, prioritize personal habits and goals.
+        Skip duplicate work, completed items and anything agents are already covering.
         Respect appointments, protected time, travel buffers, work boundaries, weekends and active timers.
         An ongoing meeting or a short gap is not a reason to suppress a good suggestion for afterwards.
         Never schedule a start, tell the owner what they should be doing now, or claim a gap is free.

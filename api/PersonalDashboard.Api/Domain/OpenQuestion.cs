@@ -20,6 +20,17 @@ public class OpenQuestion
     /// <summary>question | decision | review | alert | action</summary>
     public string Kind { get; set; } = "question";
 
+    /// <summary>critical | high | normal | low</summary>
+    public string Importance { get; set; } = "normal";
+
+    /// <summary>reply | investigate | decision | review</summary>
+    public string AttentionType { get; set; } = "reply";
+
+    public int EstimatedMinutes { get; set; } = 10;
+
+    /// <summary>Concise ownership justification from the Stage-2 reasoning judge.</summary>
+    public string? WhyMine { get; set; }
+
     /// <summary>open | promised_followup | snoozed | answered | dismissed</summary>
     public string Status { get; set; } = "open";
 

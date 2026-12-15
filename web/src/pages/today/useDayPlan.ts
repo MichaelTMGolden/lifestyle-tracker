@@ -4,16 +4,17 @@ import { useNavigate } from 'react-router-dom'
 import { api, get, send, type TodayBundle } from '../../api'
 import { dateKey } from '../../dailyPlanning'
 import { useToast } from '../../ui/hooks'
+import { openQuestionsApi, openQuestionsKey } from '../../openQuestions'
 import { workBriefApi, workResultKey, type WorkBrief } from '../../workBrief'
 import { useTimer } from '../../timer/useTimer'
 import { useBriefCompletion } from '../work/useWorkBrief'
 import { youOwe } from '../work/briefQuestions'
 
 export type DayItem = {
-  id: string; kind: 'habit' | 'task' | 'backlog' | 'daily' | 'brief' | 'promise'; sourceId: string
+  id: string; kind: 'habit' | 'task' | 'backlog' | 'daily' | 'brief' | 'promise' | 'open_question'; sourceId: string
   title: string; detail: string; minutes: number; reason: string; when: string
   pinned: boolean; urgent: boolean; fits: boolean; tracksTime: boolean; goalId?: number | null; ai: boolean
-  checkIn: boolean; pauseUntil?: string | null; outsideWork: boolean
+  checkIn: boolean; pauseUntil?: string | null; outsideWork: boolean; sourceUrl?: string | null
 }
 export type PlanEvent = { title: string; startsAt: string; endsAt: string; source: string }
 type PlanView = {
@@ -122,7 +123,10 @@ export function useDayPlan(bundle: TodayBundle | undefined, brief?: WorkBrief | 
     }
     if (item.kind === 'habit' && item.tracksTime) { show({ log: id }); return }
     void perform(async () => {
-      if (item.kind === 'promise') {
+      if (item.kind === 'open_question') {
+        await openQuestionsApi.triage(id, { action: 'resolve' })
+        await qc.invalidateQueries({ queryKey: openQuestionsKey })
+      } else if (item.kind === 'promise') {
         await workBriefApi.finishPromise(item.sourceId)
         void qc.invalidateQueries({ queryKey: workResultKey })
       } else {

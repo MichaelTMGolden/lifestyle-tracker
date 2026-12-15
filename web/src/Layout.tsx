@@ -123,9 +123,6 @@ export default function Layout() {
 
         <aside className="desktop-sidebar" aria-label="Dashboard navigation">
           <NavLink to="/" className="sidebar-brand" aria-label="Personal Dashboard home"><span className="brand">Personal<br />Dashboard</span></NavLink>
-          <button className="sidebar-search sidebar-quick" onClick={() => setQuickOpen(true)} aria-haspopup="dialog" aria-expanded={quickOpen}><Icon name="plus" /><span>Quick log</span></button>
-          <button className="sidebar-search" onClick={openMore} aria-haspopup="dialog" aria-expanded={moreOpen}><Icon name="search" /><span>Find a page</span><kbd>Ctrl K</kbd></button>
-          <button type="button" className="sidebar-search wb-sidebar-feedback" aria-haspopup="dialog" onClick={() => openFeedback()}><Icon name="feedback" />Give feedback</button>
           <nav className="sidebar-groups" aria-label="Main navigation">
             <div className="sidebar-group">
               {primary.map(d => <NavLink key={d.path} to={d.path} end={d.path === '/'} className={sideClass}><Icon name={d.icon} /><span>{d.label}</span></NavLink>)}

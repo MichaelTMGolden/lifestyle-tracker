@@ -241,6 +241,10 @@ public class AppDbContext : DbContext
         b.Entity<OpenQuestion>().Property(x => x.Provider).HasMaxLength(24);
         b.Entity<OpenQuestion>().Property(x => x.Scope).HasMaxLength(16).HasDefaultValue("work");
         b.Entity<OpenQuestion>().Property(x => x.Kind).HasMaxLength(24).HasDefaultValue("question");
+        b.Entity<OpenQuestion>().Property(x => x.Importance).HasMaxLength(16).HasDefaultValue("normal");
+        b.Entity<OpenQuestion>().Property(x => x.AttentionType).HasMaxLength(24).HasDefaultValue("reply");
+        b.Entity<OpenQuestion>().Property(x => x.EstimatedMinutes).HasDefaultValue(10);
+        b.Entity<OpenQuestion>().Property(x => x.WhyMine).HasMaxLength(320);
         b.Entity<OpenQuestion>().Property(x => x.Status).HasMaxLength(24).HasDefaultValue("open");
         b.Entity<OpenQuestion>().Property(x => x.ChannelName).HasMaxLength(120);
         b.Entity<OpenQuestion>().Property(x => x.ThreadId).HasMaxLength(160);

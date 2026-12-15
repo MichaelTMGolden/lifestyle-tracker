@@ -34,17 +34,29 @@ public sealed class OpenQuestionSyncService(
     public static DateOnly DublinToday(DateTimeOffset utcNow) =>
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(utcNow, WorkCalendar.Dublin).DateTime);
 
+    private static int ImportanceRank(string importance) => importance switch
+    {
+        "critical" => 3,
+        "high" => 2,
+        "normal" => 1,
+        _ => 0
+    };
+
     public async Task<OpenQuestionBundleDto> ReadBundleAsync(DateTimeOffset? nowOverride = null, CancellationToken ct = default)
     {
         var now = nowOverride ?? DateTimeOffset.UtcNow;
         await WakeDueSnoozesAsync(DublinToday(now), now, ct);
 
-        var activeRows = await db.OpenQuestions.AsNoTracking()
+        var rawActive = await db.OpenQuestions.AsNoTracking()
             .Where(q => q.Status == "open" || q.Status == "promised_followup")
-            .OrderByDescending(q => q.Status == "promised_followup")
-            .ThenByDescending(q => q.PriorityChannel)
-            .ThenBy(q => q.AskedAt) // oldest open asks bubble up so aging items never sink!
             .ToListAsync(ct);
+
+        var activeRows = rawActive
+            .OrderByDescending(q => ImportanceRank(q.Importance))
+            .ThenByDescending(q => q.Status == "promised_followup")
+            .ThenByDescending(q => q.PriorityChannel)
+            .ThenBy(q => q.AskedAt)
+            .ToList();
 
         var snoozedRows = await db.OpenQuestions.AsNoTracking()
             .Where(q => q.Status == "snoozed")
@@ -199,7 +211,23 @@ public sealed class OpenQuestionSyncService(
 
             if (allConversations.Count > 0)
             {
-                var classified = await OpenQuestionClassifier.ClassifyAsync(http, config, allConversations, activeQuestions, ct);
+                var savedFeedback = await db.WorkBriefNotes.AsNoTracking()
+                    .Where(n => n.Scope == "ongoing")
+                    .OrderByDescending(n => n.UpdatedAt)
+                    .Select(n => n.Text)
+                    .Take(40)
+                    .ToListAsync(ct);
+
+                var agentCutoff = now.AddHours(-18);
+                var activeAgents = await db.AgentLogTasks.AsNoTracking()
+                    .Where(t => t.Status != "finished" || t.OccurredAt >= agentCutoff)
+                    .OrderByDescending(t => t.OccurredAt)
+                    .Take(35)
+                    .Select(t => $"{t.Status.ToUpperInvariant()}: {t.Title}" + (t.Ticket != null ? $" ({t.Ticket})" : "") + (t.Note != null ? $" — {t.Note}" : ""))
+                    .ToListAsync(ct);
+
+                var judgeCtx = new OpenQuestionClassifier.JudgeContext(fullSweep, savedFeedback, activeAgents);
+                var classified = await OpenQuestionClassifier.ClassifyAsync(http, config, allConversations, activeQuestions, judgeCtx, ct);
                 await ApplyClassificationAsync(classified, now, ct);
             }
 
@@ -522,6 +550,10 @@ public sealed class OpenQuestionSyncService(
                 }
                 if (det.LastActivityAt > existing.LastActivityAt)
                     existing.LastActivityAt = det.LastActivityAt;
+                if (ImportanceRank(det.Importance) > ImportanceRank(existing.Importance))
+                    existing.Importance = det.Importance;
+                if (!string.IsNullOrWhiteSpace(det.WhyMine))
+                    existing.WhyMine = det.WhyMine;
                 existing.UpdatedAt = now;
                 continue;
             }
@@ -532,6 +564,10 @@ public sealed class OpenQuestionSyncService(
                 Provider = det.Provider,
                 Scope = det.Scope,
                 Kind = det.Kind,
+                Importance = det.Importance,
+                AttentionType = det.AttentionType,
+                EstimatedMinutes = det.EstimatedMinutes > 0 ? det.EstimatedMinutes : 10,
+                WhyMine = det.WhyMine,
                 Status = det.Status,
                 ChannelName = det.ChannelName,
                 ThreadId = det.ThreadId,

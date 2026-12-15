@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.WebUtilities;
@@ -8,9 +9,9 @@ using PersonalDashboard.Api.WorkBrief;
 namespace PersonalDashboard.Api.OpenQuestions;
 
 /// <summary>
-/// Workspace-wide Slack delta & morning reader for small-company teams.
-/// Scans 1:1 DMs, Group DMs (mpim), @mentions, participated threads, and all joined channels
-/// (giving #tech, #testing, #stability, and #alerts priority coverage without requiring @tags).
+/// Workspace-wide Slack delta & morning reader with rich ownership & forward metadata.
+/// Distinguishes @YOU(Owner) from @Teammate(Name), isolates forwarded/quoted attachments from the
+/// sender's own words, and retains up to 24 chronological turns per thread.
 /// </summary>
 internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration config)
 {
@@ -23,6 +24,10 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
 
     private static readonly Regex UnactionableBotNotice = new(
         @"^(?:build|deployment|workflow|check|pipeline) (?:succeeded|passed|completed successfully)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex FyiOnlyComment = new(
+        @"^\s*(?:fyi\b|for info\b|for visibility\b|sharing\b|see below\b|forwarded\b)[.!:,\s]*$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     public sealed record ReadResult(
@@ -41,23 +46,18 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
     {
         var (ownerId, ownerName) = await ResolveIdentityAsync(accessToken, ct);
         int maxPages = fullSweep ? 5 : 3;
-        // Slack search 'after:' takes the day before in UTC so no timezone boundary messages are missed.
         var afterDate = sinceUtc.UtcDateTime.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
         var rawHits = new List<RawSlackHit>();
         var seenMsgKeys = new HashSet<string>(StringComparer.Ordinal);
 
-        // 1. Workspace-wide recent messages across public/private channels, 1:1 DMs, and Group DMs.
         await CollectSearchAsync(accessToken, $"after:{afterDate}", maxPages, sinceUtc, seenMsgKeys, rawHits, ct);
-
-        // 2. Explicit owner-mention safety net so high-volume channel bursts never push @mentions off page limits.
         await CollectSearchAsync(accessToken, $"<@{ownerId}> after:{afterDate}", 2, sinceUtc, seenMsgKeys, rawHits, ct);
 
-        // 3. Plain-name safety net when we know the owner's first name (e.g. "Michael, thoughts on this?").
         if (!string.IsNullOrWhiteSpace(ownerName) && ownerName.Length >= 3)
             await CollectSearchAsync(accessToken, $"\"{ownerName}\" after:{afterDate}", 1, sinceUtc, seenMsgKeys, rawHits, ct);
 
-        var userNames = new Dictionary<string, string>(StringComparer.Ordinal) { [ownerId] = "You" };
+        var userNames = new Dictionary<string, string>(StringComparer.Ordinal) { [ownerId] = "YOU(Owner)" };
         var grouped = new Dictionary<string, GroupBucket>(StringComparer.Ordinal);
 
         foreach (var hit in rawHits)
@@ -76,15 +76,17 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
             bucket.AddHit(hit);
         }
 
-        // Also re-check channels for any currently open Slack questions so replies posted in threads are picked up.
-        foreach (var openThreadId in trackedThreadIds.Take(10))
+        // Pull fuller thread/channel context for open tracked threads AND multi-reply channel threads so teammate replies aren't missed.
+        var threadsToHydrate = trackedThreadIds.Take(10)
+            .Concat(grouped.Where(kv => !kv.Value.IsDirect && kv.Value.Hits.Count <= 2).Select(kv => kv.Key).Take(8))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        foreach (var targetThread in threadsToHydrate)
         {
-            if (grouped.ContainsKey(openThreadId)) continue;
-            var parts = openThreadId.Split(':', 3);
-            if (parts.Length < 2) continue;
-            var channelId = parts[1];
-            if (string.IsNullOrWhiteSpace(channelId)) continue;
-            await CollectChannelTailAsync(accessToken, channelId, openThreadId, sinceUtc.AddDays(-7), seenMsgKeys, grouped, ct);
+            var parts = targetThread.Split(':', 3);
+            if (parts.Length < 2 || string.IsNullOrWhiteSpace(parts[1])) continue;
+            await CollectChannelTailAsync(accessToken, parts[1], targetThread, sinceUtc.AddDays(-7), seenMsgKeys, grouped, ct);
         }
 
         var maxSeen = sinceUtc;
@@ -102,51 +104,53 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
                 if (h.SentAt > maxSeen && h.SentAt <= nowUtc.AddMinutes(5))
                     maxSeen = h.SentAt;
 
-            // Determine whether this conversation warrants inspection:
-            // - Any 1:1 DM or Group DM (mpim)
-            // - Any priority channel (#tech, #testing, #stability, #alerts)
-            // - Any thread already tracked as an open question
-            // - Any channel thread where the owner posted, was @mentioned, named, or a human question/review/alert was raised
             bool ownerParticipated = ordered.Any(h => h.UserId == ownerId);
-            bool mentionsOwner = ordered.Any(h => h.UserId != ownerId &&
-                (h.Text.Contains($"<@{ownerId}>", StringComparison.Ordinal) ||
-                 (!string.IsNullOrWhiteSpace(ownerName) && Regex.IsMatch(h.Text, $@"\b{Regex.Escape(ownerName)}\b", RegexOptions.IgnoreCase))));
+            bool mentionsOwner = ordered.Any(h => h.UserId != ownerId && MentionsOwner(h.OwnText, ownerId, ownerName));
             bool hasNonOwnerCandidate = ordered.Any(h => h.UserId != ownerId && !IsSkippableBot(h, bucket.PriorityChannel));
             bool tracked = trackedThreadIds.Contains(threadKey);
 
             if (!hasNonOwnerCandidate && !tracked) continue;
             if (!bucket.IsDirect && !bucket.PriorityChannel && !mentionsOwner && !ownerParticipated && !tracked)
             {
-                // Still keep general small-company channels when someone posts a clear question, PR link, or help request!
-                bool looksLikeTeamQuestion = ordered.Any(h => h.UserId != ownerId && !h.IsBot &&
-                    (h.Text.Contains('?') ||
-                     Regex.IsMatch(h.Text, @"\b(?:anyone|somebody|someone|thoughts|ideas|can we|should we|could someone|blocking|blocked|review|pull/\d+|pr\s*#?\d+)\b",
+                bool looksLikeTeamQuestion = ordered.Any(h => h.UserId != ownerId && !h.IsBot && !h.IsPureForward &&
+                    (h.OwnText.Contains('?') ||
+                     Regex.IsMatch(h.OwnText, @"\b(?:anyone|somebody|someone|thoughts|ideas|can we|should we|could someone|blocking|blocked|review|pull/\d+|pr\s*#?\d+)\b",
                          RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)));
                 if (!looksLikeTeamQuestion) continue;
             }
 
-            // Keep up to 18 chronological turns (preserving the opening ask + latest replies, never clipping the first message!).
-            var selectedHits = ordered.Count <= 18
+            // Keep up to 24 chronological turns (opening ask + full recent tail) so teammate answers & context survive.
+            var selectedHits = ordered.Count <= 24
                 ? ordered
-                : ordered.Take(6).Concat(ordered.Skip(ordered.Count - 12)).DistinctBy(h => h.Ts).ToList();
+                : ordered.Take(8).Concat(ordered.Skip(ordered.Count - 16)).DistinctBy(h => h.Ts).ToList();
 
             var turns = new List<CandidateTurn>(selectedHits.Count);
             foreach (var h in selectedHits)
             {
                 bool isOwner = h.UserId == ownerId;
                 string sender = isOwner ? "You" : await ResolveUserNameAsync(accessToken, h.UserId, h.Username, userNames, ct);
-                var cleanText = await HumanizeMentionsAsync(accessToken, h.Text, userNames, ct);
-                if (string.IsNullOrWhiteSpace(cleanText)) continue;
+
+                var (formattedText, roleTag, directedToOtherOnly) = await FormatTurnWithMetadataAsync(
+                    accessToken, h, isOwner, bucket.IsDirect, ownerId, ownerName, userNames, ct);
+                if (string.IsNullOrWhiteSpace(formattedText)) continue;
+
                 turns.Add(new CandidateTurn(
                     h.Ts,
                     sender,
                     h.UserId,
                     isOwner,
                     h.SentAt,
-                    Clip(cleanText, 1200),
-                    string.IsNullOrWhiteSpace(h.Permalink) ? bucket.DefaultUrl : h.Permalink));
+                    Clip(formattedText, 1500),
+                    string.IsNullOrWhiteSpace(h.Permalink) ? bucket.DefaultUrl : h.Permalink,
+                    RecipientRole: roleTag,
+                    IsPureForward: h.IsPureForward,
+                    DirectedToOtherOnly: directedToOtherOnly));
             }
             if (turns.Count == 0) continue;
+
+            // If every non-owner turn is a pure unannotated forward or directed solely to another named teammate, skip unless already tracked.
+            if (!tracked && turns.Where(t => !t.IsOwner).All(t => t.IsPureForward || t.DirectedToOtherOnly))
+                continue;
 
             var label = bucket.IsDirect
                 ? (bucket.ChannelId.StartsWith('D') ? "DM" : string.IsNullOrWhiteSpace(bucket.ChannelName) ? "Group DM" : $"Group DM · {bucket.ChannelName}")
@@ -166,16 +170,93 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
         return new ReadResult(conversations, maxSeen, rawHits.Count, ownerId);
     }
 
+    private static bool MentionsOwner(string ownText, string ownerId, string? ownerName)
+    {
+        if (string.IsNullOrWhiteSpace(ownText)) return false;
+        if (ownText.Contains($"<@{ownerId}>", StringComparison.Ordinal)) return true;
+        if (!string.IsNullOrWhiteSpace(ownerName) && ownerName.Length >= 3 &&
+            Regex.IsMatch(ownText, $@"\b{Regex.Escape(ownerName)}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            return true;
+        return false;
+    }
+
+    private async Task<(string FormattedText, string? RoleTag, bool DirectedToOtherOnly)> FormatTurnWithMetadataAsync(
+        string token,
+        RawSlackHit hit,
+        bool isOwner,
+        bool isDirectChannel,
+        string ownerId,
+        string? ownerName,
+        Dictionary<string, string> userNames,
+        CancellationToken ct)
+    {
+        if (isOwner)
+        {
+            var ownerClean = await HumanizeMentionsAsync(token, hit.OwnText, ownerId, userNames, ct);
+            if (!string.IsNullOrWhiteSpace(hit.ForwardedBlock))
+                ownerClean += $"\n[Quoted/Forwarded attachment]: {Clip(await HumanizeMentionsAsync(token, hit.ForwardedBlock, ownerId, userNames, ct), 350)}";
+            return (ownerClean.Trim(), "OWNER_MESSAGE", false);
+        }
+
+        bool mentionsOwner = MentionsOwner(hit.OwnText, ownerId, ownerName);
+        var mentionedOtherIds = Regex.Matches(hit.OwnText, @"<@(U[A-Z0-9]+)(?:\|[^>]+)?>")
+            .Select(m => m.Groups[1].Value)
+            .Where(id => id != ownerId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        var otherNames = new List<string>();
+        foreach (var otherId in mentionedOtherIds)
+            otherNames.Add(await ResolveUserNameAsync(token, otherId, null, userNames, ct));
+
+        bool directedToOtherOnly = !mentionsOwner && otherNames.Count > 0 && !isDirectChannel;
+        // Even in a Group DM, if the message explicitly @tags a specific other colleague and NOT the owner, flag it clearly!
+        if (!mentionsOwner && otherNames.Count > 0 && isDirectChannel && !hit.ChannelId.StartsWith('D'))
+            directedToOtherOnly = true;
+
+        string roleTag = mentionsOwner
+            ? "ADDRESSED_TO_YOU_OWNER"
+            : directedToOtherOnly
+                ? $"ADDRESSED_TO_OTHER_TEAMMATE_ONLY({string.Join(", ", otherNames)})"
+                : hit.ChannelId.StartsWith('D')
+                    ? "1_ON_1_DM_TO_YOU"
+                    : isDirectChannel
+                        ? "GROUP_DM_UNMENTIONED"
+                        : "CHANNEL_MESSAGE_UNMENTIONED";
+
+        var sb = new StringBuilder();
+        sb.Append($"[{roleTag}");
+        if (hit.IsPureForward) sb.Append(" | PURE_FORWARD_NO_DIRECT_ASK");
+        else if (!string.IsNullOrWhiteSpace(hit.ForwardedBlock)) sb.Append(" | CONTAINS_FORWARDED_CONTENT");
+        sb.AppendLine("]");
+
+        var cleanOwn = await HumanizeMentionsAsync(token, hit.OwnText, ownerId, userNames, ct);
+        if (!string.IsNullOrWhiteSpace(cleanOwn))
+        {
+            if (!string.IsNullOrWhiteSpace(hit.ForwardedBlock))
+                sb.Append("Sender's own comment: ");
+            sb.AppendLine(cleanOwn);
+        }
+
+        if (!string.IsNullOrWhiteSpace(hit.ForwardedBlock))
+        {
+            var cleanFwd = await HumanizeMentionsAsync(token, hit.ForwardedBlock, ownerId, userNames, ct);
+            sb.AppendLine($"[FORWARDED / QUOTED CONTENT FROM ANOTHER MESSAGE — NOT DIRECTED AT YOU UNLESS SENDER'S COMMENT ABOVE EXPLICITLY ASKS YOU TO ACT]: {Clip(cleanFwd, 500)}");
+        }
+
+        return (sb.ToString().Trim(), roleTag, directedToOtherOnly);
+    }
+
     private bool IsSkippableBot(RawSlackHit hit, bool priorityChannel)
     {
         if (!hit.IsBot) return false;
-        if (UnactionableBotNotice.IsMatch(hit.Text)) return true;
-        // In #stability and #alerts, keep production/staging failure alerts!
-        if (priorityChannel && Regex.IsMatch(hit.Text, @"\b(?:error|fail(?:ed|ure)?|alert|incident|5\d\d|down|timeout|degraded|critical|rollback|crash)\b",
+        if (UnactionableBotNotice.IsMatch(hit.OwnText)) return true;
+        if (priorityChannel && Regex.IsMatch(hit.OwnText + " " + hit.ForwardedBlock,
+                @"\b(?:error|fail(?:ed|ure)?|alert|incident|5\d\d|down|timeout|degraded|critical|rollback|crash)\b",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             return false;
         if (PureNoiseBot.IsMatch(hit.Username ?? "")) return true;
-        return !hit.Text.Contains('?');
+        return !hit.OwnText.Contains('?');
     }
 
     private async Task CollectSearchAsync(
@@ -210,7 +291,6 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
                 foreach (var hit in ExtractHitsWithContext(match))
                 {
                     if (hit.SentAt >= sinceUtc) allOlderThanWindow = false;
-                    // Keep context turns up to 7 days back so thread chronology stays coherent.
                     if (hit.SentAt < sinceUtc.AddDays(-7)) continue;
                     if (seenKeys.Add($"{hit.ChannelId}:{hit.Ts}"))
                         sink.Add(hit);
@@ -239,7 +319,7 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
             ["query"] = $"in:{channelId} after:{afterDate}",
             ["sort"] = "timestamp",
             ["sort_dir"] = "desc",
-            ["count"] = "25",
+            ["count"] = "40",
             ["page"] = "1",
         });
         try
@@ -304,7 +384,7 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
         }
     }
 
-    private static RawSlackHit? ParseHit(
+    internal static RawSlackHit? ParseHit(
         JsonElement el,
         string channelId,
         string channelName,
@@ -313,12 +393,60 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
         string? permalink)
     {
         var ts = Str(el, "ts");
-        var text = Str(el, "text").Trim();
-        if (string.IsNullOrWhiteSpace(ts) || string.IsNullOrWhiteSpace(text)) return null;
+        var rawText = Str(el, "text").Trim();
+        if (string.IsNullOrWhiteSpace(ts)) return null;
         if (!TryParseSlackTs(ts, out var sentAt)) return null;
 
         var subtype = Str(el, "subtype");
         if (subtype is "channel_join" or "channel_leave" or "group_join" or "group_leave") return null;
+
+        // Separate Slack > blockquotes and shared/forwarded attachments from the sender's own words!
+        var ownLines = new List<string>();
+        var quotedLines = new List<string>();
+        if (!string.IsNullOrWhiteSpace(rawText))
+        {
+            foreach (var line in rawText.Replace("\r\n", "\n").Split('\n'))
+            {
+                var trimmed = line.TrimStart();
+                if (trimmed.StartsWith("&gt;", StringComparison.Ordinal) || trimmed.StartsWith('>'))
+                    quotedLines.Add(trimmed.TrimStart('>').Replace("&gt;", "").Trim());
+                else
+                    ownLines.Add(line);
+            }
+        }
+
+        if (el.TryGetProperty("attachments", out var attachments) && attachments.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var att in attachments.EnumerateArray())
+            {
+                bool isForwarded = Bool(att, "is_share") || Bool(att, "is_msg_unfurl") ||
+                                   Str(att, "from_url").Contains(".slack.com/archives/", StringComparison.OrdinalIgnoreCase);
+                var attAuthor = Str(att, "author_name");
+                if (string.IsNullOrWhiteSpace(attAuthor)) attAuthor = Str(att, "author_subname");
+                var attText = Str(att, "text");
+                if (string.IsNullOrWhiteSpace(attText)) attText = Str(att, "fallback");
+                if (string.IsNullOrWhiteSpace(attText)) continue;
+
+                if (isForwarded || !string.IsNullOrWhiteSpace(attAuthor))
+                {
+                    var prefix = string.IsNullOrWhiteSpace(attAuthor) ? "" : $"from {attAuthor}: ";
+                    quotedLines.Add(prefix + attText.Trim());
+                }
+                else if (ownLines.Count == 0)
+                {
+                    // Alert bot attachments (e.g. Cloud Monitoring / Sentry / PagerDuty cards in #alerts)
+                    ownLines.Add(attText.Trim());
+                }
+            }
+        }
+
+        var ownText = string.Join("\n", ownLines).Trim();
+        var forwardedBlock = quotedLines.Count > 0 ? string.Join("\n", quotedLines).Trim() : null;
+        if (string.IsNullOrWhiteSpace(ownText) && string.IsNullOrWhiteSpace(forwardedBlock))
+            return null;
+
+        bool isPureForward = !string.IsNullOrWhiteSpace(forwardedBlock) &&
+                             (string.IsNullOrWhiteSpace(ownText) || FyiOnlyComment.IsMatch(ownText));
 
         var userId = Str(el, "user");
         var username = Str(el, "username");
@@ -328,7 +456,8 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
         var hitThread = Str(el, "thread_ts");
         if (string.IsNullOrWhiteSpace(hitThread)) hitThread = threadTs ?? "";
 
-        return new RawSlackHit(channelId, channelName, isDirect, ts, hitThread, userId, username, isBot, text, permalink, sentAt);
+        return new RawSlackHit(channelId, channelName, isDirect, ts, hitThread, userId, username, isBot,
+            ownText, forwardedBlock, isPureForward, permalink, sentAt);
     }
 
     private static string? ExtractThreadTs(string? permalink)
@@ -374,7 +503,7 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
                     firstName = realName.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
             }
         }
-        catch { /* users:read may not be granted on minimal search tokens; fall back to auth.test user or email */ }
+        catch { }
 
         if (string.IsNullOrWhiteSpace(firstName))
         {
@@ -425,26 +554,32 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
     private async Task<string> HumanizeMentionsAsync(
         string token,
         string raw,
+        string ownerId,
         Dictionary<string, string> userNames,
         CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
         var matches = Regex.Matches(raw, @"<@(U[A-Z0-9]+)(?:\|([^>]+))?>");
-        if (matches.Count == 0) return StripSlackFormatting(raw);
-
         var text = raw;
         foreach (Match m in matches)
         {
             var id = m.Groups[1].Value;
-            var inline = m.Groups[2].Success ? m.Groups[2].Value : null;
-            var name = await ResolveUserNameAsync(token, id, inline, userNames, ct);
-            text = text.Replace(m.Value, $"@{name}", StringComparison.Ordinal);
+            if (id == ownerId)
+            {
+                text = text.Replace(m.Value, "@YOU(Owner)", StringComparison.Ordinal);
+            }
+            else
+            {
+                var inline = m.Groups[2].Success ? m.Groups[2].Value : null;
+                var name = await ResolveUserNameAsync(token, id, inline, userNames, ct);
+                text = text.Replace(m.Value, $"@Teammate({name})", StringComparison.Ordinal);
+            }
         }
         return StripSlackFormatting(text);
     }
 
     private static string StripSlackFormatting(string text)
     {
-        // <https://example.com|label> -> label (https://example.com)
         var cleaned = Regex.Replace(text, @"<(https?://[^|>]+)\|([^>]+)>", "$2 ($1)");
         cleaned = Regex.Replace(cleaned, @"<(https?://[^>]+)>", "$1");
         cleaned = Regex.Replace(cleaned, @"<#[A-Z0-9]+\|([^>]+)>", "#$1");
@@ -478,7 +613,7 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
     private static string Clip(string text, int max) =>
         text.Length <= max ? text : text[..max] + "…";
 
-    private sealed record RawSlackHit(
+    internal sealed record RawSlackHit(
         string ChannelId,
         string ChannelName,
         bool IsDirect,
@@ -487,7 +622,9 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
         string UserId,
         string? Username,
         bool IsBot,
-        string Text,
+        string OwnText,
+        string? ForwardedBlock,
+        bool IsPureForward,
         string? Permalink,
         DateTimeOffset SentAt);
 
@@ -496,7 +633,7 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
         public string ChannelId { get; } = channelId;
         public string ChannelName { get; } = channelName;
         public bool IsDirect { get; } = isDirect;
-        public bool PriorityChannel { get; set; } = priorityChannel;
+        public bool PriorityChannel { get; } = priorityChannel;
         public string? DefaultUrl { get; set; } = defaultUrl;
         public List<RawSlackHit> Hits { get; } = [];
 

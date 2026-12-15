@@ -8,6 +8,10 @@ public sealed record OpenQuestionDto(
     string Provider,
     string Scope,
     string Kind,
+    string Importance,
+    string AttentionType,
+    int EstimatedMinutes,
+    string? WhyMine,
     string Status,
     string? ChannelName,
     string? ThreadId,
@@ -33,6 +37,10 @@ public sealed record OpenQuestionDto(
         row.Provider,
         row.Scope,
         row.Kind,
+        row.Importance,
+        row.AttentionType,
+        row.EstimatedMinutes > 0 ? row.EstimatedMinutes : 10,
+        row.WhyMine,
         row.Status,
         row.ChannelName,
         row.ThreadId,
@@ -117,7 +125,10 @@ internal sealed record CandidateTurn(
     bool IsOwner,
     DateTimeOffset SentAt,
     string Text,
-    string? SourceUrl);
+    string? SourceUrl,
+    string? RecipientRole = null,
+    bool IsPureForward = false,
+    bool DirectedToOtherOnly = false);
 
 internal sealed record CandidateConversation(
     string Provider,

@@ -12,8 +12,8 @@ namespace PersonalDashboard.Api.OpenQuestions;
 
 /// <summary>
 /// Shared Gmail reader for both Work Gmail (scope="work") and Personal Gmail (scope="personal").
-/// Evaluates replies strictly within each exact threadId so emailing the same person on another
-/// thread or sending a quick "will check tomorrow" never falsely closes an open question.
+/// Separates forwarded email chains from the sender's direct note, records explicit To: vs Cc:
+/// recipient roles, and evaluates replies strictly within each exact threadId.
 /// </summary>
 internal sealed class OpenQuestionGmailSource(HttpClient client, IConfiguration config)
 {
@@ -24,7 +24,19 @@ internal sealed class OpenQuestionGmailSource(HttpClient client, IConfiguration 
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     private static readonly Regex QuotedReplyTail = new(
-        @"(\r?\nOn .{10,160} wrote:\r?\n|\r?\n-{3,}\s*Original Message\s*-{3,}|\r?\nFrom:\s+.+\r?\nSent:\s+)",
+        @"(\r?\nOn .{10,160} wrote:\r?\n|\r?\nFrom:\s+.+\r?\nSent:\s+.+\r?\nTo:\s+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex ForwardedDivider = new(
+        @"(\r?\n-{4,}\s*Forwarded message\s*-{4,}|\r?\nBegin forwarded message:\s*\r?\n|\r?\n-{3,}\s*Original Message\s*-{3,})",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex ForwardSubjectPrefix = new(
+        @"^\s*(?:fwd?|fw)\s*:",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex FyiOnlyNote = new(
+        @"^\s*(?:fyi\b|for info\b|for your information\b|forwarding\b|see below\b)[.!:,\s]*$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     public sealed record ReadResult(
@@ -86,7 +98,6 @@ internal sealed class OpenQuestionGmailSource(HttpClient client, IConfiguration 
             if (string.IsNullOrEmpty(pageToken)) break;
         }
 
-        // Also re-fetch currently open threads so replies sent on older threads are verified immediately.
         foreach (var openThread in trackedThreadIds.Take(12))
         {
             if (ValidHexId(openThread) && seenThreads.Add(openThread))
@@ -135,6 +146,7 @@ internal sealed class OpenQuestionGmailSource(HttpClient client, IConfiguration 
             string subject = "";
             bool anyDirectOrSmallGroup = false;
             var threadUrl = $"https://mail.google.com/mail/u/?authuser={Uri.EscapeDataString(ownerAccount)}#all/{threadId}";
+            var ownerFirstName = ownerAccount.Split('@')[0].Split(['.', '_', '-'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
 
             foreach (var msg in messages)
             {
@@ -154,8 +166,9 @@ internal sealed class OpenQuestionGmailSource(HttpClient client, IConfiguration 
                     ? hdrs.EnumerateArray().ToLookup(h => Str(h, "name"), h => Str(h, "value").Trim(), StringComparer.OrdinalIgnoreCase)
                     : Enumerable.Empty<(string, string)>().ToLookup(x => x.Item1, x => x.Item2);
 
+                var msgSubject = headers["Subject"].FirstOrDefault() ?? "";
                 if (string.IsNullOrWhiteSpace(subject))
-                    subject = headers["Subject"].FirstOrDefault() ?? "(No subject)";
+                    subject = string.IsNullOrWhiteSpace(msgSubject) ? "(No subject)" : msgSubject;
 
                 var fromRaw = headers["From"].FirstOrDefault() ?? "";
                 if (!TryParseFirstAddress(fromRaw, out var fromAddr, out var fromDisplay))
@@ -164,13 +177,17 @@ internal sealed class OpenQuestionGmailSource(HttpClient client, IConfiguration 
                 bool isOwner = labels.Contains("SENT") ||
                                string.Equals(fromAddr, ownerAccount, StringComparison.OrdinalIgnoreCase);
 
+                var toRecipients = ParseRecipientList(headers["To"], ownerAccount);
+                var ccRecipients = ParseRecipientList(headers["Cc"], ownerAccount);
+                bool ownerInTo = AddressesOwner(headers["To"], ownerAccount);
+                bool ownerInCc = !ownerInTo && AddressesOwner(headers["Cc"], ownerAccount);
+
                 if (!isOwner)
                 {
                     bool hasListUnsub = headers["List-Unsubscribe"].Any(v => v.Length > 0);
                     var autoSubmitted = headers["Auto-Submitted"].FirstOrDefault() ?? "";
                     bool isAutoHeader = !string.IsNullOrEmpty(autoSubmitted) &&
                                         !string.Equals(autoSubmitted, "no", StringComparison.OrdinalIgnoreCase);
-                    // Skip bulk newsletters, automated receipts, and calendar robot notifications.
                     if ((hasListUnsub && AutomatedSender.IsMatch(fromAddr)) || isAutoHeader ||
                         fromAddr.EndsWith("@calendar.google.com", StringComparison.OrdinalIgnoreCase))
                         continue;
@@ -179,20 +196,58 @@ internal sealed class OpenQuestionGmailSource(HttpClient client, IConfiguration 
                     if (scope == "work" && AutomatedSender.IsMatch(fromAddr) && !PriorityAlertSubject(subject))
                         continue;
 
-                    int recipientCount = CountRecipients(headers["To"]) + CountRecipients(headers["Cc"]);
-                    if (recipientCount <= 12 || AddressesOwner(headers["To"], ownerAccount))
+                    int recipientCount = toRecipients.Count + ccRecipients.Count;
+                    if (recipientCount <= 12 || ownerInTo)
                         anyDirectOrSmallGroup = true;
                 }
 
-                var body = ExtractPlainBody(payload);
-                if (string.IsNullOrWhiteSpace(body))
-                    body = WebUtility.HtmlDecode(Str(msg, "snippet"));
-                body = StripQuotedTail(body);
-                if (string.IsNullOrWhiteSpace(body)) continue;
+                var rawBody = ExtractPlainBody(payload);
+                if (string.IsNullOrWhiteSpace(rawBody))
+                    rawBody = WebUtility.HtmlDecode(Str(msg, "snippet"));
 
-                var textWithSubject = turns.Count == 0 && !string.IsNullOrWhiteSpace(subject)
-                    ? $"Subject: {subject}\n{body}"
-                    : body;
+                var (directBody, forwardedBody, isPureForward) = SplitForwardedAndReplyBody(rawBody, msgSubject);
+                if (string.IsNullOrWhiteSpace(directBody) && string.IsNullOrWhiteSpace(forwardedBody))
+                    continue;
+
+                string recipientRole = isOwner
+                    ? "OWNER_SENT_REPLY"
+                    : ownerInTo && toRecipients.Count <= 1
+                        ? "DIRECT_TO_YOU_ALONE"
+                        : ownerInTo
+                            ? $"GROUP_TO_INCLUDING_YOU (To: {string.Join(", ", toRecipients.Take(5))})"
+                            : ownerInCc
+                                ? $"CC_ONLY_NOT_IN_TO (To: {string.Join(", ", toRecipients.Take(5))})"
+                                : $"NOT_IN_TO_OR_CC (To: {string.Join(", ", toRecipients.Take(5))})";
+
+                bool mentionsOwnerByName = !string.IsNullOrWhiteSpace(ownerFirstName) && ownerFirstName.Length >= 3 &&
+                    Regex.IsMatch(directBody, $@"\b{Regex.Escape(ownerFirstName)}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+                bool directedToOtherOnly = !isOwner && !ownerInTo && !mentionsOwnerByName;
+
+                var sb = new StringBuilder();
+                if (turns.Count == 0 && !string.IsNullOrWhiteSpace(subject))
+                    sb.AppendLine($"Subject: {subject}");
+
+                if (!isOwner)
+                {
+                    sb.Append($"[EmailAddressing: Role={recipientRole}");
+                    if (ccRecipients.Count > 0) sb.Append($" | Cc={string.Join(", ", ccRecipients.Take(4))}");
+                    if (isPureForward) sb.Append(" | PURE_FORWARD_NO_DIRECT_ASK");
+                    else if (!string.IsNullOrWhiteSpace(forwardedBody)) sb.Append(" | CONTAINS_FORWARDED_CHAIN");
+                    sb.AppendLine("]");
+                }
+
+                if (!string.IsNullOrWhiteSpace(directBody))
+                {
+                    if (!string.IsNullOrWhiteSpace(forwardedBody) && !isOwner)
+                        sb.AppendLine("Sender's direct message above forward:");
+                    sb.AppendLine(directBody);
+                }
+
+                if (!string.IsNullOrWhiteSpace(forwardedBody))
+                {
+                    sb.AppendLine($"[FORWARDED MESSAGE BELOW — QUESTIONS INSIDE THIS FORWARD WERE NOT SENT TO YOU; ONLY ACT IF SENDER'S DIRECT MESSAGE ABOVE EXPLICITLY ASKS YOU TO ACT]:\n{Clip(forwardedBody, 500)}");
+                }
 
                 turns.Add(new CandidateTurn(
                     msgId,
@@ -200,20 +255,25 @@ internal sealed class OpenQuestionGmailSource(HttpClient client, IConfiguration 
                     fromAddr,
                     isOwner,
                     sentAt,
-                    Clip(textWithSubject, 1300),
-                    threadUrl));
+                    Clip(sb.ToString().Trim(), 1600),
+                    threadUrl,
+                    RecipientRole: recipientRole,
+                    IsPureForward: !isOwner && isPureForward,
+                    DirectedToOtherOnly: directedToOtherOnly));
             }
 
             if (turns.Count == 0) return null;
-            bool hasIncoming = turns.Any(t => !t.IsOwner);
-            if (!hasIncoming && !isTracked) return null;
+            var incoming = turns.Where(t => !t.IsOwner).ToList();
+            if (incoming.Count == 0 && !isTracked) return null;
             if (!anyDirectOrSmallGroup && !isTracked) return null;
+            if (!isTracked && incoming.All(t => t.IsPureForward || t.DirectedToOtherOnly))
+                return null;
 
-            var selected = turns.Count <= 12
+            var selected = turns.Count <= 14
                 ? turns
-                : turns.Take(4).Concat(turns.Skip(turns.Count - 8)).DistinctBy(t => t.MessageId).ToList();
+                : turns.Take(5).Concat(turns.Skip(turns.Count - 9)).DistinctBy(t => t.MessageId).ToList();
 
-            bool isDirect = CountTotalParticipants(selected) <= 2;
+            bool isDirect = CountTotalParticipants(selected) <= 2 && incoming.Any(t => t.RecipientRole == "DIRECT_TO_YOU_ALONE");
             bool isPriority = scope == "work" && PriorityAlertSubject(subject);
 
             return new CandidateConversation(
@@ -232,6 +292,52 @@ internal sealed class OpenQuestionGmailSource(HttpClient client, IConfiguration 
         }
     }
 
+    internal static (string DirectBody, string? ForwardedBody, bool IsPureForward) SplitForwardedAndReplyBody(string rawBody, string subject)
+    {
+        var text = StripQuotedTail(rawBody);
+        bool subjectIsFwd = ForwardSubjectPrefix.IsMatch(subject);
+        var fwdMatch = ForwardedDivider.Match(text);
+
+        if (fwdMatch.Success)
+        {
+            var above = text[..fwdMatch.Index].Trim();
+            var below = text[(fwdMatch.Index + fwdMatch.Length)..].Trim();
+            bool pureFwd = string.IsNullOrWhiteSpace(above) || FyiOnlyNote.IsMatch(above);
+            return (above, below.Length > 0 ? below : null, pureFwd);
+        }
+
+        if (subjectIsFwd)
+        {
+            // Some clients forward without dashed divider, starting directly with "From: ... Date: ... Subject: ..."
+            var headerBlock = Regex.Match(text, @"(?:^|\n)From:\s+.+\n(?:Date|Sent):\s+.+\nSubject:\s+", RegexOptions.IgnoreCase);
+            if (headerBlock.Success)
+            {
+                var above = text[..headerBlock.Index].Trim();
+                var below = text[headerBlock.Index..].Trim();
+                bool pureFwd = string.IsNullOrWhiteSpace(above) || FyiOnlyNote.IsMatch(above);
+                return (above, below, pureFwd);
+            }
+        }
+
+        return (text, null, false);
+    }
+
+    private static List<string> ParseRecipientList(IEnumerable<string> headerValues, string ownerAccount)
+    {
+        var list = new List<string>();
+        foreach (var raw in headerValues.SelectMany(v => v.Split(',', StringSplitOptions.RemoveEmptyEntries)))
+        {
+            if (TryParseFirstAddress(raw, out var addr, out var display))
+            {
+                if (string.Equals(addr, ownerAccount, StringComparison.OrdinalIgnoreCase))
+                    list.Add("YOU(Owner)");
+                else
+                    list.Add(string.IsNullOrWhiteSpace(display) ? addr : display);
+            }
+        }
+        return list;
+    }
+
     private static bool PriorityAlertSubject(string subject) =>
         Regex.IsMatch(subject, @"\b(?:alert|incident|outage|sev[12]|p[01]|production error|rollback)\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -239,11 +345,8 @@ internal sealed class OpenQuestionGmailSource(HttpClient client, IConfiguration 
     private static int CountTotalParticipants(List<CandidateTurn> turns) =>
         turns.Select(t => t.SenderId ?? t.SenderName).Distinct(StringComparer.OrdinalIgnoreCase).Count();
 
-    private static int CountRecipients(IEnumerable<string> headerValues) =>
-        headerValues.SelectMany(v => v.Split(',', StringSplitOptions.RemoveEmptyEntries)).Count();
-
-    private static bool AddressesOwner(IEnumerable<string> toHeaders, string ownerAccount) =>
-        toHeaders.Any(h => h.Contains(ownerAccount, StringComparison.OrdinalIgnoreCase));
+    private static bool AddressesOwner(IEnumerable<string> headers, string ownerAccount) =>
+        headers.Any(h => h.Contains(ownerAccount, StringComparison.OrdinalIgnoreCase));
 
     private static bool TryParseFirstAddress(string raw, out string address, out string display)
     {

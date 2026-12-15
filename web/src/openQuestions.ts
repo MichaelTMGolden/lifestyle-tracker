@@ -1,13 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { get, send } from './api'
 import {
+  attentionLabel,
   filterOpenQuestions,
   formatQuestionAge,
   kindLabel,
   nextMondayIso,
   providerLabel,
   tomorrowIso,
+  type QuestionAttention,
   type QuestionFocusFilter,
+  type QuestionImportance,
   type QuestionKind,
   type QuestionProvider,
   type QuestionProviderFilter,
@@ -15,13 +18,16 @@ import {
 } from './openQuestionHelpers'
 
 export {
+  attentionLabel,
   filterOpenQuestions,
   formatQuestionAge,
   kindLabel,
   nextMondayIso,
   providerLabel,
   tomorrowIso,
+  type QuestionAttention,
   type QuestionFocusFilter,
+  type QuestionImportance,
   type QuestionKind,
   type QuestionProvider,
   type QuestionProviderFilter,
@@ -34,6 +40,10 @@ export type OpenQuestionItem = {
   provider: QuestionProvider
   scope: 'work' | 'personal'
   kind: QuestionKind
+  importance: QuestionImportance
+  attentionType: QuestionAttention
+  estimatedMinutes: number
+  whyMine: string | null
   status: QuestionStatus
   channelName: string | null
   threadId: string | null

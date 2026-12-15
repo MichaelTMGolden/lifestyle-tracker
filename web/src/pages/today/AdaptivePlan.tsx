@@ -20,14 +20,14 @@ const display = (x: DayItem) => x.kind === 'habit' && x.tracksTime && /^(guitar|
   ? `Practise ${x.title.toLocaleLowerCase()}` : x.title
 const label = (x: DayItem) => x.kind === 'backlog' ? `Give it ${x.minutes} min` :
   x.kind === 'habit' && x.tracksTime ? 'Start focus' :
-  x.kind === 'brief' ? 'View request' : 'Mark done'
+  x.kind === 'brief' || x.kind === 'open_question' ? 'View request' : 'Mark done'
 
 function Primary({ plan, item }: { plan: DayPlan; item: DayItem }) {
   const timed = item.kind === 'habit' && item.tracksTime
   if (!item.fits) return <Button variant="primary" onClick={() => plan.show({ id: item.id })}>See details</Button>
   return <Button variant="primary" icon={timed ? 'play' : undefined} disabled={plan.busy || plan.pending.includes(item.sourceId)}
     onClick={() => item.kind === 'backlog' ? plan.show({ starter: item.id }) :
-      timed ? plan.begin(item) : item.kind === 'brief' ? plan.show({ id: item.id }) : plan.complete(item)}>
+      timed ? plan.begin(item) : (item.kind === 'brief' || item.kind === 'open_question') ? plan.show({ id: item.id }) : plan.complete(item)}>
     {label(item)}
   </Button>
 }
@@ -49,7 +49,7 @@ export function AdaptiveFocus({ plan }: Props) {
     <h2>{display(item)}</h2>
     {item.kind === 'habit' && item.goalId &&
       <Link to={`/goals/${item.goalId}`} className="ct-goal">{item.detail}</Link>}
-    {(item.kind === 'backlog' || item.urgent) && <small className="dp-origin">{item.detail}</small>}
+    {(item.kind === 'backlog' || item.kind === 'open_question' || item.urgent) && <small className="dp-origin">{item.detail}</small>}
     <p>{item.reason}</p>
     {!item.fits && <small className="dp-origin">{p.activeTimer ? 'After your focus session' :
       p.busyUntil ? 'After your call' : 'For your next free stretch'}</small>}
@@ -92,7 +92,8 @@ function Row({ x, plan, now = false, aside = false }: { x: DayItem; plan: DayPla
       <strong>{x.title}</strong><small>{aside ? x.pauseUntil
         ? `Paused until ${new Date(x.pauseUntil + 'T12:00:00').toLocaleDateString('en-IE', { day: 'numeric', month: 'short' })}` : 'Set aside'
         : x.pinned ? 'Pinned' : x.urgent ? x.detail : x.kind === 'backlog' ? 'Long-term to-do' :
-          now ? 'Suggested next' : x.kind === 'habit' ? (x.goalId ? 'Goal' : 'Habit') : x.kind === 'brief' ? 'You owe' :
+          now ? 'Suggested next' : x.kind === 'habit' ? (x.goalId ? 'Goal' : 'Habit') :
+          (x.kind === 'brief' || x.kind === 'open_question') ? 'You owe' :
             x.kind === 'promise' ? 'Promise' : 'To-do'} · {x.minutes} min</small>
     </button>
     {aside && !plan.data?.lighter && !plan.data?.lightDayMode
@@ -249,10 +250,12 @@ function PlanSheets({ plan, data }: Props) {
           {p.short && ' · 10-minute limit'}</small>
       </div>
       {p.calendarNotice && <p className="td-hint">{p.calendarNotice}</p>}
+      {x.kind === 'open_question' && x.sourceUrl && /^https:\/\//i.test(x.sourceUrl) &&
+        <a href={x.sourceUrl} target="_blank" rel="noopener noreferrer" className="dp-link">Open message ↗</a>}
       {x.kind === 'brief' && related?.sources.filter(s => /^https:\/\//i.test(s.url)).slice(0, 3).map((s, i) =>
         <a key={i} href={s.url} target="_blank" rel="noopener noreferrer" className="dp-link">{s.label}</a>)}
       {x.goalId && <Link className="dp-link" to={`/goals/${x.goalId}`}>View goal</Link>}
-      {(x.kind === 'brief' || x.kind === 'promise') && <Link className="dp-link" to="/brief">View daily brief</Link>}
+      {(x.kind === 'brief' || x.kind === 'promise' || x.kind === 'open_question') && <Link className="dp-link" to="/brief">View daily brief</Link>}
       {!x.fits && !aside && <p className="td-hint">Save this idea for when you have {x.minutes} minutes free.</p>}
       {x.checkIn && !aside && <div className="dp-checkin">
         <b>Still worth doing?</b>
@@ -264,7 +267,8 @@ function PlanSheets({ plan, data }: Props) {
         <Primary plan={plan} item={x} />}
       {!current && !aside && (!p.short || x.minutes <= 10) &&
         <Button onClick={() => plan.command('choose', x.id)}>Pick this next</Button>}
-      <ListRow icon={x.tracksTime ? 'plus' : 'check'} title={x.tracksTime ? 'Log minutes' : x.kind === 'brief' ? 'Mark handled' :
+      <ListRow icon={x.tracksTime ? 'plus' : 'check'} title={x.tracksTime ? 'Log minutes' :
+        (x.kind === 'brief' || x.kind === 'open_question') ? 'Mark handled' :
         x.kind === 'backlog' ? 'Mark whole to-do done' : 'Mark done'} onClick={() => plan.complete(x)} />
       <ListRow icon="pin" title={x.pinned ? 'Unpin from today' : 'Pin to today'}
         meta={x.pinned ? 'Allow this to move again.' : 'Keep it on the plan even on a lighter day.'}
