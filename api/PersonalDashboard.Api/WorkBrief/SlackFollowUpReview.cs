@@ -143,7 +143,10 @@ internal static partial class SlackFollowUpReview
         Time order, channel membership, adjacency, shared common words, generic acknowledgments, or an emoji
         are insufficient on their own. A promise to do something can answer a question about the owner's choice
         or plan, but never proves the promised work was completed. If the person asked for a result, a promise
-        to check later does not give that result. Keep answered=false when a different request could equally
+        to check later does not give that result. When inSameThread=true and the question asks whether an existing or
+        proposed date, plan, or option is okay or should hold vs. move/push back, a conversational status-quo approval
+        from the owner (e.g. "I'm happy", "I'm happy with that", "fine by me", "works for me", "all good") confirms
+        the proposed baseline and counts as answered=true. Keep answered=false when a different request could equally
         explain the reply, it changes the topic, the reply is partial, or its attribution is uncertain.
         For a match, copy short verbatim excerpts of up to 350 characters from the question and reply that
         establish the link; include the distinguishing detail. For every other pair return empty quotes.

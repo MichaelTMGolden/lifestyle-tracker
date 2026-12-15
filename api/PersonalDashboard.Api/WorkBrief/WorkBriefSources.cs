@@ -246,7 +246,8 @@ internal sealed partial class WorkBriefSources(HttpClient client, IConfiguration
         return (user, team);
     }
 
-    public async Task<List<BriefEvidence>> SlackAsync(string token, DateTimeOffset since, List<string> warnings, CancellationToken ct)
+    public async Task<List<BriefEvidence>> SlackAsync(string token, DateTimeOffset since, List<string> warnings, CancellationToken ct,
+        DateTimeOffset? hydrateChannelThreadsThrough = null)
     {
         var (user, team) = await SlackIdentityAsync(token, ct);
         var result = new List<SlackHit>();
@@ -262,8 +263,66 @@ internal sealed partial class WorkBriefSources(HttpClient client, IConfiguration
         }
         if (failed.Count == 2) throw new HttpRequestException("Slack search unavailable.");
         if (failed.Count == 1) warnings.Add($"Slack {failed[0]} could not be checked.");
+
+        if (hydrateChannelThreadsThrough is { } nowTime)
+            await HydrateRootChannelThreadRepliesAsync(token, user, team, since.ToUnixTimeSeconds(), nowTime.ToUnixTimeSeconds() + 1, result, ct);
+
         var replies = await RecentSlackRepliesAsync(result, warnings, ct);
         return SlackEvidence(result, replies).DistinctBy(e => e.Key).ToList();
+    }
+
+    private async Task HydrateRootChannelThreadRepliesAsync(string token, string user, string team, long sinceUnix,
+        long beforeUnix, List<SlackHit> hits, CancellationToken ct)
+    {
+        var rootPostsByChannel = hits
+            .Where(h => h.ChannelPost && h.Hit.Pointer != null && DirectWorkActions.IsIncomingRequest(h.Hit.Text) &&
+                        !h.Turns.Any(t => t.IsOwner && t.SlackReplyPointer is { } p && ParseSlackTime(p.ConversationId.Split(':').Last()) == h.Hit.Time))
+            .GroupBy(h => h.Scope.Split(':')[0], StringComparer.Ordinal)
+            .Take(4)
+            .ToList();
+
+        foreach (var channelGroup in rootPostsByChannel)
+        {
+            var channel = channelGroup.Key;
+            if (!Regex.IsMatch(channel, @"^[CG][A-Z0-9]+$")) continue;
+            try
+            {
+                using var doc = await SlackSearchAsync(token, new Dictionary<string, object>
+                {
+                    ["query"] = $"from:<@{user}> in:<#{channel}>",
+                    ["channel_types"] = new[] { "mpim", "private_channel", "public_channel" },
+                    ["after"] = sinceUnix,
+                    ["before"] = beforeUnix,
+                    ["limit"] = SlackMatches,
+                }, ct);
+
+                foreach (var reply in doc.RootElement.GetProperty("results").Array("messages"))
+                {
+                    if (reply.Str("team_id") != team || reply.Str("channel_id") != channel ||
+                        reply.Str("author_user_id") != user || SlackBot(reply))
+                        continue;
+                    var replyThread = SlackThread(reply);
+                    var parentTime = ParseSlackTime(replyThread);
+                    var replyTime = ParseSlackTime(reply.Str("message_ts"));
+                    var text = Clip(reply.Str("content").Trim(), 1100);
+                    if (parentTime <= 0 || replyTime <= parentTime || text.Length == 0) continue;
+
+                    var canonicalTs = replyTime.ToString("0.################", CultureInfo.InvariantCulture);
+                    var key = BriefEvidence.KeyFor("Slack statement", $"{team}:{channel}:{canonicalTs}");
+                    var ownerTurn = new MessageTurn(replyTime, "You", text, true, false, "mentioned", false, key)
+                    {
+                        SlackReplyPointer = new("Slack", $"{team}:{channel}:{replyThread}", canonicalTs, replyTime)
+                    };
+
+                    foreach (var rootPost in channelGroup.Where(m => m.Hit.Time == parentTime))
+                    {
+                        if (rootPost.Turns.All(t => t.Key != ownerTurn.Key))
+                            rootPost.Turns.Add(ownerTurn);
+                    }
+                }
+            }
+            catch (Exception ex) when (IsReadFailure(ex, ct)) { /* Non-fatal; existing sweep continues. */ }
+        }
     }
 
     private sealed record SlackHit(string Scope, string Title, string Target, MessageTurn Hit, List<MessageTurn> Turns, bool ChannelPost);
@@ -356,15 +415,23 @@ internal sealed partial class WorkBriefSources(HttpClient client, IConfiguration
         return new(matches, oldest, meta.Str("next_cursor"), limited, scanned);
     }
 
+    private static bool IsRootThreadReply(SlackHit hit, MessageTurn turn) =>
+        hit.ChannelPost && turn.IsOwner && turn.SlackReplyPointer is { } p &&
+        ParseSlackTime(p.ConversationId.Split(':').Last()) == hit.Hit.Time;
+
     private static List<BriefEvidence> SlackEvidence(List<SlackHit> matches, Dictionary<string, MessageTurn> replies)
     {
         return matches.GroupBy(m => m.Scope).Select(group => {
             var latest = group.MaxBy(m => m.Hit.Time)!;
-            var covered = group.SelectMany(hit => hit.ChannelPost ? [hit.Hit] : hit.Turns).Select(t => t.Key).ToHashSet();
+            var covered = group.SelectMany(hit => hit.ChannelPost
+                ? hit.Turns.Where(t => t.Key == hit.Hit.Key || IsRootThreadReply(hit, t))
+                : hit.Turns).Select(t => t.Key).ToHashSet();
             var answered = replies.Where(kv => covered.Contains(kv.Key)).ToDictionary();
             // Prefer a search hit over incidental copies of it in neighbouring context.
-            // In a channel only the targeted post and its verified response belong in the brief.
-            var context = group.Where(m => !m.ChannelPost).SelectMany(m => m.Turns).Concat(answered.Values);
+            // In a channel only the targeted post and its verified or in-thread owner response belong in the brief.
+            var context = group.Where(m => !m.ChannelPost).SelectMany(m => m.Turns)
+                .Concat(group.Where(m => m.ChannelPost).SelectMany(m => m.Turns.Where(t => IsRootThreadReply(m, t))))
+                .Concat(answered.Values);
             var turns = group.Select(m => m.Hit).Concat(context).DistinctBy(t => t.Time)
                 .OrderBy(t => t.Time).TakeLast(8).ToList();
             var lines = turns.Select(t => $"{FormatTime((long)t.Time)} · {t.Actor}: {t.Text}");
