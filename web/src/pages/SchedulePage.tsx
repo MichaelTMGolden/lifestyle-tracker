@@ -3,6 +3,7 @@
 // block for its details and a note for this week only. Upload a timetable as the
 // default or as a temporary routine that reverts on a date.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { api, type ScheduleBlock, type ScheduleDay } from '../api'
 import { useNowMinutes, usePoll } from '../hooks'
 import { categoryColor, fmtDate, fmtMinutes, withNowLine } from '../lib'
@@ -80,7 +81,7 @@ export default function SchedulePage() {
       <button type="button" className={`sc-block${live ? ' sc-block--now' : ''}`} onClick={() => setSelected({ block: b, day: d })}
         style={{ ['--cat' as string]: categoryColor[b.category] ?? 'var(--rite-muted)' }}>
         <span className="sc-block__time">{fmtMinutes(b.startMinutes)}{b.durationMinutes ? <small>{b.durationMinutes}m</small> : null}</span>
-        <span className="sc-block__text"><span>{b.restWeek ? 'Recovery time' : b.activity}{b.protected && <span className="sc-star" aria-label="protected"> ★</span>}</span>
+        <span className="sc-block__text"><span>{b.restWeek ? 'Recovery time' : b.activity}{b.ghostProtected && <span className="sc-star" aria-label="protected"> ★</span>}</span>
           <small>{b.restWeek ? 'Usually ' + b.activity : b.weekOverride ? `This week: ${b.weekOverride}` : b.category}</small></span>
       </button>
     </li>
@@ -96,7 +97,7 @@ export default function SchedulePage() {
     <header className="sc-head">
       <div>
         <h1>Routine</h1>
-        <p className="sc-head__sub">Your weekly template. Calendar events take precedence on the day.</p>
+        <p className="sc-head__sub">Only starred blocks and recovery time appear alongside your calendar. Tap a block to protect it.</p>
       </div>
       <Button size="sm" variant="quiet" icon="plus" disabled={busy} onClick={() => fileRef.current?.click()}>{busy ? 'Importing…' : 'Upload'}</Button>
       <input ref={fileRef} type="file" accept=".md,.markdown,.txt" hidden onChange={e => { if (e.target.files?.length) setPending(e.target.files[0]); e.target.value = '' }} />
@@ -124,27 +125,36 @@ export default function SchedulePage() {
         </section>)}
       </div>}
 
-    <BlockSheet selected={selected} onClose={() => setSelected(null)} onSave={saveNote} onRestore={restoreBlock} />
+    <Sheet open={selected != null} onClose={() => setSelected(null)} title={selected?.block.activity ?? ''} labelledBy="sc-block-title">
+      {selected && <BlockDetail key={selected.block.id} block={selected.block} day={selected.day} onSave={saveNote} onRestore={restoreBlock}
+        onProtect={async enabled => {
+          const result = await api.setGhostProtection(selected.block.id, enabled)
+          setSelected(prev => prev?.block.id === result.id ? { ...prev, block: { ...prev.block, ghostProtected: result.ghostProtected } } : prev)
+          await load()
+        }} />}
+    </Sheet>
     <ImportSheet file={pending} hasDefault={status.hasDefault} busy={busy} onCancel={() => setPending(null)} onApply={doImport} />
   </div>
 }
 
-function BlockSheet({ selected, onClose, onSave, onRestore }: {
-  selected: { block: ScheduleBlock; day: string } | null; onClose: () => void; onSave: (id: number, text: string) => Promise<void>
-  onRestore: (id: number, week: string) => Promise<void>
-}) {
-  return <Sheet open={selected != null} onClose={onClose} title={selected?.block.activity ?? ''} labelledBy="sc-block-title">
-    {selected && <BlockDetail key={selected.block.id} block={selected.block} day={selected.day} onSave={onSave} onRestore={onRestore} />}
-  </Sheet>
-}
-
-function BlockDetail({ block, day, onSave, onRestore }: { block: ScheduleBlock; day: string; onSave: (id: number, text: string) => Promise<void>; onRestore: (id: number, week: string) => Promise<void> }) {
+function BlockDetail({ block, day, onSave, onRestore, onProtect }: { block: ScheduleBlock; day: string; onSave: (id: number, text: string) => Promise<void>; onRestore: (id: number, week: string) => Promise<void>; onProtect: (enabled: boolean) => Promise<void> }) {
+  const qc = useQueryClient()
   const end = block.durationMinutes != null ? block.startMinutes + block.durationMinutes : null
   const override = block.weekOverride ?? null
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(override ?? block.details ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const protect = async () => {
+    setBusy(true); setError('')
+    try {
+      await onProtect(!block.ghostProtected)
+      // Avoid flashing an outdated Start focus action on the way back to Today.
+      qc.removeQueries({ queryKey: ['day-plan'], type: 'inactive' })
+      await Promise.all(['today-bundle', 'day-plan'].map(key => qc.invalidateQueries({ queryKey: [key] })))
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
   const run = async (value: string) => {
     setBusy(true); setError('')
     try { await onSave(block.id, value); setEditing(false); if (!value) setText(block.details ?? '') }
@@ -153,8 +163,12 @@ function BlockDetail({ block, day, onSave, onRestore }: { block: ScheduleBlock; 
   }
   return <div className="sc-detail">
     <p className="sc-detail__when" style={{ ['--cat' as string]: categoryColor[block.category] ?? 'var(--rite-muted)' }}>
-      <span className="sc-dot" aria-hidden="true" />{block.category}{block.protected ? ' · protected' : ''} · {day} {fmtMinutes(block.startMinutes)}{end != null ? `–${fmtMinutes(end)}` : ' onward'}
+      <span className="sc-dot" aria-hidden="true" />{block.category}{block.ghostProtected ? ' · protected' : ''} · {day} {fmtMinutes(block.startMinutes)}{end != null ? `–${fmtMinutes(end)}` : ' onward'}
     </p>
+    {!block.restWeek && block.activity !== 'Recovery time' &&
+      <Button size="sm" icon="schedule" disabled={busy} aria-pressed={!!block.ghostProtected} onClick={() => void protect()}>
+        {block.ghostProtected ? 'Make this time flexible' : 'Protect this time each week'}
+      </Button>}
     {block.notes && <p className="sc-p">{block.notes}</p>}
     {block.restWeek && <Button size="sm" disabled={busy} onClick={async () => {
       setBusy(true); setError('')

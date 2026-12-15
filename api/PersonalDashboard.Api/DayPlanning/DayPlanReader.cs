@@ -1,7 +1,9 @@
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.AssistantChat;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Endpoints;
+using PersonalDashboard.Api.Health;
 using PersonalDashboard.Api.Schedule;
 using PersonalDashboard.Api.WorkBrief;
 
@@ -11,7 +13,8 @@ internal static partial class DayPlanReader
 {
     internal static async Task<PlanInputs> ReadAsync(AppDbContext db, IHttpClientFactory clients,
         IConfiguration config, ClientClock clock, WorkBriefResult? brief, CancellationToken ct,
-        IWorkTokenSource? tokens = null, ChatPlanningWindow.WorkCoverage? workMeetings = null)
+        IWorkTokenSource? tokens = null, ChatPlanningWindow.WorkCoverage? workMeetings = null,
+        SavedPlan? saved = null)
     {
         var mode = await LightDayPlan.ReadModeAsync(db, clock.Today, ct);
         var day = clock.Today;
@@ -27,8 +30,24 @@ internal static partial class DayPlanReader
         await AddTasksAsync(db, day, candidates, claims, ct);
         var completed = await AddHabitsAsync(db, day, timers.Select(t => t.HabitId).ToHashSet(), candidates, claims, ct);
         if (brief != null) AddWork(brief, dublinDay, candidates, claims);
+        await AddBacklogAsync(db, clock, candidates, claims, saved, ct);
         var context = completed.Count == 0 ? null : "Already logged today: " + string.Join(", ", completed.Take(12));
-        return new(candidates, events, mode, notice, context, timers.Count == 0 ? null : Clip(timers[0].Name));
+        return new(candidates, events, mode, notice, context, timers.Count == 0 ? null : Clip(timers[0].Name),
+            Gentle: await GentlePaceAsync(db, clock, ct));
+    }
+
+    // Keep health readings local. Missing, stale, imported and sample readings never imply low capacity.
+    private static async Task<bool> GentlePaceAsync(AppDbContext db, ClientClock clock, CancellationToken ct)
+    {
+        var since = clock.TodayStartUtc.AddDays(-1);
+        var end = clock.TodayEndUtc;
+        var inputs = await db.MetricSamples.AsNoTracking().Include(m => m.DataSource)
+            .Where(m => m.RecordedAt >= since && m.RecordedAt < end &&
+                (m.MetricKey == "sleep_score" || m.MetricKey == "resting_hr" || m.MetricKey == "stress_avg"))
+            .OrderByDescending(m => m.RecordedAt).Take(1100).ToListAsync(ct);
+        if (inputs.Count < 3) return false;
+        var settings = await db.DashboardSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Id == 1, ct) ?? new();
+        return ReadinessCalculator.Calculate(inputs, clock, settings.RestingHrBaseline).Label is "Strained" or "Depleted";
     }
 
     private static AgentBriefOverlay.Claims Coverage(WorkBriefResult? brief, DateOnly day)
@@ -65,6 +84,72 @@ internal static partial class DayPlanReader
             .Select(t => new { t.Id, t.Title }).Take(36).ToListAsync(ct);
         foreach (var t in daily.Where(t => !claims.Covers(t.Title)).Take(12))
             candidates.Add(new($"daily-{t.Id}", "daily", t.Id.ToString(), Clip(t.Title), "Today’s checklist", 10));
+    }
+
+    private static async Task AddBacklogAsync(AppDbContext db, ClientClock clock, List<PlanCandidate> candidates,
+        AgentBriefOverlay.Claims claims, SavedPlan? saved, CancellationToken ct)
+    {
+        var day = clock.Today;
+        var now = new DateTimeOffset(clock.UtcNow);
+        saved = saved?.Day == day ? saved : new(day);
+        var paused = saved.Feedback.Where(x => x.Value.PauseUntil > day).Select(x => x.Key);
+        var aside = saved.Deferred.Concat(paused).ToHashSet();
+        var retained = saved.Pins.Concat(aside).Concat(saved.Picks.Select(p => p.Id))
+            .Append(saved.Selected).Append(saved.KeepCurrent)
+            .Where(s => s?.StartsWith("backlog-", StringComparison.Ordinal) == true)
+            .Select(s => long.TryParse(s![8..], out var id) ? id : 0).Where(i => i > 0).Distinct().ToArray();
+
+        // A tentative start never schedules the task or changes its due date. Re-check eligibility
+        // even for saved suggestions, but don't lose pins and snoozes when the sample rotates.
+        var inbox = db.TodoItems.AsNoTracking().Where(t => t.CompletedAt == null && !t.IsPriority &&
+            t.PlannedFor == null && t.DueAt == null && t.CreatedAt <= now &&
+            !db.DailyTodos.Any(d => d.Date == day && d.Title.ToLower() == t.Title.ToLower()))
+            .Select(t => new { t.Id, t.Title, t.CreatedAt });
+        var rows = await inbox.OrderByDescending(t => retained.Contains(t.Id))
+            .ThenBy(t => t.CreatedAt).ThenBy(t => t.Id).Take(retained.Length + 24).ToListAsync(ct);
+        if (rows.Count == 0) return;
+        var fresh = rows.Where(t => !retained.Contains(t.Id)).ToList();
+        // Give the oldest item a chance, then rotate the alternatives daily. A large inbox
+        // costs one extra bounded page of titles and dates, never all the private task notes.
+        var count = fresh.Count < 24 ? fresh.Count : await inbox.CountAsync(t => !retained.Contains(t.Id), ct);
+        int offset = count < 2 ? 0 : 1 + day.DayNumber % (count - 1);
+        var rotating = count <= fresh.Count ? fresh.Skip(offset).ToList() :
+            await inbox.Where(t => !retained.Contains(t.Id)).OrderBy(t => t.CreatedAt).ThenBy(t => t.Id)
+                .Skip(offset).Take(24).ToListAsync(ct);
+        var order = rows.Where(t => retained.Contains(t.Id)).Concat(fresh.Take(1)).Concat(rotating).Concat(fresh);
+        static string TitleKey(string text) => string.Join(' ', Clip(text).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var titles = candidates.Select(c => TitleKey(c.Title)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var open = 0;
+        foreach (var t in order.DistinctBy(t => t.Id))
+        {
+            if (open >= 3 && !retained.Contains(t.Id)) break;
+            var title = TitleKey(t.Title);
+            if (title.Length == 0 || claims.Covers(t.Title) || DirectWorkActions.IsExcludedTask(title, "") ||
+                !titles.Add(title)) continue;
+            var key = $"backlog-{t.Id}";
+            var detail = t.CreatedAt == default ? "Long-term to-do" :
+                $"Long-term to-do · added {t.CreatedAt.UtcDateTime.AddMinutes(-clock.OffsetMinutes):d MMM yyyy}";
+            candidates.Add(new(key, "backlog", t.Id.ToString(), title, detail, 10, Starter: Starter(title)));
+            if (!aside.Contains(key)) open++;
+        }
+    }
+
+    // Useful even before the morning ranking runs. Avoid implying that the whole task can
+    // be finished in ten minutes or that Ghostie will take any external action.
+    private static string Starter(string title)
+    {
+        bool Has(string pattern) => Regex.IsMatch(title, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (Has(@"\b(clean|tidy|clear|sort|declutter|organi[sz]e|unsubscribe)\b"))
+        {
+            if (Has(@"\b(e-?mails?|inbox|gmail)\b"))
+                return "Pick one frequent sender and review the last five emails for anything you still need.";
+            if (Has(@"\b(photos?|pictures?|images?)\b"))
+                return "Pick one month and mark five photos worth keeping.";
+            return "Pick one small area and sort just the first five items.";
+        }
+        if (Has(@"^(research|compare|look into|investigate)\b"))
+            return "Pick one question you need answered and note what one reliable source says.";
+        return "List the first two steps and spend the remaining time on just the first one.";
     }
 
     private static async Task<List<string>> AddHabitsAsync(AppDbContext db, DateOnly day, HashSet<int> running,

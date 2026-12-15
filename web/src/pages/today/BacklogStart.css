@@ -1,0 +1,7 @@
+.dp-starter { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--rite-2); overflow-wrap: anywhere; }
+.dp-starter h3, .dp-starter p { margin: 0; line-height: 1.4; }
+.dp-starter h3 { font-size: 18px; }
+.dp-starter [role="timer"] { justify-self: center; display: flex; padding: var(--rite-3) 0; }
+.dp-starter .ui-ring__label { font-size: 32px; font-variant-numeric: tabular-nums; }
+.dp-starter [role="status"] { color: var(--rite-muted); font-size: 14px; text-align: center; margin-bottom: var(--rite-2); }
+.dp-starter .ui-btn { white-space: normal; line-height: 1.25; }

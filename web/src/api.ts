@@ -165,6 +165,7 @@ export interface ScheduleBlock {
   restWeek?: string | null
   category: string
   protected: boolean
+  ghostProtected?: boolean
   overlapped?: boolean
 }
 
@@ -617,6 +618,8 @@ export const api = {
   todayBundle: () => get<TodayBundle>('/api/today/bundle'),
   scheduleToday: () => get<ScheduleToday>('/api/schedule/today'),
   scheduleWeek: () => get<ScheduleDay[]>('/api/schedule/week'),
+  setGhostProtection: (id: number, enabled: boolean) =>
+    send<{ id: number; ghostProtected: boolean }>('PUT', `/api/schedule/blocks/${id}/ghost-protection`, { enabled }),
   importSchedule: async (file: File, mode: 'default' | 'temporary', revertOn?: string) => {
     const fd = new FormData()
     fd.append('file', file)

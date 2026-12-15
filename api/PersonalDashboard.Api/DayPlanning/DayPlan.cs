@@ -1,7 +1,11 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace PersonalDashboard.Api.DayPlanning;
+
+// A snooze is feedback about a suggestion, never a change to the underlying task.
+internal sealed record SuggestionFeedback(DateOnly LastSkipped, int DaysSkipped, DateOnly? PauseUntil = null);
 
 // Only the model's ordering, evidence fingerprints and explicit preferences are stored.
 // Every response is rebuilt from the live set of eligible dashboard records.
@@ -18,18 +22,24 @@ internal sealed record SavedPlan(DateOnly Day)
     public DateTimeOffset? ShortUntil { get; init; }
     public DateTimeOffset? BusyUntil { get; init; }
     public bool Lighter { get; init; }
+    [JsonIgnore] public Dictionary<string, SuggestionFeedback> Feedback { get; init; } = [];
 }
 
 internal sealed record DayAction(string Action, DateOnly Day, string? Id = null);
 internal sealed record DayItem(string Id, string Kind, string SourceId, string Title, string Detail, int Minutes,
-    string Reason, string When, bool Pinned, bool Urgent, bool Fits, bool TracksTime, int? GoalId, bool Ai);
+    string Reason, string When, bool Pinned, bool Urgent, bool Fits, bool TracksTime, int? GoalId, bool Ai,
+    bool CheckIn = false, DateOnly? PauseUntil = null, bool OutsideWork = false);
 internal sealed record DayView(DateOnly Day, DateTimeOffset? GeneratedAt, DateTimeOffset? LastAttempt, bool NeedsPlan,
     DayItem? Current, DayItem[] Later, DayItem[] Aside, PlanEvent[] Events,
     string? CalendarNotice, int Available, string? LightDayMode, bool Lighter, bool Short,
-    DateTimeOffset? BusyUntil, string? ActiveTimer, string? Message = null);
+    DateTimeOffset? BusyUntil, string? ActiveTimer, string? Message = null, bool Gentle = false);
 
 internal static class DayPlan
 {
+    internal static bool Snoozed(SavedPlan plan, PlanCandidate c) =>
+        !c.Urgent && !plan.Pins.Contains(c.Id) &&
+        (plan.Deferred.Contains(c.Id) || plan.Feedback.GetValueOrDefault(c.Id)?.PauseUntil > plan.Day);
+
     internal static string Stamp(PlanCandidate c) => Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes($"{c.Kind}\n{c.Title}\n{c.GoalId}\n{c.Detail}")))[..20];
 
@@ -72,55 +82,78 @@ internal static class DayPlan
             var pinned = saved.Pins.Contains(c.Id);
             var urgent = c.Urgent;
             var minutes = Math.Clamp(pick?.Minutes ?? c.Minutes, 1, 120);
-            // A shorter practice session still advances a habit. Never silently shrink a task or meeting.
-            if (c.TracksTime && available >= 10 && minutes > available)
-                minutes = available >= 25 ? 25 : available >= 15 ? 15 : 10;
+            // A short gap does not turn a future suggestion into an instruction to squeeze it in.
+            if ((limited || input.Gentle) && (c.TracksTime || c.Kind == "backlog"))
+                minutes = Math.Min(10, minutes);
             var part = pick?.When ?? "Anytime";
             var when = Part(part, clock.LocalNow.Hour) == 1 || (part == "Afternoon" && clock.LocalNow.Hour >= 17)
                 ? "Later today" : part;
-            var absent = !urgent && !pinned && (light || saved.Deferred.Contains(c.Id));
-            var label = c.Kind == "habit" ? "A habit in your current focus." :
-                c.Work ? "A follow-up in your daily brief." : "On your list for today.";
-            var item = new DayItem(c.Id, c.Kind, c.SourceId, c.Title, c.Detail, minutes,
-                pick?.Reason ?? label, when, pinned, urgent, available >= minutes, c.TracksTime, c.GoalId, pick != null);
+            var feedback = saved.Feedback.GetValueOrDefault(c.Id);
+            var paused = feedback?.PauseUntil > clock.Today ? feedback.PauseUntil : null;
+            var absent = !urgent && !pinned && (light || Snoozed(saved, c));
+            var label = c.Starter ?? (c.Kind == "habit" ? "A habit in your current focus." :
+                c.Work ? "A follow-up in your daily brief." : "On your list for today.");
             // Respect deliberate selections. Avoid routinely putting work ahead of personal time.
             var outsideWork = c.Work && (clock.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday ||
                 clock.LocalNow.Hour is < 8 or >= 18);
-            var priority = c.Id == saved.Selected ? 0 : urgent ? 1 : outsideWork && !pinned ? 6 :
-                c.Id == saved.KeepCurrent && saved.Pins.Length > 0 ? 2 : pinned ? 3 : pick != null ? 4 : 5;
+            var checkIn = !urgent && !pinned && feedback is { DaysSkipped: >= 2 } && paused == null;
+            var item = new DayItem(c.Id, c.Kind, c.SourceId, c.Title, c.Detail, minutes,
+                pick?.Reason ?? label, when, pinned, urgent, available >= minutes, c.TracksTime, c.GoalId, pick != null,
+                checkIn, paused, outsideWork && !pinned);
+            var priority = c.Id == saved.Selected ? 0 : urgent ? 1 : item.OutsideWork ? 7 :
+                c.Id == saved.KeepCurrent && saved.Pins.Length > 0 ? 2 : pinned ? 3 : pick != null ? 4 :
+                c.Kind == "backlog" ? 6 : 5;
             return (item, absent, priority, slot: Part(part, clock.LocalNow.Hour),
                 rank: pick == null ? int.MaxValue : index, normal: c.Minutes);
         }).OrderBy(x => x.priority).ThenBy(x => x.slot).ThenBy(x => x.rank).ToArray();
 
         var open = ranked.Where(x => !x.absent).ToArray();
-        var eligible = open.Where(x => x.item.Fits && x.priority < 6 &&
+        var eligible = open.Where(x => (!limited || x.item.Minutes <= 10) && x.priority < 7 &&
             (!light || x.item.Urgent || x.priority == 0));
-        // Offer a naturally short activity first in a tight window.
-        var current = eligible.OrderBy(x => Math.Min(x.priority, 4))
-            .ThenBy(x => available < 20 && x.normal > available).Select(x => x.item).FirstOrDefault();
-        var canRank = input.Candidates.Any(c => c.Urgent || !saved.Deferred.Contains(c.Id));
+        // Current means the next idea. Fits governs immediate starts only. Only an explicit
+        // time limit changes the ranking to favour a naturally short option.
+        var current = eligible.OrderBy(x => limited ? Math.Min(x.priority, 4) : x.priority)
+            .ThenBy(x => limited && x.normal > 10).Select(x => x.item).FirstOrDefault();
+        var canRank = input.Candidates.Any(c => !Snoozed(saved, c));
         return new(clock.Today, saved.GeneratedAt, saved.LastAttempt, !input.AwaitingBrief && NeedsPlan(saved, clock) && canRank,
             current, open.Where(x => x.item != current).Select(x => x.item).ToArray(),
             ranked.Where(x => x.absent).Select(x => x.item).ToArray(), events, input.CalendarNotice,
-            available, input.LightDayMode, saved.Lighter, limited, busy, input.ActiveTimer);
+            available, input.LightDayMode, saved.Lighter, limited, busy, input.ActiveTimer, Gentle: input.Gentle);
     }
 
     internal static SavedPlan? Adjust(SavedPlan plan, DayView view, DayAction action, DateTimeOffset now)
     {
         var id = action.Id;
         var item = view.Later.Concat(view.Aside).Append(view.Current).FirstOrDefault(x => x?.Id == id);
+        Dictionary<string, SuggestionFeedback> Feedback(string key, bool skip = false, bool pause = false)
+        {
+            var changed = new Dictionary<string, SuggestionFeedback>(plan.Feedback);
+            if (skip)
+            {
+                var previous = changed.GetValueOrDefault(key);
+                var count = previous == null ? 1 : previous.DaysSkipped + (previous.LastSkipped < plan.Day ? 1 : 0);
+                changed[key] = new(plan.Day, Math.Min(2, count), pause ? plan.Day.AddDays(7) : null);
+            }
+            else changed.Remove(key);
+            return changed;
+        }
         return action.Action switch
         {
             "pin" when item != null => plan with {
                 Pins = [.. plan.Pins.Append(item.Id).Distinct().TakeLast(64)],
                 Deferred = [.. plan.Deferred.Except([item.Id])],
+                Feedback = Feedback(item.Id),
                 KeepCurrent = view.Current?.Id },
             "unpin" when item != null => plan with { Pins = [.. plan.Pins.Except([item.Id])] },
-            "defer" when item is { Pinned: false, Urgent: false } => plan with {
+            "defer" or "pause" when item is { Pinned: false, Urgent: false } && !view.Aside.Contains(item) => plan with {
                 Deferred = [.. plan.Deferred.Append(item.Id).Distinct().TakeLast(64)],
+                Feedback = Feedback(item.Id, true, action.Action == "pause"),
+                KeepCurrent = id == plan.KeepCurrent ? null : plan.KeepCurrent,
                 Selected = id == plan.Selected ? null : plan.Selected },
-            "restore" when item != null => plan with { Deferred = [.. plan.Deferred.Except([item.Id])] },
-            "choose" when item is { Fits: true } && !view.Aside.Contains(item) => plan with { Selected = item.Id },
+            "restore" when item != null => plan with { Deferred = [.. plan.Deferred.Except([item.Id])],
+                Feedback = Feedback(item.Id) },
+            "choose" when item != null && (!view.Short || item.Minutes <= 10) && !view.Aside.Contains(item) =>
+                plan with { Selected = item.Id, Feedback = Feedback(item.Id) },
             "short" => plan with { ShortUntil = now.AddMinutes(10), Selected = null, KeepCurrent = null },
             "unlimit" => plan with { ShortUntil = null, Selected = null },
             "call" => plan with { BusyUntil = now.AddMinutes(30), Selected = null, KeepCurrent = null },

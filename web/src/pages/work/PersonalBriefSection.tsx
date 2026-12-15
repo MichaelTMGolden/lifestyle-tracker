@@ -37,7 +37,7 @@ export function PersonalBriefSection({ data, day }: { data: PersonalBrief; day: 
   return <details className="wb-fold wb-personal">
     <summary>Personal plans, goals &amp; habits <Icon name="chevron" size={17}/></summary>
     <div className="wb-personal-grid">
-      <PersonalGroup title="Calendar" icon="plan" more={overflow('calendar')} to="/schedule" destination="Schedule" empty="No personal events."
+      <PersonalGroup title="Calendar" icon="plan" more={overflow('calendar')} to="/tasks?view=today" destination="Plan" empty="No personal events."
         note={calendarNote}
         rows={data.calendar.map((event, index) => <li key={index}><b>{event.title}</b><small>{event.allDay ? 'All day' : `${dublinTime(event.startsAt)}–${dublinTime(event.endsAt)}`}</small></li>)}/>
       <PersonalGroup title="To-dos" icon="check" more={overflow('todos')} to="/tasks?view=today" destination="Plan" empty="No open to-dos due or planned."

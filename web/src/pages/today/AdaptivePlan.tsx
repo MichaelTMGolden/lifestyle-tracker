@@ -9,6 +9,8 @@ import { useToast } from '../../ui/hooks'
 import { useWorkBrief } from '../work/useWorkBrief'
 import { useDayPlan, type DayItem, type DayPlan, type PlanEvent } from './useDayPlan'
 import { LogTimeSheet } from './parts'
+import { BacklogStart } from './BacklogStart'
+import { alternatives } from './dayLayout'
 import './planner.css'
 
 type Props = { plan: DayPlan; data: TodayBundle }
@@ -16,13 +18,16 @@ const fullPath = '/tasks?view=day-plan'
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', hour12: false })
 const display = (x: DayItem) => x.kind === 'habit' && x.tracksTime && /^(guitar|piano|singing|violin|bass|drums)$/i.test(x.title)
   ? `Practise ${x.title.toLocaleLowerCase()}` : x.title
-const label = (x: DayItem) => x.kind === 'habit' && x.tracksTime ? 'Start focus' :
+const label = (x: DayItem) => x.kind === 'backlog' ? `Give it ${x.minutes} min` :
+  x.kind === 'habit' && x.tracksTime ? 'Start focus' :
   x.kind === 'brief' ? 'View request' : 'Mark done'
 
 function Primary({ plan, item }: { plan: DayPlan; item: DayItem }) {
   const timed = item.kind === 'habit' && item.tracksTime
+  if (!item.fits) return <Button variant="primary" onClick={() => plan.show({ id: item.id })}>See details</Button>
   return <Button variant="primary" icon={timed ? 'play' : undefined} disabled={plan.busy || plan.pending.includes(item.sourceId)}
-    onClick={() => timed ? plan.begin(item) : item.kind === 'brief' ? plan.show({ id: item.id }) : plan.complete(item)}>
+    onClick={() => item.kind === 'backlog' ? plan.show({ starter: item.id }) :
+      timed ? plan.begin(item) : item.kind === 'brief' ? plan.show({ id: item.id }) : plan.complete(item)}>
     {label(item)}
   </Button>
 }
@@ -37,34 +42,41 @@ export function AdaptiveFocus({ plan }: Props) {
   if (!p) return <LoadPlan plan={plan} />
   const item = p.current
   if (item) return <section className={`ct-lead${/guitar/i.test(item.title) && item.kind === 'habit' ? ' ct-guitar' : ''}`}>
-    <div className="ct-kicker"><Icon name={item.kind === 'habit' ? 'focus' : item.kind === 'brief' ? 'chat' : 'check'} size={18} />
-      Up next · {item.minutes} min
+    <div className="ct-kicker"><Icon name="ghost" size={19} />
+      Ghostie suggests · {item.minutes} min
       <button className="dp-why" aria-label="Why this suggestion?" onClick={() => plan.show({ id: item.id })}><Icon name="why" size={17} /></button>
     </div>
     <h2>{display(item)}</h2>
-    <p>{item.kind === 'habit' && item.goalId
-      ? <Link to={`/goals/${item.goalId}`} className="ct-goal">{item.detail}</Link>
-      : item.reason}</p>
+    {item.kind === 'habit' && item.goalId &&
+      <Link to={`/goals/${item.goalId}`} className="ct-goal">{item.detail}</Link>}
+    {(item.kind === 'backlog' || item.urgent) && <small className="dp-origin">{item.detail}</small>}
+    <p>{item.reason}</p>
+    {!item.fits && <small className="dp-origin">{p.activeTimer ? 'After your focus session' :
+      p.busyUntil ? 'After your call' : 'For your next free stretch'}</small>}
+    {item.checkIn && <button className="dp-link dp-question" onClick={() => plan.show({ id: item.id })}>
+      Still worth doing? Adjust this suggestion
+    </button>}
     <div className="ct-buttons"><Primary plan={plan} item={item} />
-      <Button variant="quiet" onClick={() => plan.show('swap')}>Something else</Button></div>
+      <Button variant="quiet" onClick={() => plan.show('swap')}>Something else</Button>
+      {!item.pinned && !item.urgent && <Button variant="quiet" disabled={plan.busy} aria-label="Snooze for today"
+        onClick={() => plan.command('defer', item.id)}>Snooze</Button>}
+    </div>
   </section>
 
-  const event = p.events.find(e => Date.parse(e.startsAt) <= plan.asOf && Date.parse(e.endsAt) > plan.asOf)
   const busy = p.busyUntil && Date.parse(p.busyUntil) > plan.asOf
   const light = p.lightDayMode || p.lighter
-  const title = p.activeTimer || (busy ? 'On a call' : event?.title) || (light ? 'Take it easy' :
-    p.later.length ? 'Keep this gap free' : 'Nothing else lined up')
-  const description = p.activeTimer ? 'You have a session in progress.' : busy ? `Holding this time until ${clock(p.busyUntil!)}. End the call whenever you’re ready.`
-    : event ? `Until ${clock(event.endsAt)} · Your remaining plan can wait.`
-    : light ? 'Optional activities are set aside. Your appointments and pins stay in place.'
-    : p.later.length ? 'No suggested activity fits this window.' : 'Add something to your plan or enjoy the break.'
+  const title = light || p.gentle ? 'Take it easy' : p.short ? 'Nothing short on your list' : 'Room for a break'
+  const description = light ? 'Optional activities are set aside. Your appointments and pins stay in place.'
+    : p.short ? 'Remove the 10-minute limit to see longer ideas.'
+    : 'A walk or a few pages of a book could be a good way to unwind.'
   return <section className="ct-lead">
-    <div className="ct-kicker"><Icon name="schedule" size={18} />{event?.source === 'protected' ? 'Protected time' : 'Right now'}</div>
+    <div className="ct-kicker"><Icon name="ghost" size={19} />Ghostie suggests</div>
     <h2>{title}</h2><p>{description}</p>
     <div className="ct-buttons">
       {busy ? <Button variant="primary" onClick={() => plan.command('free')}>Call ended</Button>
         : p.lighter && !p.lightDayMode ? <Button variant="primary" onClick={() => plan.command('usual')}>Resume usual day</Button>
-        : <Button onClick={() => plan.show('adjust')}>Adjust plan</Button>}
+        : p.short ? <Button onClick={() => plan.command('unlimit')}>Show longer ideas</Button>
+        : <Button onClick={() => plan.show('adjust')}>Adjust suggestions</Button>}
       <Link to="/focus" className="ui-btn ui-btn--quiet">Choose habit</Link>
     </div>
   </section>
@@ -77,7 +89,11 @@ function Row({ x, plan, now = false, aside = false }: { x: DayItem; plan: DayPla
     <button className={timed ? 'dp-log' : 'dp-check'} aria-label={timed ? `Log ${x.title} minutes` : `Mark ${x.title} done`}
       disabled={busy} onClick={() => plan.complete(x)}>{timed ? <Icon name="plus" size={16}/> : <span/>}</button>
     <button className="dp-name" onClick={() => plan.show({ id: x.id })}>
-      <strong>{x.title}</strong><small>{now ? 'Now' : aside ? 'Set aside' : x.pinned ? 'Pinned' : x.urgent ? x.detail : x.when} · {x.minutes} min</small>
+      <strong>{x.title}</strong><small>{aside ? x.pauseUntil
+        ? `Paused until ${new Date(x.pauseUntil + 'T12:00:00').toLocaleDateString('en-IE', { day: 'numeric', month: 'short' })}` : 'Set aside'
+        : x.pinned ? 'Pinned' : x.urgent ? x.detail : x.kind === 'backlog' ? 'Long-term to-do' :
+          now ? 'Suggested next' : x.kind === 'habit' ? (x.goalId ? 'Goal' : 'Habit') : x.kind === 'brief' ? 'You owe' :
+            x.kind === 'promise' ? 'Promise' : 'To-do'} · {x.minutes} min</small>
     </button>
     {aside && !plan.data?.lighter && !plan.data?.lightDayMode
       ? <Button size="sm" variant="quiet" disabled={busy} onClick={() => plan.command('restore', x.id)}>Restore</Button>
@@ -103,10 +119,10 @@ function AddLine({ onAdd, full, count }: { onAdd: (title: string) => void; full:
 
 export function AdaptiveList({ plan, data, onAdd, full = false }: Props & { onAdd: (title: string) => void; full?: boolean }) {
   const p = plan.data
-  const rows = p ? full ? p.later : p.later.slice(0, 3) : []
+  const rows = p ? full ? p.later : alternatives(p.later, p.current) : []
   const state = p?.busyUntil ? 'In a call' : p?.lightDayMode || p?.lighter ? 'Light day' : p?.short ? '10 min free' : 'Adjust'
   return <section aria-label="Today’s plan" className="dp-list">
-    <SectionHead title="Today’s plan" aside={<Button className="dp-adjust" size="sm" icon="settings" variant="quiet"
+    <SectionHead title={full ? 'Today’s suggestions' : 'Other ideas'} aside={<Button className="dp-adjust" size="sm" icon="settings" variant="quiet"
       disabled={!p || plan.busy} aria-label="Adjust today’s plan" onClick={() => plan.show('adjust')}>{plan.generating ? 'Planning…' : state}</Button>} />
     {p && full && <p className="td-hint">{p.generatedAt ? `AI plan · ${clock(p.generatedAt)}` : 'Dashboard priorities'} · {p.later.filter(x => x.pinned).length + (p.current?.pinned ? 1 : 0)} pinned</p>}
     <div className="dp-card">
@@ -114,8 +130,10 @@ export function AdaptiveList({ plan, data, onAdd, full = false }: Props & { onAd
       {full && p?.current && <Row plan={plan} x={p.current} now />}
       {rows.map(x => <Row key={x.id} plan={plan} x={x} />)}
       {p && !rows.length && !(full && p.current) && <p className="dp-empty">{p.aside.length ? 'Optional items are set aside in Plan.' : 'Nothing else lined up.'}</p>}
-      <AddLine onAdd={onAdd} full={full} count={(p?.later.length ?? 0) - 3} />
+      <AddLine onAdd={onAdd} full={full} count={(p?.later.length ?? 0) - rows.length} />
     </div>
+    {p?.gentle && p.current && !p.lighter && !p.lightDayMode && <button className="dp-link dp-rest" disabled={plan.busy}
+      onClick={() => plan.show('adjust')}>Take it easy today? See lighter options</button>}
     {p && plan.error && <p role="status" className="td-hint">Showing your last plan. <button className="dp-link" onClick={() => void plan.retry()}>Retry</button></p>}
     {full && p && p.aside.length > 0 && <><SectionHead title="Set aside" /><div className="dp-card">
       {p.aside.map(x => <Row key={x.id} plan={plan} x={x} aside />)}
@@ -185,7 +203,7 @@ function PlanSheets({ plan, data }: Props) {
           meta={p.short ? 'Remove the limit.' : 'Choose something short for this gap.'}
           onClick={() => plan.command(p.short ? 'unlimit' : 'short')} />}
         <ListRow icon="chat" title={p.busyUntil ? 'The call is over' : 'A call just came in'}
-          meta={p.busyUntil ? `Time held until ${clock(p.busyUntil)}.` : 'Hold suggestions for 30 minutes or until you return.'}
+          meta={p.busyUntil ? `Time held until ${clock(p.busyUntil)}.` : 'Keep the next idea ready while you’re busy for up to 30 minutes.'}
           onClick={() => plan.command(p.busyUntil ? 'free' : 'call')} />
         {canLighten ? <ListRow icon="health" title={p.lighter ? 'Resume my usual day' : 'Take it easy today'}
           meta={p.lighter ? 'Bring back optional activities.' : 'Keep deadlines, pins and appointments.'}
@@ -198,10 +216,10 @@ function PlanSheets({ plan, data }: Props) {
     </Sheet>
   }
   if (panel === 'swap') {
-    const choices = p.later.filter(x => x.fits)
+    const choices = p.later.filter(x => !p.short || x.minutes <= 10)
     return <Sheet open onClose={close} title="Something else" labelledBy="dp-swap">
       <div className="dp-sheet">
-        <p className="td-hint">{p.calendarNotice || (choices.length ? 'Pick what to do next.' : 'Nothing else in your plan fits right now.')}</p>
+        <p className="td-hint">{choices.length ? 'Choose what you’d like to do next, whenever you’re ready.' : 'No other suggestions. You can still choose a habit.'}</p>
         {choices.map(x => <ListRow key={x.id} title={x.title} meta={`${x.minutes} min · ${x.detail}`}
           icon={x.kind === 'habit' ? 'focus' : 'check'} onClick={() => plan.command('choose', x.id)} />)}
         {p.current && !p.current.pinned && !p.current.urgent && <ListRow icon="undo" title="Set this suggestion aside"
@@ -210,6 +228,12 @@ function PlanSheets({ plan, data }: Props) {
         <Link className="dp-link" to="/focus">Choose another habit</Link>
       </div>
     </Sheet>
+  }
+  if ('starter' in panel) {
+    const starter = panel.starter
+    const item = all.find(candidate => candidate.id === starter && candidate.kind === 'backlog')
+    return item ? <BacklogStart key={item.id} item={item} onClose={close} onDone={() => plan.complete(item)} />
+      : <Sheet open onClose={close} title="Suggestions updated" labelledBy="dp-updated"><p>This to-do has changed. Check Plan before continuing.</p></Sheet>
   }
   const x = all.find(item => item.id === panel.id)
   if (!x) return <Sheet open onClose={close} title="Plan updated" labelledBy="dp-updated"><p>This item has left today’s plan.</p></Sheet>
@@ -229,15 +253,24 @@ function PlanSheets({ plan, data }: Props) {
         <a key={i} href={s.url} target="_blank" rel="noopener noreferrer" className="dp-link">{s.label}</a>)}
       {x.goalId && <Link className="dp-link" to={`/goals/${x.goalId}`}>View goal</Link>}
       {(x.kind === 'brief' || x.kind === 'promise') && <Link className="dp-link" to="/brief">View daily brief</Link>}
-      {x.fits && !aside && (current
-        ? x.kind === 'habit' && x.tracksTime && <Primary plan={plan} item={x} />
-        : <Button variant="primary" onClick={() => plan.command('choose', x.id)}>Do this next</Button>)}
-      <ListRow icon={x.tracksTime ? 'plus' : 'check'} title={x.tracksTime ? 'Log minutes' : x.kind === 'brief' ? 'Mark handled' : 'Mark done'} onClick={() => plan.complete(x)} />
+      {!x.fits && !aside && <p className="td-hint">Save this idea for when you have {x.minutes} minutes free.</p>}
+      {x.checkIn && !aside && <div className="dp-checkin">
+        <b>Still worth doing?</b>
+        <p>You’ve snoozed this on a couple of days. Keep it in the mix or take a week off.</p>
+        <Button size="sm" onClick={() => plan.command('restore', x.id)}>Keep suggesting</Button>
+        <Button size="sm" variant="quiet" onClick={() => plan.command('pause', x.id)}>Pause for a week</Button>
+      </div>}
+      {x.fits && !aside && (x.kind === 'backlog' || x.kind === 'habit' && x.tracksTime) &&
+        <Primary plan={plan} item={x} />}
+      {!current && !aside && (!p.short || x.minutes <= 10) &&
+        <Button onClick={() => plan.command('choose', x.id)}>Pick this next</Button>}
+      <ListRow icon={x.tracksTime ? 'plus' : 'check'} title={x.tracksTime ? 'Log minutes' : x.kind === 'brief' ? 'Mark handled' :
+        x.kind === 'backlog' ? 'Mark whole to-do done' : 'Mark done'} onClick={() => plan.complete(x)} />
       <ListRow icon="pin" title={x.pinned ? 'Unpin from today' : 'Pin to today'}
         meta={x.pinned ? 'Allow this to move again.' : 'Keep it on the plan even on a lighter day.'}
         onClick={() => plan.command(x.pinned ? 'unpin' : 'pin', x.id)} />
       {!x.pinned && !x.urgent && !(aside && (p.lighter || p.lightDayMode)) &&
-        <ListRow icon="undo" title={aside ? 'Restore to today' : 'Set aside for today'}
+        <ListRow icon="undo" title={aside ? 'Restore to today' : 'Snooze for today'}
           meta={aside ? undefined : 'Keep it in Plan for later.'} onClick={() => plan.command(aside ? 'restore' : 'defer', x.id)} />}
     </div>
   </Sheet>

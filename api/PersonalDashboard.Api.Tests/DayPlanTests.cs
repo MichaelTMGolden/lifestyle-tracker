@@ -141,7 +141,7 @@ public sealed class DayPlanTests
     }
 
     [Fact]
-    public void Calendar_buffer_overlaps_calls_and_running_timers_prevent_competing_suggestions()
+    public void Preview_the_next_idea_without_shortening_it_or_starting_during_a_commitment()
     {
         var input = new PlanInputs([Guitar], [
             new("Lunch", Now.AddMinutes(25), Now.AddMinutes(45), "protected"),
@@ -152,16 +152,80 @@ public sealed class DayPlanTests
         var view = DayPlan.Build(input, plan, Clock);
         Assert.Equal(2, view.Events.Length);
         Assert.Equal(15, view.Available);
-        Assert.Equal(15, view.Current?.Minutes);
+        Assert.Equal(25, view.Current?.Minutes);
+        Assert.False(view.Current!.Fits);
         foreach (var minute in new[] { 10, 20, 32, 44 })
-            Assert.Null(DayPlan.Build(input, plan, Later(minute)).Current);
+            Assert.True(DayPlan.Build(input, plan, Later(minute)).Current is { Id: "habit-1", Minutes: 25, Fits: false });
         Assert.Equal(25, DayPlan.Build(input, plan, Later(45)).Current?.Minutes);
+        Assert.True(DayPlan.Build(input, plan, Later(45)).Current!.Fits);
         var clear = input with { Events = [] };
-        Assert.Null(DayPlan.Build(clear with { ActiveTimer = "Writing" }, plan, Clock).Current);
+        Assert.False(DayPlan.Build(clear with { ActiveTimer = "Writing" }, plan, Clock).Current!.Fits);
         var call = Edit(plan, clear, "call")!;
-        Assert.Null(DayPlan.Build(clear, call, Later(29)).Current);
+        Assert.False(DayPlan.Build(clear, call, Later(29)).Current!.Fits);
         Assert.Equal(Guitar.Id, DayPlan.Build(clear, call, Later(30)).Current?.Id);
         Assert.Equal(Guitar.Id, DayPlan.Build(clear, Edit(call, clear, "free")!, Clock).Current?.Id);
+    }
+
+    [Fact]
+    public void Small_gap_does_not_replace_a_priority_and_choosing_an_alternative_is_not_a_start()
+    {
+        var input = new PlanInputs([Deadline, Guitar, Reply], [
+            new("Appointment", Now.AddMinutes(16), Now.AddMinutes(60), "personal")]);
+        var plan = Ranked(Guitar, Reply);
+        var view = DayPlan.Build(input, plan, Clock);
+        Assert.Equal(Deadline.Id, view.Current!.Id);
+        Assert.False(view.Current.Fits);
+        Assert.True(view.Later.Single(x => x.Id == Reply.Id).Fits);
+        var next = Edit(plan, input, "choose", Guitar.Id);
+        var preview = DayPlan.Build(input, next!, Clock);
+        Assert.Equal(Guitar.Id, preview.Current!.Id);
+        Assert.False(preview.Current.Fits);
+        Assert.Null(preview.ActiveTimer);
+        Assert.Null(Edit(plan, input, "pause", Deadline.Id));
+        Assert.Null(Edit(Edit(plan, input, "pin", Guitar.Id)!, input, "pause", Guitar.Id));
+    }
+
+    [Fact]
+    public async Task Repeated_snoozes_prompt_a_check_in_and_week_pause_survives_devices_without_touching_the_todo()
+    {
+        var options = Database();
+        await using var db = new AppDbContext(options);
+        await using var second = new AppDbContext(options);
+        using var model = new Model();
+        var desktop = model.Service(db);
+        var phone = model.Service(second);
+        db.TodoItems.Add(new() { Id = 12, Title = "Organise email", CreatedAt = Now.AddDays(-40) });
+        await db.SaveChangesAsync();
+        var first = await phone.ReadAsync(Clock, default);
+        var id = first.Current!.Id;
+        Assert.Equal("backlog-12", id);
+        Assert.Contains("sender", first.Current.Reason);
+        Assert.False(first.Current.CheckIn);
+        Assert.Null((await desktop.WriteAsync(Clock, new("defer", Clock.Today, id), default))!.Current);
+        Assert.Null((await phone.ReadAsync(Clock, default)).Current);
+        Assert.Null(await phone.WriteAsync(Clock, new("defer", Clock.Today, id), default));
+        var tomorrow = Later(1440);
+        Assert.False((await phone.ReadAsync(tomorrow, default)).Current!.CheckIn);
+        await phone.WriteAsync(tomorrow, new("defer", tomorrow.Today, id), default);
+        var third = Later(2880);
+        Assert.True((await desktop.ReadAsync(third, default)).Current!.CheckIn);
+        await desktop.WriteAsync(third, new("pause", third.Today, id), default);
+        var paused = await phone.ReadAsync(Later(8 * 1440), default);
+        Assert.Null(paused.Current);
+        Assert.False(paused.NeedsPlan);
+        Assert.Equal(third.Today.AddDays(7), Assert.Single(paused.Aside).PauseUntil);
+        var resume = Later(9 * 1440);
+        Assert.Equal(id, (await phone.ReadAsync(resume, default)).Current!.Id);
+        var kept = await desktop.WriteAsync(resume, new("restore", resume.Today, id), default);
+        Assert.False(kept!.Current!.CheckIn);
+        Assert.False((await phone.ReadAsync(resume, default)).Current!.CheckIn);
+        var todo = await db.TodoItems.AsNoTracking().SingleAsync();
+        Assert.Null(todo.PlannedFor);
+        Assert.Null(todo.CompletedAt);
+        Assert.Null(todo.DueAt);
+        Assert.Empty(db.HabitLogs);
+        Assert.Empty(db.HabitTimers);
+        Assert.Equal(0, model.Calls);
     }
 
     private static DbContextOptions<AppDbContext> Database() => new DbContextOptionsBuilder<AppDbContext>()

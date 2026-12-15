@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using PersonalDashboard.Api.Data;
@@ -92,6 +93,154 @@ public sealed class DayPlanReaderTests
         db.HabitLogs.Add(new() { Habit = habit, Date = Day, Completed = true, Minutes = 5 });
         await db.SaveChangesAsync();
         Assert.Empty((await Read(db)).Candidates);
+    }
+
+    [Fact]
+    public async Task Undated_inbox_contributes_only_a_small_start_for_eligible_unclaimed_work()
+    {
+        await using var db = Database();
+        var mail = new TodoItem { Title = "Organise personal email", CreatedAt = Clock.UtcNow.AddDays(-42),
+            Notes = "This private note must stay out of the model" };
+        db.TodoItems.AddRange(mail,
+            new TodoItem { Title = "  ORGANISE   PERSONAL EMAIL ", CreatedAt = Clock.UtcNow },
+            new TodoItem { Title = "Done", CompletedAt = Clock.UtcNow },
+            new TodoItem { Title = "Planned", PlannedFor = Day.AddDays(1) },
+            new TodoItem { Title = "Deadline", DueAt = Clock.TodayEndUtc.AddHours(3) },
+            new TodoItem { Title = "Future", CreatedAt = Clock.UtcNow.AddDays(2) },
+            new TodoItem { Title = "Daily duplicate" },
+            new TodoItem { Title = "Finished earlier" },
+            new TodoItem { Title = "Review GitHub PR #55" },
+            new TodoItem { Title = "Investigate the production alerts" },
+            new TodoItem { Title = "Start BAE-1949" },
+            new TodoItem { Title = "A priority", IsPriority = true });
+        db.DailyTodos.AddRange(new DailyTodo { Title = "daily duplicate", Date = Day },
+            new DailyTodo { Title = "Finished earlier", Date = Day, Done = true });
+        await db.SaveChangesAsync();
+        var active = new BriefItem("one", "Build BAE-1949", "", [])
+            { AgentLog = new("Codex", "BAE-1949", Clock.UtcNow, null, null) };
+        var brief = new WorkBriefResult(Day, null, [], [], []) { InProgress = [active] };
+        var candidates = (await Read(db, brief)).Candidates;
+        var item = Assert.Single(candidates, c => c.Kind == "backlog");
+        Assert.Equal($"backlog-{mail.Id}", item.Id);
+        Assert.Equal(mail.Id.ToString(), item.SourceId);
+        Assert.Equal("Organise personal email", item.Title);
+        Assert.Contains("Long-term to-do", item.Detail);
+        Assert.Contains("30 Oct 2026", item.Detail);
+        Assert.Contains("sender", item.Starter);
+        Assert.Equal(10, item.Minutes);
+        Assert.False(item.Urgent);
+        Assert.False(item.TracksTime);
+        Assert.DoesNotContain("private note", JsonSerializer.Serialize(candidates));
+        Assert.Single(candidates, c => c.Kind == "daily");
+        Assert.Equal("A priority", Assert.Single(candidates, c => c.Kind == "task").Title);
+        Assert.Null(mail.CompletedAt);
+        Assert.Null(mail.PlannedFor);
+    }
+
+    [Fact]
+    public async Task Large_inbox_rotates_daily_preserves_choices_and_refills_after_snoozes()
+    {
+        await using var db = Database();
+        db.TodoItems.AddRange(Enumerable.Range(1, 200).Select(i =>
+            new TodoItem { Id = i, Title = $"Research idea {i}", CreatedAt = Clock.UtcNow.AddDays(i - 201) }));
+        await db.SaveChangesAsync();
+        async Task<PlanInputs> Inbox(ClientClock clock, SavedPlan? plan = null) =>
+            await DayPlanReader.ReadAsync(db, new Calendar(), new ConfigurationBuilder().Build(), clock,
+                null, default, saved: plan);
+        var items = (await Inbox(Clock)).Candidates;
+        Assert.Equal(3, items.Count);
+        Assert.Equal("backlog-1", items[0].Id);
+        Assert.All(items, t => Assert.Contains("question", t.Starter));
+        Assert.Equal(items, (await Inbox(Clock)).Candidates);
+        var tomorrow = await Inbox(Clock with { UtcNow = Clock.UtcNow.AddDays(1) });
+        Assert.NotEqual(items[1].Id, tomorrow.Candidates[1].Id);
+        var saved = new SavedPlan(Day) {
+            Deferred = items.Select(c => c.Id).ToArray(),
+            Feedback = new() { ["backlog-198"] = new(Day.AddDays(-1), 2, Day.AddDays(5)) },
+            Pins = ["backlog-199"], Selected = "backlog-200",
+            Picks = [new("backlog-197", 15, "Compare two options.", "Anytime")]
+        };
+        var current = await Inbox(Clock, saved);
+        var ids = current.Candidates.Select(t => t.Id).ToArray();
+        foreach (var retained in new[] { "backlog-197", "backlog-198", "backlog-199", "backlog-200" })
+            Assert.Contains(retained, ids);
+        Assert.All(items, t => Assert.Contains(t.Id, ids));
+        Assert.NotNull(DayPlan.Build(current, saved, Clock).Current);
+        (await db.TodoItems.FindAsync(199L))!.CompletedAt = Clock.UtcNow;
+        (await db.TodoItems.FindAsync(200L))!.PlannedFor = Day.AddDays(1);
+        await db.SaveChangesAsync();
+        var refreshed = (await Inbox(Clock, saved)).Candidates;
+        Assert.DoesNotContain(refreshed, c => c.Id is "backlog-199" or "backlog-200");
+        Assert.Equal(3, refreshed.Count(c => !DayPlan.Snoozed(saved, c)));
+    }
+
+    [Fact]
+    public async Task Fresh_low_readiness_influences_pace_without_leaking_measurements()
+    {
+        await using var db = Database();
+        var source = new DataSource { Name = "Private watch" };
+        var sleep = new MetricSample { DataSource = source, MetricKey = "sleep_score", Value = 32, RecordedAt = Clock.UtcNow };
+        db.MetricSamples.AddRange(sleep,
+            new MetricSample { DataSource = source, MetricKey = "stress_avg", Value = 80, RecordedAt = Clock.UtcNow },
+            new MetricSample { DataSource = source, MetricKey = "resting_hr", Value = 68, RecordedAt = Clock.UtcNow });
+        await db.SaveChangesAsync();
+        var data = await Read(db);
+        Assert.True(data.Gentle);
+        Assert.Null(data.Context);
+        Assert.DoesNotContain("Private watch", JsonSerializer.Serialize(data));
+        sleep.RecordedAt = Clock.UtcNow.AddDays(-3);
+        await db.SaveChangesAsync();
+        Assert.False((await Read(db)).Gentle);
+        sleep.RecordedAt = Clock.UtcNow;
+        source.Name = "Watch (sample)";
+        await db.SaveChangesAsync();
+        Assert.False((await Read(db)).Gentle);
+    }
+
+    [Fact]
+    public async Task Only_owner_protected_routine_blocks_and_recovery_constrain_Ghostie()
+    {
+        await using var db = Database();
+        var blocks = ScheduleParser.Parse("""
+            ## Friday
+            | 08:00 | 2h | Deep work | |
+            | 10:00 | 1h | Regular meeting | Studio |
+            | 11:00 | 1h | Guitar | |
+            | 12:00 | 1h | Lunch | |
+            | 13:00 | 1h | Appointment | |
+            """);
+        blocks[^1].Protected = true;
+        db.ScheduleBlocks.AddRange(blocks);
+        db.ScheduleOverrides.Add(new() { ScheduleBlock = blocks[2], WeekStart = RoutineRest.WeekOf(Day), RestInstead = true });
+        await db.SaveChangesAsync();
+        async Task<int?> Toggle(int id, bool? enabled) =>
+            ((IStatusCodeHttpResult)await ApiEndpoints.SetGhostProtectionAsync(db, Day, id, new(enabled))).StatusCode;
+        async Task<string[]> Anchors() =>
+            (await Read(db)).Events.Where(e => e.Source == "protected").Select(e => e.Title).ToArray();
+        Assert.Equal([RoutineRest.Label, "Appointment"], await Anchors());
+        Assert.Equal(400, await Toggle(blocks[0].Id, null));
+        Assert.Equal(404, await Toggle(123456, true));
+        Assert.Equal(409, await Toggle(blocks[2].Id, false));
+        Assert.Equal(200, await Toggle(blocks[0].Id, true));
+        Assert.Equal(200, await Toggle(blocks[3].Id, true));
+        Assert.Equal(200, await Toggle(blocks[4].Id, false));
+        Assert.Equal(["Deep work", RoutineRest.Label, "Lunch"], await Anchors());
+        var today = JsonSerializer.SerializeToElement(await ApiEndpoints.ScheduleTodayAsync(db, Clock), JsonSerializerOptions.Web);
+        Assert.Equal([true, false, true, true, false],
+            today.GetProperty("blocks").EnumerateArray().Select(b => b.GetProperty("ghostProtected").GetBoolean()));
+        Assert.Equal([true, true, false, false, true], blocks.Select(b => b.Protected));
+        Assert.DoesNotContain(db.AppSecrets, s => s.Key.Contains("Appointment") || s.Value.Contains("Lunch"));
+
+        // A schedule reimport gives the same block a new row ID, but an adjacent block
+        // with the same title or the same block on a different day should not inherit it.
+        var replacements = ScheduleParser.Parse("""
+            ## Friday
+            | 08:00 | 2h | Deep work | |
+            | 10:00 | 1h | Deep work | |
+            ## Saturday
+            | 08:00 | 2h | Deep work | |
+            """);
+        Assert.Same(replacements[0], Assert.Single(await GhostProtection.ResolveAsync(db, replacements)));
     }
 
     [Fact]

@@ -386,9 +386,10 @@ public sealed class AssistantChatTests : IDisposable
         await AgentLogStore.RecordAsync(db, new(Guid.NewGuid(), Guid.NewGuid(), "Draft newsletter",
             "Editing agent", "started", null, clock.UtcNow, null), default);
 
-        provider.Respond = () => Reply(false, "Your work meeting is in progress.");
+        const string suggestion = "After your meeting, try sketching the outline. It's been four days since your last drawing session.";
+        provider.Respond = () => Reply(false, suggestion);
         var result = await Chat().ReplyAsync(new([new("user", "What should I do next?")]), clock, default);
-        Assert.Equal("Your work meeting is in progress.", result.Reply);
+        Assert.Equal(suggestion, result.Reply);
         Assert.Null(result.Action);
         Assert.Equal(1, provider.Calls);
         Assert.Equal(1, provider.CalendarReads);
@@ -404,6 +405,9 @@ public sealed class AssistantChatTests : IDisposable
         var focusedGoal = Assert.Single(data.GetProperty("day").GetProperty("focusedGoals").EnumerateArray());
         Assert.Equal(10, focusedGoal.GetProperty("goalMinutesLast7").GetInt32());
         Assert.Contains("Stand-up", data.GetProperty("planningWindow").GetRawText());
+        var next = data.GetProperty("adaptivePlan").GetProperty("current");
+        Assert.Equal("Drawing", next.GetProperty("title").GetString());
+        Assert.False(next.GetProperty("fits").GetBoolean());
         Assert.Contains("Renew card", data.GetProperty("workCoverage").GetProperty("completedTodosToday").GetRawText());
         Assert.Contains("Draft newsletter", data.GetProperty("workCoverage").GetProperty("agentCoveredCandidates").GetRawText());
         Assert.Empty(data.GetProperty("day").GetProperty("openTodos").EnumerateArray());

@@ -10,20 +10,21 @@ import { useBriefCompletion } from '../work/useWorkBrief'
 import { youOwe } from '../work/briefQuestions'
 
 export type DayItem = {
-  id: string; kind: 'habit' | 'task' | 'daily' | 'brief' | 'promise'; sourceId: string
+  id: string; kind: 'habit' | 'task' | 'backlog' | 'daily' | 'brief' | 'promise'; sourceId: string
   title: string; detail: string; minutes: number; reason: string; when: string
   pinned: boolean; urgent: boolean; fits: boolean; tracksTime: boolean; goalId?: number | null; ai: boolean
+  checkIn: boolean; pauseUntil?: string | null; outsideWork: boolean
 }
 export type PlanEvent = { title: string; startsAt: string; endsAt: string; source: string }
 type PlanView = {
   day: string; current?: DayItem | null; later: DayItem[]; aside: DayItem[]; events: PlanEvent[]
   calendarNotice?: string; generatedAt?: string; lastAttempt?: string; needsPlan: boolean
   lightDayMode?: string; lighter: boolean; short: boolean; available: number
-  busyUntil?: string; activeTimer?: string; message?: string
+  busyUntil?: string; activeTimer?: string; message?: string; gentle: boolean
 }
 type Command = 'pin' | 'unpin' | 'defer' | 'restore' | 'choose' | 'short' | 'unlimit' | 'call' |
-  'free' | 'light' | 'usual' | 'replan' | 'ensure'
-type Panel = 'swap' | 'adjust' | { id: string } | { event: PlanEvent } | { log: number }
+  'free' | 'light' | 'usual' | 'replan' | 'ensure' | 'pause'
+type Panel = 'swap' | 'adjust' | { id: string } | { event: PlanEvent } | { log: number } | { starter: string }
 const endpoint = '/api/day-plan'
 const failure = (err: unknown) => err instanceof Error ? err.message : 'Couldn’t update your plan.'
 
@@ -47,7 +48,7 @@ export function useDayPlan(bundle: TodayBundle | undefined, brief?: WorkBrief | 
   // Focus, the brief, Quick log and chat all write through the dashboard cache.
   // Refresh from the saved plan after those writes settle, never re-run AI on a tap.
   const signature = JSON.stringify([bundle?.habits.map(h => [h.id, h.doneToday, h.minutesToday]),
-    bundle?.todos.map(t => [t.id, t.plannedFor, t.completedAt, t.title]), bundle?.dailyTodos,
+    bundle?.todos.map(t => [t.id, t.plannedFor, t.completedAt, t.title, t.dueAt, t.isPriority]), bundle?.dailyTodos,
     bundle?.lightDayMode, timers.map(t => t.habitId), brief?.agentLogRevision, brief?.refreshedAt,
     brief?.first?.key, brief?.owe.map(t => t.key), brief?.promises?.map(t => t.id)])
   const last = useRef(signature)
@@ -125,12 +126,13 @@ export function useDayPlan(bundle: TodayBundle | undefined, brief?: WorkBrief | 
         await workBriefApi.finishPromise(item.sourceId)
         void qc.invalidateQueries({ queryKey: workResultKey })
       } else {
-        const exists = item.kind === 'task' ? bundle?.todos.some(x => x.id === id && !x.completedAt)
+        const todo = item.kind === 'task' || item.kind === 'backlog'
+        const exists = todo ? bundle?.todos.some(x => x.id === id && !x.completedAt)
           : item.kind === 'daily' ? bundle?.dailyTodos.some(x => x.id === id && !x.done)
           : bundle?.habits.some(x => x.id === id && !x.doneToday)
         if (!exists) { await refresh(); throw new Error('This item has changed. Check the latest plan.') }
         if (item.kind === 'habit') await api.setHabitDone(id, day, true)
-        else await send('POST', `/api/${item.kind === 'task' ? 'todos' : 'daily-todos'}/${id}/toggle?done=true`)
+        else await send('POST', `/api/${todo ? 'todos' : 'daily-todos'}/${id}/toggle?done=true`)
       }
       toast.show({ message: 'Done · ' + item.title })
       await refresh()

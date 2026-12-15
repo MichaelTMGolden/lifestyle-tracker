@@ -13,19 +13,24 @@ internal sealed class DayPlanService(AppDbContext db, IHttpClientFactory clients
     IWorkTokenSource tokens, ILogger<DayPlanService> logger)
 {
     private const string Prefix = "day-plan.v1.";
+    private const string FeedbackKey = "day-suggestions.feedback.v1";
     private static readonly SemaphoreSlim Writes = new(1, 1);
 
     internal static async Task<SavedPlan> ReadSavedAsync(AppDbContext db, DateOnly day, CancellationToken ct)
     {
         var key = Prefix + day.ToString("yyyy-MM-dd");
-        var value = await db.AppSecrets.AsNoTracking().Where(x => x.Key == key)
-            .Select(x => x.Value).SingleOrDefaultAsync(ct);
-        if (value != null && SecretCrypto.Decrypt(value) is { } json &&
-            JsonSerializer.Deserialize<SavedPlan>(json) is { } saved && saved.Day == day) return saved;
-        return new(day);
+        var records = await db.AppSecrets.AsNoTracking().Where(x => x.Key == key || x.Key == FeedbackKey)
+            .ToDictionaryAsync(x => x.Key, x => x.Value, ct);
+        var saved = records.TryGetValue(key, out var value) && SecretCrypto.Decrypt(value) is { } json &&
+            JsonSerializer.Deserialize<SavedPlan>(json) is { } plan && plan.Day == day ? plan : new(day);
+        if (records.TryGetValue(FeedbackKey, out var encrypted) && SecretCrypto.Decrypt(encrypted) is { } raw &&
+            JsonSerializer.Deserialize<Dictionary<string, SuggestionFeedback>>(raw) is { } history)
+            return saved with { Feedback = history.Where(x => x.Value.LastSkipped > day.AddDays(-30))
+                .ToDictionary(x => x.Key, x => x.Value) };
+        return saved;
     }
 
-    private async Task SaveAsync(SavedPlan plan, CancellationToken ct)
+    private async Task SaveAsync(SavedPlan plan, bool feedbackChanged, CancellationToken ct)
     {
         var key = Prefix + plan.Day.ToString("yyyy-MM-dd");
         var rows = await db.AppSecrets.Where(x => x.Key.StartsWith(Prefix)).ToListAsync(ct);
@@ -33,6 +38,14 @@ internal sealed class DayPlanService(AppDbContext db, IHttpClientFactory clients
         var value = SecretCrypto.Encrypt(JsonSerializer.Serialize(plan));
         if (row == null) db.AppSecrets.Add(new AppSecret { Key = key, Value = value });
         else row.Value = value;
+        if (feedbackChanged)
+        {
+            var history = plan.Feedback.OrderByDescending(x => x.Value.PauseUntil > plan.Day)
+                .ThenByDescending(x => x.Value.LastSkipped).Take(256).ToDictionary(x => x.Key, x => x.Value);
+            var feedback = SecretCrypto.Encrypt(JsonSerializer.Serialize(history));
+            if (await db.AppSecrets.FindAsync([FeedbackKey], ct) is { } current) current.Value = feedback;
+            else db.AppSecrets.Add(new AppSecret { Key = FeedbackKey, Value = feedback });
+        }
         // Allow both local and Dublin dates while travelling without accumulating a plan history.
         db.AppSecrets.RemoveRange(rows.Where(x => x.Key != key &&
             DateOnly.TryParseExact(x.Key[Prefix.Length..], "yyyy-MM-dd", out var day)
@@ -67,11 +80,11 @@ internal sealed class DayPlanService(AppDbContext db, IHttpClientFactory clients
         finally { cache.Gate.Release(); }
     }
 
-    private async Task<PlanInputs> InputsAsync(ClientClock clock, CancellationToken ct)
+    private async Task<PlanInputs> InputsAsync(ClientClock clock, SavedPlan plan, CancellationToken ct)
     {
         var saved = await DailyBriefRefresh.ReadSnapshotAsync(db, ct);
         var brief = await WorkBriefEndpoints.VisibleAsync(await CheckedAsync(saved?.Brief, ct), db, ct);
-        var inputs = await DayPlanReader.ReadAsync(db, clients, config, clock, brief, ct, tokens);
+        var inputs = await DayPlanReader.ReadAsync(db, clients, config, clock, brief, ct, tokens, saved: plan);
         // The scheduled source refresh has a ten-minute timeout. Allow it to commit before
         // a phone opening Today at 08:00 can spend the day's single automatic ranking.
         var local = TimeZoneInfo.ConvertTimeFromUtc(clock.UtcNow, WorkCalendar.Dublin);
@@ -82,8 +95,8 @@ internal sealed class DayPlanService(AppDbContext db, IHttpClientFactory clients
 
     internal async Task<DayView> ReadAsync(ClientClock clock, CancellationToken ct)
     {
-        var input = await InputsAsync(clock, ct);
         var saved = await ReadSavedAsync(db, clock.Today, ct);
+        var input = await InputsAsync(clock, saved, ct);
         return DayPlan.Build(input, saved, clock);
     }
 
@@ -99,7 +112,8 @@ internal sealed class DayPlanService(AppDbContext db, IHttpClientFactory clients
             if (tx != null)
                 await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(71520917)", ct);
             var saved = await ReadSavedAsync(db, clock.Today, ct);
-            var input = await InputsAsync(clock, ct);
+            var before = saved.Feedback;
+            var input = await InputsAsync(clock, saved, ct);
             var view = DayPlan.Build(input, saved, clock);
             var now = new DateTimeOffset(clock.UtcNow);
             string? message = null;
@@ -111,7 +125,7 @@ internal sealed class DayPlanService(AppDbContext db, IHttpClientFactory clients
                 if (input.Candidates.Count == 0) return view with { Message = "Nothing left to plan today." };
                 var context = input with {
                     LightDayMode = input.LightDayMode ?? (saved.Lighter ? "light" : null),
-                    Candidates = input.Candidates.Where(c => c.Urgent || !saved.Deferred.Contains(c.Id)).ToList()
+                    Candidates = input.Candidates.Where(c => !DayPlan.Snoozed(saved, c)).ToList()
                 };
                 if (context.Candidates.Count == 0) return view with { Message = "All remaining items are set aside." };
                 var picks = await DayPlanAi.RankAsync(clients, config, context, clock, ct,
@@ -138,8 +152,15 @@ internal sealed class DayPlanService(AppDbContext db, IHttpClientFactory clients
                 var adjusted = DayPlan.Adjust(saved, view, action, now);
                 if (adjusted == null) return null;
                 saved = adjusted;
+                message = action.Action switch
+                {
+                    "defer" => "Snoozed for today. Restore it in Plan.",
+                    "pause" => "Paused for a week. Restore it in Plan.",
+                    "restore" => "Back in your suggestions.",
+                    _ => null
+                };
             }
-            await SaveAsync(saved, ct);
+            await SaveAsync(saved, !ReferenceEquals(before, saved.Feedback), ct);
             if (tx != null) await tx.CommitAsync(ct);
             return DayPlan.Build(input, saved, clock) with { Message = message };
         }

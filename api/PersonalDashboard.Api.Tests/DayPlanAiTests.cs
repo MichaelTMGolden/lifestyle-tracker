@@ -79,6 +79,32 @@ public class DayPlanAiTests
     }
 
     [Fact]
+    public async Task Backlog_is_optional_one_at_a_time_and_minutes_refer_only_to_the_first_step()
+    {
+        var input = new PlanInputs([
+            new("backlog-9876", "backlog", "9876", "Organise email", "Long-term to-do", 10),
+            new("backlog-9877", "backlog", "9877", "Sort photos", "Long-term to-do", 10),
+            Input.Candidates[0]
+        ], [], Gentle: true);
+        const string starter = "Pick a newsletter and check its most recent messages.";
+        using var model = new Model(Envelope([
+            Pick("a2", 60, "Finish it all."),
+            Pick("a1", 15, starter, "Anytime"),
+            Pick("a2", 10, "Choose an album."), Pick("a3")
+        ]));
+        var result = await DayPlanAi.RankAsync(model, Config, input, Clock, default);
+        Assert.Equal(2, result.Count);
+        Assert.Equal(new PlanPick("backlog-9876", 15, starter, "Anytime"), result[0]);
+        Assert.Equal("habit:2", result[1].Id);
+        var messages = model.Payload.GetProperty("messages");
+        var context = JsonSerializer.Deserialize<JsonElement>(messages[1].GetProperty("content").GetString()!);
+        Assert.True(context.GetProperty("preferGentlePace").GetBoolean());
+        Assert.Equal("backlog", context.GetProperty("candidates")[0].GetProperty("kind").GetString());
+        Assert.DoesNotContain("9876", context.ToString());
+        Assert.Contains("reversible first step", messages[0].GetProperty("content").GetString());
+    }
+
+    [Fact]
     public async Task Treats_records_as_data_and_never_adopts_an_unknown_duplicate_or_invalid_pick()
     {
         var input = Input with {

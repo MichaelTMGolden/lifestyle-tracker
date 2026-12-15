@@ -104,7 +104,13 @@ OpenAI receives the selected item’s title, reference, state and how the owner 
 
 ## Chat and actions
 
-The chat button opens a conversation from any dashboard page. Ask “What should I do next?” for one suggestion that fits the current time. Chat checks both calendars, the routine, work already underway, completed tasks and practice, focused goals, and recent habit activity against your current focus and cadence. If a calendar is unavailable, the time estimate is conditional. Ask “What’s my First work block?” for the priority from the saved work brief, or “How much Writing have I logged today?” for the minutes recorded against that habit. **Refresh brief** reads Gmail and Slack again.
+Ask “What should I do next?” for the suggestion on Today. Ask “What can I fit in right now?” for something that fits the current gap. Ghostie considers appointments, protected time, work already underway, completed tasks, goals and recent practice. During a meeting or a focus session, Today can still show an idea for afterwards. If a calendar is unavailable, the time estimate is conditional. In **Settings → Routine**, open a block and choose **Protect this time each week** to reserve it. Other routine entries stay in the template. Recovery time stays protected.
+
+The 8 am Dublin plan and **Adjust → Replan with AI** can consider a small rotating selection of undated, unscheduled long-term to-dos. **Something else** lets you choose an alternative. A suggested 10–15 minutes is time for a first step. Closing the timer leaves the to-do open and adds no habit time. Only mark the whole to-do done when you have finished it.
+
+**Snooze** sets an optional idea aside today. After snoozing it on two different days, you can keep it in the mix or pause it for a week. **Full plan → Set aside → Restore** brings it back. These choices update the saved plan without calling the model again.
+
+Ask “What’s my First work block?” for the priority from the saved work brief, or “How much Writing have I logged today?” for the minutes recorded against that habit. **Refresh brief** reads Gmail and Slack again.
 
 When the dashboard uses OpenAI, it sends the conversation and applicable saved preferences. When a question needs dashboard records, the app sends the relevant lookup results too. Ask specifically about health, sleep or workouts to include records from those areas. Closing the panel keeps the active conversation in the current tab. **New chat** or a page reload clears that conversation.
 
