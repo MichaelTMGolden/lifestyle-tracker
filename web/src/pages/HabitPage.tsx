@@ -18,6 +18,7 @@ import { useSeasons } from './habits/useSeasons'
 import { goalXp, levelOf, titleFor, xpFor } from './habits/levels'
 import { GoalsSection } from './habits/SkillGoals'
 import { PractiseProgressSection } from './habits/PractiseProgress'
+import { SongAnvil } from './writing/SongAnvil'
 import { useSkillGoals } from './habits/useSkillGoals'
 import { inFocusOn, liveSeasons, type SeasonRow } from '../seasons'
 import { useQueryClient } from '@tanstack/react-query'
@@ -205,6 +206,7 @@ function Insights({ habit: h, byDate, today, goal, allIds }: { habit: Habit; byD
     <SeasonLine habit={h} current={current && seasons.includes(current) ? current : null} />
     <HabitLevel habit={h} />
     <PractiseProgressSection habitId={h.id} />
+    {/writing|song/i.test(h.name) && <SongAnvil />}
     <GoalsSection habit={h} />
     {goal && <section className="hb-sheet__section" aria-labelledby="hb-goal">
       <h3 id="hb-goal" className="hb-sheet__label">Goal · {goal.name}</h3>

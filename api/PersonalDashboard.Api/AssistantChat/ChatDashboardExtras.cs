@@ -17,12 +17,12 @@ internal static class ChatDashboardExtras
                 var challenges = await db.Challenges.AsNoTracking().Where(c => c.Name.ToLower().Contains(query))
                     .OrderBy(c => c.Archived).ThenBy(c => c.Completed).ThenBy(c => c.Id)
                     .Skip(offset).Take(PageSize + 1).Select(c => new Challenge {
-                        Name = c.Name, Mode = c.Mode, Target = c.Target, Unit = c.Unit, Strict = c.Strict,
+                        Name = c.Name, Mode = c.Mode, Kind = c.Kind, Target = c.Target, Unit = c.Unit, Strict = c.Strict,
                         StartDate = c.StartDate, TargetDate = c.TargetDate, Completed = c.Completed, Archived = c.Archived,
-                        Entries = c.Entries.Select(e => new ChallengeEntry { Date = e.Date, Amount = e.Amount }).ToList()
+                        Entries = c.Entries.Select(e => new ChallengeEntry { Date = e.Date, Amount = e.Amount, IsSlip = e.IsSlip, Label = e.Label }).ToList()
                     }).ToListAsync(ct);
                 return Slice(challenges.Select(c => new {
-                    name = Clip(c.Name), mode = c.Mode.ToString(), c.Target, unit = Clip(c.Unit), c.Strict,
+                    name = Clip(c.Name), mode = c.Mode.ToString(), kind = ChallengeProgress.NormalizeKind(c.Kind), c.Target, unit = Clip(c.Unit), c.Strict,
                     c.StartDate, c.TargetDate, c.Completed, c.Archived, progress = ChallengeProgress.Compute(c, clock.Today)
                 }).ToArray(), offset);
             case "seasons":

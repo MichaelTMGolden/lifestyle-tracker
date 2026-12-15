@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using PersonalDashboard.Api.Challenges;
 using PersonalDashboard.Api.Data;
+using PersonalDashboard.Api.Domain;
 using PersonalDashboard.Api.Endpoints;
 
 namespace PersonalDashboard.Api.AssistantChat;
@@ -48,7 +50,12 @@ internal static class ChatDashboardStats
             };
         }).ToList();
         var longest = rows.MaxBy(h => h.StreakUnit == "weeks" ? h.BestStreak * 7 : h.BestStreak);
-        var totalXp = rows.Sum(h => h.Xp);
+        var challengesForXp = await db.Challenges.AsNoTracking().Where(c => !c.Archived).Include(c => c.Entries).ToListAsync(ct);
+        var finishedChallengesXp = challengesForXp.Sum(c =>
+            ChallengeProgress.Compute(c, today).IsComplete
+                ? (c.Mode == ChallengeMode.Daily && c.Target >= 60 ? 600L : 250L)
+                : 0L);
+        var totalXp = rows.Sum(h => h.Xp) + finishedChallengesXp;
         var matches = rows.Where(r => r.Habit.Contains(query, StringComparison.OrdinalIgnoreCase))
             .Skip(offset).Take(ChatDashboardArea.PageSize + 1).ToList();
         return new

@@ -29,6 +29,13 @@ type GoalLike = { doneOn: string | null; rewardXp?: number; steps: { doneOn: str
 export const goalXp = (goals: GoalLike[]) =>
   goals.reduce((s, g) => s + (g.doneOn ? g.rewardXp ?? GOAL_XP : 0) + STEP_XP * g.steps.filter(x => x.doneOn).length, 0)
 
+/** Completion-only XP for finished challenges (+250 standard, +600 for 60+ day daily chains). */
+export const CHALLENGE_XP = 250
+export const LONG_CHAIN_XP = 600
+export type ChallengeLike = { mode: string; target: number; isComplete: boolean; archived?: boolean }
+export const challengeXp = (challenges: ChallengeLike[]) =>
+  challenges.reduce((s, c) => s + (!c.archived && c.isComplete ? (c.mode === 'Daily' && c.target >= 60 ? LONG_CHAIN_XP : CHALLENGE_XP) : 0), 0)
+
 /** XP needed to reach `level` (level 1 is free): 50 × (level − 1)². */
 export const xpForLevel = (level: number) => 50 * (level - 1) ** 2
 
@@ -51,7 +58,7 @@ export const nextTitleAt = (level: number) => [...TITLES].reverse().find(([min])
 export type Badge = { id: string; name: string; detail: string; earned: boolean; progress: string }
 
 /** Badges across all habits, earned or not, in display order. */
-export function badges(habits: Practice[], goalsReached = 0): Badge[] {
+export function badges(habits: Practice[], goalsReached = 0, challengesFinished = 0): Badge[] {
   const best = (f: (p: Practice) => number) => habits.reduce((m, p) => Math.max(m, f(p)), 0)
   const dayRun = best(p => p.cadence === 'weekly' ? 0 : p.bestStreak)
   const topHours = best(p => p.tracksTime ? p.totalMinutes / 60 : 0)
@@ -73,5 +80,6 @@ export function badges(habits: Practice[], goalsReached = 0): Badge[] {
     b('devotion', 'Devotion', '365 practice days in all', days, 365, 'days'),
     b('first-summit', 'First Summit', 'Reach a skill goal', goalsReached, 1, 'goal'),
     b('ten-summits', 'Ten Summits', 'Reach 10 skill goals', goalsReached, 10, 'goals'),
+    b('unbroken', 'Unbroken', 'Finish a challenge unbroken', challengesFinished, 1, 'challenge'),
   ]
 }

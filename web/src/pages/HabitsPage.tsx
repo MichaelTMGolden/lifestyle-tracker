@@ -1,9 +1,8 @@
 // Habits: one card per habit (streak, cadence, one-tap action, heatmap) that opens
-// the habit's own page, then goals and challenges.
+// the habit's own page.
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, type Goal, type Habit, type HabitHeatmap } from '../api'
-import { ChallengesSection } from '../components/Challenges'
 import { useTimer } from '../timer/useTimer'
 import { Button, Sheet, Skeleton, Tabs } from '../ui'
 import { useToast } from '../ui/hooks'
@@ -164,8 +163,6 @@ export default function HabitsPage() {
     </section>}
 
     <SeasonSheet open={seasonOpen} habits={habits} current={season} onClose={() => setSeasonOpen(false)} />
-
-    <ChallengesSection />
 
     <NewHabitSheet open={adding} onClose={() => setAdding(false)} onCreated={async () => { setAdding(false); await load() }} />
 

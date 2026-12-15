@@ -39,15 +39,15 @@ internal static partial class DayPlanReader
     // Keep health readings local. Missing, stale, imported and sample readings never imply low capacity.
     private static async Task<bool> GentlePaceAsync(AppDbContext db, ClientClock clock, CancellationToken ct)
     {
-        var since = clock.TodayStartUtc.AddDays(-1);
+        var since = clock.TodayStartUtc.AddDays(-28);
         var end = clock.TodayEndUtc;
         var inputs = await db.MetricSamples.AsNoTracking().Include(m => m.DataSource)
             .Where(m => m.RecordedAt >= since && m.RecordedAt < end &&
-                (m.MetricKey == "sleep_score" || m.MetricKey == "resting_hr" || m.MetricKey == "stress_avg"))
-            .OrderByDescending(m => m.RecordedAt).Take(1100).ToListAsync(ct);
+                (m.MetricKey == "sleep_score" || m.MetricKey == "resting_hr" || m.MetricKey == "stress_avg" || m.MetricKey == "hrv"))
+            .OrderByDescending(m => m.RecordedAt).Take(1400).ToListAsync(ct);
         if (inputs.Count < 3) return false;
         var settings = await db.DashboardSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Id == 1, ct) ?? new();
-        return ReadinessCalculator.Calculate(inputs, clock, settings.RestingHrBaseline).Label is "Strained" or "Depleted";
+        return ReadinessCalculator.CalculateDynamic(inputs, clock, settings.RestingHrBaseline, settings.BaselineHrvMs).Label is "Strained" or "Depleted";
     }
 
     private static AgentBriefOverlay.Claims Coverage(WorkBriefResult? brief, DateOnly day)

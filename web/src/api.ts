@@ -106,6 +106,7 @@ export interface Todo {
   plannedFor: string | null
   isPriority: boolean
   sortOrder: number
+  scope?: 'personal' | 'work'
 }
 
 export interface Workout {
@@ -134,11 +135,13 @@ export interface Today {
   stepsToday: number | null
   caloriesInToday: number | null
   restingHr: number | null
+  hrv?: number | null
   bodyBattery: number | null
   lastSleepScore: number | null
   sleepAvg14: number | null
   sleepSpark: number[]
   rhrSpark: number[]
+  hrvSpark?: number[]
   stepsSpark: number[]
   readiness: number | null
   readinessLabel: string
@@ -295,6 +298,7 @@ export interface DailyTodo {
   done: boolean
   createdAt: string
   sortOrder: number
+  scope?: 'personal' | 'work'
 }
 
 // --- Weekly review (LLM synthesis over the deterministic digest) ---
@@ -362,11 +366,12 @@ export interface ArtistKpiInput {
 }
 
 // --- Challenges (finite, target-bound trackers: Daily chain or Quantity count) ---
-export interface ChallengeEntry { id: number; date: string; amount: number; label: string | null }
+export interface ChallengeEntry { id: number; date: string; amount: number; label: string | null; isSlip?: boolean }
 export interface Challenge {
   id: number
   name: string
   mode: 'Daily' | 'Quantity'
+  kind?: 'do' | 'avoid'
   target: number
   unit: string | null
   strict: boolean
@@ -378,6 +383,7 @@ export interface Challenge {
   colorHex: string | null
   daysDone: number      // distinct dated days
   currentStreak: number // consecutive run ending today/yesterday
+  bestStreak?: number
   total: number         // summed amount (Quantity)
   progress: number      // 0..1
   isComplete: boolean
@@ -386,12 +392,40 @@ export interface Challenge {
 export interface ChallengeInput {
   name: string
   mode: 'Daily' | 'Quantity'
+  kind?: 'do' | 'avoid'
   target: number
   unit?: string | null
   strict?: boolean
   startDate?: string | null
   targetDate?: string | null
   colorHex?: string | null
+}
+
+export interface MetricTrajectory {
+  key: string
+  label: string
+  unit: string
+  betterWhenHigher: boolean
+  startingBaseline: number | null
+  ninetyDaysAgo: number | null
+  current14d: number | null
+  rolling28dMedian: number | null
+  deltaFromStart: number | null
+  deltaFrom90d: number | null
+  direction: 'improving' | 'steady' | 'declining' | string
+  sampleCount: number
+  target: number | null
+}
+
+export interface HealthTrajectoryResponse {
+  asOf: string
+  metrics: MetricTrajectory[]
+}
+
+export interface StravaStatus {
+  connected: boolean
+  lastSyncedAt: string | null
+  workouts: number
 }
 
 export interface MacroSet { kcal: number; protein: number; carbs: number; fat: number }
@@ -604,6 +638,7 @@ export interface TodoInput {
   notes?: string | null
   priority: number
   dueAt?: string | null
+  scope?: 'personal' | 'work'
 }
 
 export const api = {
@@ -616,6 +651,7 @@ export const api = {
   sleep: (days = 30) => get<SleepNight[]>(`/api/sleep?days=${days}`),
   today: () => get<Today>('/api/today'),
   todayBundle: () => get<TodayBundle>('/api/today/bundle'),
+  healthTrajectory: () => get<HealthTrajectoryResponse>('/api/health/trajectory'),
   scheduleToday: () => get<ScheduleToday>('/api/schedule/today'),
   scheduleWeek: () => get<ScheduleDay[]>('/api/schedule/week'),
   setGhostProtection: (id: number, enabled: boolean) =>
@@ -648,6 +684,11 @@ export const api = {
   hevyConnect: (key: string) => send<HevySyncResult>('PUT', '/api/connections/hevy/key', { key }),
   hevySync: () => post<HevySyncResult>('/api/connections/hevy/sync'),
   hevyDisconnect: () => send<void>('DELETE', '/api/connections/hevy/key'),
+  stravaStatus: () => get<StravaStatus>('/api/connections/strava'),
+  stravaConnect: (body: { clientId: string; clientSecret: string; refreshToken: string }) =>
+    send<{ ok: boolean; error: string | null; created: number; updated: number }>('PUT', '/api/connections/strava/credentials', body),
+  stravaSync: () => post<{ ok: boolean; error: string | null; created: number; updated: number }>('/api/connections/strava/sync'),
+  stravaDisconnect: () => send<void>('DELETE', '/api/connections/strava/credentials'),
   healthStatus: () => get<{ hasKey: boolean; lastReceivedAt: string | null; workouts: number; path: string }>('/api/connections/health'),
   /** A new upload key, returned this once. */
   healthNewKey: () => post<{ key: string; path: string }>('/api/connections/health/key'),
@@ -780,7 +821,7 @@ export const api = {
   saveArtistKpis: (body: ArtistKpiInput) => post<{ written: number; date: string }>('/api/artist/kpis', body),
 
   dailyTodos: (date?: string) => get<DailyTodo[]>(`/api/daily-todos${date ? `?date=${date}` : ''}`),
-  createDailyTodo: (title: string, date?: string) => post<DailyTodo>('/api/daily-todos', { title, date }),
+  createDailyTodo: (title: string, date?: string, scope?: 'personal' | 'work') => post<DailyTodo>('/api/daily-todos', { title, date, scope }),
   toggleDailyTodo: (id: number) => post<DailyTodo>(`/api/daily-todos/${id}/toggle`),
   deleteDailyTodo: (id: number) => send<void>('DELETE', `/api/daily-todos/${id}`),
   reorderDailyTodos: (ids: number[]) => send<void>('PUT', '/api/daily-todos/reorder', { ids }),
@@ -792,6 +833,8 @@ export const api = {
   updateChallenge: (id: number, input: ChallengeInput) => send<Challenge>('PUT', `/api/challenges/${id}`, input),
   deleteChallenge: (id: number) => send<void>('DELETE', `/api/challenges/${id}`),
   toggleChallengeDay: (id: number, date: string) => post<Challenge>(`/api/challenges/${id}/day/toggle`, { date }),
+  setChallengeDay: (id: number, date: string, state: 'done' | 'clean' | 'slip' | 'none', label?: string | null) =>
+    send<Challenge>('PUT', `/api/challenges/${id}/days/${date}`, { state, label }),
   incrementChallenge: (id: number, body: { amount?: number; label?: string; date?: string }) =>
     post<Challenge>(`/api/challenges/${id}/increment`, body),
   deleteChallengeEntry: (entryId: number) => send<Challenge>('DELETE', `/api/challenges/entries/${entryId}`),

@@ -321,6 +321,13 @@ namespace PersonalDashboard.Api.Migrations
                     b.Property<DateTimeOffset?>("CompletedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)")
+                        .HasDefaultValue("do");
+
                     b.Property<int>("Mode")
                         .HasColumnType("integer");
 
@@ -364,6 +371,9 @@ namespace PersonalDashboard.Api.Migrations
 
                     b.Property<DateOnly>("Date")
                         .HasColumnType("date");
+
+                    b.Property<bool>("IsSlip")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Label")
                         .HasColumnType("text");
@@ -435,6 +445,13 @@ namespace PersonalDashboard.Api.Migrations
                     b.Property<bool>("Done")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)")
+                        .HasDefaultValue("personal");
+
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");
 
@@ -463,6 +480,12 @@ namespace PersonalDashboard.Api.Migrations
                     b.Property<int>("ArtistTotalStreamsTarget")
                         .HasColumnType("integer");
 
+                    b.Property<double?>("BaselineHrvMs")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("BaselineRestingHr")
+                        .HasColumnType("double precision");
+
                     b.Property<int>("CaloriesTarget")
                         .HasColumnType("integer");
 
@@ -489,6 +512,12 @@ namespace PersonalDashboard.Api.Migrations
 
                     b.Property<int>("StepsTarget")
                         .HasColumnType("integer");
+
+                    b.Property<double?>("TargetHrvMs")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("TargetRestingHr")
+                        .HasColumnType("double precision");
 
                     b.HasKey("Id");
 
@@ -1474,6 +1503,77 @@ namespace PersonalDashboard.Api.Migrations
                     b.ToTable("SkillGoalSteps");
                 });
 
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.SongProject", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("BandLocked")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("CentralLine")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CriticFeedback")
+                        .HasColumnType("text");
+
+                    b.Property<double?>("CriticScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("CurrentLyricsText")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<double?>("DeterministicScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<bool>("InAnvil")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("InCampaign")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("InitialDraftText")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("MetricsJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("ShippedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("vault");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InAnvil", "Stage");
+
+                    b.ToTable("SongProjects");
+                });
+
             modelBuilder.Entity("PersonalDashboard.Api.Domain.TodoItem", b =>
                 {
                     b.Property<long>("Id")
@@ -1502,6 +1602,13 @@ namespace PersonalDashboard.Api.Migrations
 
                     b.Property<int>("Priority")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)")
+                        .HasDefaultValue("personal");
 
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer");

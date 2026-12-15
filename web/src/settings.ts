@@ -13,6 +13,10 @@ export interface DashboardSettings {
   artistMonthlyListenersTarget: number
   artistFollowersTarget: number
   artistTotalStreamsTarget: number
+  baselineRestingHr?: number | null
+  targetRestingHr?: number | null
+  baselineHrvMs?: number | null
+  targetHrvMs?: number | null
 }
 
 export const settingsApi = {

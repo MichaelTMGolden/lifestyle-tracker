@@ -77,7 +77,8 @@ export default function GoalDetail({goal, goals, habit, onEdit}: {
         <p className="hb-hint">No milestones yet.</p>}</section>
     <GoalSteps goal={goal}/>
     {goal.challengeId != null && <section aria-labelledby="goal-challenge-label"><SectionHead title="Linked challenge" id="goal-challenge-label"/>
-      <Card flush><ListRow title={linked?.name ?? 'View challenge'} icon="check" to={'/habits#challenge-' + goal.challengeId}/></Card></section>}
+      <Card flush><ListRow title={linked?.name ?? 'View challenge'} icon="chains" to={'/challenges#challenge-' + goal.challengeId}
+        meta={linked ? (linked.mode === 'Quantity' ? `${linked.total} / ${linked.target}${linked.unit ? ' ' + linked.unit : ''}` : `${linked.currentStreak} / ${linked.target} days${linked.isComplete ? ' · Finished' : ''}`) : undefined}/></Card></section>}
     {habit && <section aria-labelledby="goal-habit-label"><SectionHead title="Linked habit" id="goal-habit-label"/>
       <Card flush><ListRow title={habit.name} icon="habits" to={'/habits/' + habit.id}
         meta={level && 'Level ' + level.level + ' · ' + level.xp.toLocaleString() + ' XP'}/></Card></section>}

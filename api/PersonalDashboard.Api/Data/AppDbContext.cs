@@ -52,6 +52,7 @@ public class AppDbContext : DbContext
     public DbSet<SkillBenchmark> SkillBenchmarks => Set<SkillBenchmark>();
     public DbSet<SkillAssessment> SkillAssessments => Set<SkillAssessment>();
     public DbSet<PractiseSession> PractiseSessions => Set<PractiseSession>();
+    public DbSet<SongProject> SongProjects => Set<SongProject>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -172,6 +173,8 @@ public class AppDbContext : DbContext
 
         b.Entity<TodoItem>().HasIndex(x => x.DueAt);
         b.Entity<TodoItem>().HasIndex(x => new { x.PlannedFor, x.IsPriority });
+        b.Entity<TodoItem>().Property(x => x.Scope).HasMaxLength(12).HasDefaultValue("personal");
+        b.Entity<DailyTodo>().Property(x => x.Scope).HasMaxLength(12).HasDefaultValue("personal");
         b.Entity<DashboardSettings>().Property(x => x.Id).ValueGeneratedNever();
         b.Entity<SkillBenchmark>().HasOne(x => x.Habit).WithMany()
             .HasForeignKey(x => x.HabitId).OnDelete(DeleteBehavior.Cascade);
@@ -213,9 +216,14 @@ public class AppDbContext : DbContext
         // Challenges: entries cascade with the challenge. Index by (ChallengeId, Date)
         // is NON-unique — Quantity allows several entries per day; one-per-day for
         // Daily is enforced in the toggle endpoint, not the schema.
+        b.Entity<Challenge>().Property(x => x.Kind).HasMaxLength(12).HasDefaultValue("do");
         b.Entity<ChallengeEntry>().HasIndex(x => new { x.ChallengeId, x.Date });
         b.Entity<ChallengeEntry>()
             .HasOne(x => x.Challenge).WithMany(c => c.Entries)
             .HasForeignKey(x => x.ChallengeId).OnDelete(DeleteBehavior.Cascade);
+
+        b.Entity<SongProject>().Property(x => x.Title).HasMaxLength(200);
+        b.Entity<SongProject>().Property(x => x.Stage).HasMaxLength(20).HasDefaultValue("vault");
+        b.Entity<SongProject>().HasIndex(x => new { x.InAnvil, x.Stage });
     }
 }

@@ -35,6 +35,7 @@ public static class WeeklyDigestService
         ("sleep_total_min", "Sleep", "h", true),
         ("sleep_score", "Sleep score", "score", false),
         ("resting_hr", "Resting HR", "bpm", false),
+        ("hrv", "HRV", "ms", false),
         ("stress_avg", "Stress", "level", false),
         ("steps", "Steps", "steps", false),
     };

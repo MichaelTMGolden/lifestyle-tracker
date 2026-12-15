@@ -62,7 +62,7 @@ export function GoalCard({ goal: g, habit, compact, onReached }: {
     </>}
     {!g.doneOn && !countLeft && <Button size="sm" variant={total > 0 && done === total ? 'primary' : 'ghost'} icon="check"
       disabled={busy} onClick={() => { haptic(); void act(() => skillGoalsApi.setDone(g.id, true), true) }}>Reached it</Button>}
-    {g.challengeId != null && <Link className="fx__link" to={`/habits#challenge-${g.challengeId}`}>Linked challenge</Link>}
+    {g.challengeId != null && <Link className="fx__link" to={`/challenges#challenge-${g.challengeId}`}>Linked challenge</Link>}
     {error && <p role="alert" className="hb-error">{error}</p>}
   </article>
 }

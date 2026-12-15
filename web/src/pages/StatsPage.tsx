@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom'
 import { api, type Habit } from '../api'
 import { habitColor, habitStyle } from '../habitColor'
 import { useTimer } from '../timer/useTimer'
+import { useChallenges } from '../challengesData'
 import { useSeasons } from './habits/useSeasons'
 import { inFocusOn, liveSeasons } from '../seasons'
 import { fmtHours } from '../lib'
@@ -167,16 +168,17 @@ function LevelsSection({ habits }: { habits: Habit[] }) {
   // Opened from a level link (/stats#levels): bring this section into view.
   useEffect(() => { if (location.hash === '#levels') document.getElementById('levels')?.scrollIntoView({ block: 'start' }) }, [])
   const goals = useSkillGoals().all
+  const challenges = useChallenges().data ?? []
   if (!habits.length) return null
-  const { player, byHabit } = levelsFor(habits, goals)
+  const { player, byHabit } = levelsFor(habits, goals, challenges)
   const ranked = [...habits].sort((a, b) => (byHabit.get(b.id)?.xp ?? 0) - (byHabit.get(a.id)?.xp ?? 0))
   // Goals on deleted habits went with them; archived habits' still count.
-  const list = badges(habits, goals.filter(g => g.doneOn).length)
+  const list = badges(habits, goals.filter(g => g.doneOn).length, challenges.filter(c => !c.archived && c.isComplete).length)
   const earned = list.filter(b => b.earned).length
   return <section className="hb-sheet__section" id="levels" aria-labelledby="st-levels">
     <h2 id="st-levels" className="st-label">Levels &amp; badges</h2>
     <LevelCard level={player} />
-    <p className="hb-hint">XP: a point a minute on timed habits plus 10 a practice day, 30 a day on tick habits, a bonus for your best run, 150 for each skill goal reached and 15 a step. Your level counts every habit.</p>
+    <p className="hb-hint">XP: a point a minute on timed habits plus 10 a practice day, 30 a day on tick habits, a bonus for your best run, 250–1,500 for each skill goal reached (15 a step), and 250–600 for each finished challenge. Your level counts every habit and completed challenge.</p>
     <ul className="lv-habits">
       {ranked.map(h => { const l = byHabit.get(h.id)!; return <li key={h.id} style={habitStyle(h)}>
         <div className="lv-habits__line"><Link to={`/habits/${h.id}`} className="st-habit"><span className="st-dot" style={{ background: habitColor(h) }} aria-hidden="true" />{h.name}</Link><span>Lv {l.level} <small>{titleFor(l.level)}</small></span></div>
