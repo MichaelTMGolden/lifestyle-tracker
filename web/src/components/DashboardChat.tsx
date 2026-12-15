@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query'
 import { get, send, type ApiError } from '../api'
 import { useTimer } from '../timer/useTimer'
+import { openQuestionsKey } from '../openQuestions'
 import { oweDetailKey, workBriefApi, workFeedbackKey, workResultKey, type BriefItem } from '../workBrief'
 import { Button, Icon, Sheet } from '../ui'
 import { workCitations } from './workCitations'
@@ -85,6 +86,18 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
     return () => window.removeEventListener('personal-gmail-disconnected', clearMail)
   }, [])
   useEffect(() => {
+    function onPrefill(e: Event) {
+      const detail = (e as CustomEvent<string>).detail
+      if (typeof detail === 'string' && detail.trim()) {
+        setDraft(detail)
+        setError('')
+        input.current?.focus({ preventScroll: true })
+      }
+    }
+    window.addEventListener('ghostie-prefill', onPrefill)
+    return () => window.removeEventListener('ghostie-prefill', onPrefill)
+  }, [])
+  useEffect(() => {
     if (open && ready && window.matchMedia('(pointer: fine)').matches) input.current?.focus({ preventScroll: true })
   }, [open, ready])
   useEffect(() => {
@@ -107,6 +120,11 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
     if (kind === 'tracked_link' || kind === 'propose_lighten_today') void queryClient.invalidateQueries({ queryKey: workResultKey })
     if (kind === 'propose_add_todo' || kind === 'propose_lighten_today')
       for (const key of ['todos', 'today-bundle']) void queryClient.invalidateQueries({ queryKey: [key] })
+    if (kind === 'propose_triage_open_question') {
+      void queryClient.invalidateQueries({ queryKey: openQuestionsKey })
+      void queryClient.invalidateQueries({ queryKey: ['todos'] })
+      void queryClient.invalidateQueries({ queryKey: ['today-bundle'] })
+    }
     if (kind === 'owe_handled' || kind === 'owe_promise') {
       void queryClient.invalidateQueries({ queryKey: workResultKey })
       if (oweItemKey) void queryClient.invalidateQueries({ queryKey: oweDetailKey(oweItemKey) })
@@ -219,9 +237,22 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
     <div ref={log} className="assistant-log" role="log" aria-label="Conversation">
       {oweItemKey && <OweItemContext itemKey={oweItemKey} detail={detail} onOpenFeedback={onOpenFeedback} />}
       {goalHabitId != null && <FocusGoalContext details={goalDetail} chatBusy={!!pending || savingAction} />}
-      {!oweItemKey && !goalHabitId && ready && !history.length && !pending && <p className="assistant-intro">
-        Ask what’s next, lighten your day or track a link. Log time with “Add 15 to guitar”, then say “Actually, that was 10 minutes” or “Undo that”.
-      </p>}
+      {!oweItemKey && !goalHabitId && ready && !history.length && !pending && <div className="assistant-intro">
+        <p style={{ margin: '0 0 8px' }}>
+          Ask about open questions across Slack, email &amp; WhatsApp, check what’s next, lighten your day, or log habits (“Add 15 to guitar”).
+        </p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {[
+            'What open questions am I owing?',
+            'Check for new open questions now',
+            'What should I do next?',
+          ].map(chip => (
+            <Button key={chip} size="sm" variant="quiet" onClick={() => { setDraft(chip); input.current?.focus() }}>
+              {chip}
+            </Button>
+          ))}
+        </div>
+      </div>}
       {history.map((message, index) => <div key={index} ref={index === history.length - 1 ? latest : undefined}>
         <ChatMessage message={message} sources={detail.data?.sources} onClose={onClose} />
         {message.personalInbox && !message.action && <InboxResults inbox={message.personalInbox} onClose={onClose} />}

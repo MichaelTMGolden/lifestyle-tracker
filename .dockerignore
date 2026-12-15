@@ -6,3 +6,4 @@ web/dist
 .git
 .github
 *.md
+whatsapp-sidecar/*.db*

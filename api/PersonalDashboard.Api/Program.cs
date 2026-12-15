@@ -11,6 +11,7 @@ using PersonalDashboard.Api.Endpoints;
 using PersonalDashboard.Api.Garmin;
 using PersonalDashboard.Api.Integrations;
 using PersonalDashboard.Api.Nutrition;
+using PersonalDashboard.Api.OpenQuestions;
 using PersonalDashboard.Api.PersonalInbox;
 using PersonalDashboard.Api.Reviews;
 using PersonalDashboard.Api.WorkBrief;
@@ -83,8 +84,12 @@ builder.Services.AddScoped<IWorkTokenSource>(sp => sp.GetRequiredService<WorkCon
 builder.Services.AddScoped<WorkBriefGenerator>();
 builder.Services.AddScoped<DailyBriefRefresh>();
 builder.Services.AddScoped<DayPlanService>();
+builder.Services.AddScoped<WhatsAppSidecarClient>();
+builder.Services.AddScoped<OpenQuestionSyncService>();
 if (!string.IsNullOrWhiteSpace(appPassword))
     builder.Services.AddHostedService<DailyBriefSchedule>();
+if (!string.IsNullOrWhiteSpace(appPassword) || builder.Configuration.GetValue("OPEN_QUESTIONS_SCHEDULE_ENABLED", false))
+    builder.Services.AddHostedService<OpenQuestionSchedule>();
 builder.Services.AddScoped<AssistantChatService>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ChatAudit>();
@@ -212,6 +217,7 @@ app.Use(async (ctx, next) =>
         && !string.Equals(path, PersonalDashboard.Api.Endpoints.WorkoutEndpoints.IngestPath, StringComparison.OrdinalIgnoreCase)
         // Practise Hub's session upload checks its own key too (exact path only).
         && !string.Equals(path, PersonalDashboard.Api.Endpoints.PractiseHubEndpoints.IngestPath, StringComparison.OrdinalIgnoreCase)
+        && !(HttpMethods.IsPost(ctx.Request.Method) && string.Equals(path, OpenQuestionEndpoints.WhatsAppIngestPath, StringComparison.OrdinalIgnoreCase))
         && !(HttpMethods.IsPost(ctx.Request.Method) && string.Equals(path, AgentLogStore.IngestPath, StringComparison.Ordinal))
         && !(HttpMethods.IsGet(ctx.Request.Method) && string.Equals(path, AgentLogStore.TodayPath, StringComparison.Ordinal)))
     {
@@ -259,9 +265,11 @@ app.MapApiEndpoints();
 PersonalDashboard.Api.Endpoints.WorkoutEndpoints.MapIngest(app);
 PersonalDashboard.Api.Endpoints.PractiseHubEndpoints.MapIngest(app);
 AgentLogStore.MapIngest(app);
+app.MapWhatsAppIngest();
 app.MapGroup("/api").MapTodayBundleEndpoints();
 var dashboardApi = app.MapGroup("/api");
 dashboardApi.MapWorkBrief();
+dashboardApi.MapOpenQuestions();
 DayPlanService.Map(dashboardApi);
 dashboardApi.MapWorkConnections();
 dashboardApi.MapAssistantChat();

@@ -53,6 +53,9 @@ public class AppDbContext : DbContext
     public DbSet<SkillAssessment> SkillAssessments => Set<SkillAssessment>();
     public DbSet<PractiseSession> PractiseSessions => Set<PractiseSession>();
     public DbSet<SongProject> SongProjects => Set<SongProject>();
+    public DbSet<OpenQuestion> OpenQuestions => Set<OpenQuestion>();
+    public DbSet<QuestionSyncCursor> QuestionSyncCursors => Set<QuestionSyncCursor>();
+    public DbSet<WhatsAppBufferedMessage> WhatsAppBufferedMessages => Set<WhatsAppBufferedMessage>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -230,5 +233,42 @@ public class AppDbContext : DbContext
         b.Entity<SongProject>().Property(x => x.Title).HasMaxLength(200);
         b.Entity<SongProject>().Property(x => x.Stage).HasMaxLength(20).HasDefaultValue("vault");
         b.Entity<SongProject>().HasIndex(x => new { x.InAnvil, x.Stage });
+
+        b.Entity<OpenQuestion>().HasIndex(x => x.QuestionKey).IsUnique();
+        b.Entity<OpenQuestion>().HasIndex(x => new { x.Status, x.AskedAt });
+        b.Entity<OpenQuestion>().HasIndex(x => new { x.Provider, x.ThreadId });
+        b.Entity<OpenQuestion>().Property(x => x.QuestionKey).HasMaxLength(160);
+        b.Entity<OpenQuestion>().Property(x => x.Provider).HasMaxLength(24);
+        b.Entity<OpenQuestion>().Property(x => x.Scope).HasMaxLength(16).HasDefaultValue("work");
+        b.Entity<OpenQuestion>().Property(x => x.Kind).HasMaxLength(24).HasDefaultValue("question");
+        b.Entity<OpenQuestion>().Property(x => x.Status).HasMaxLength(24).HasDefaultValue("open");
+        b.Entity<OpenQuestion>().Property(x => x.ChannelName).HasMaxLength(120);
+        b.Entity<OpenQuestion>().Property(x => x.ThreadId).HasMaxLength(160);
+        b.Entity<OpenQuestion>().Property(x => x.MessageId).HasMaxLength(160);
+        b.Entity<OpenQuestion>().Property(x => x.SenderName).HasMaxLength(160);
+        b.Entity<OpenQuestion>().Property(x => x.SenderId).HasMaxLength(160);
+        b.Entity<OpenQuestion>().Property(x => x.Title).HasMaxLength(240);
+        b.Entity<OpenQuestion>().Property(x => x.Summary).HasMaxLength(800);
+        b.Entity<OpenQuestion>().Property(x => x.Quote).HasMaxLength(600);
+        b.Entity<OpenQuestion>().Property(x => x.SourceUrl).HasMaxLength(600);
+        b.Entity<OpenQuestion>().Property(x => x.OwnerAckNote).HasMaxLength(320);
+        b.Entity<OpenQuestion>().Property(x => x.ResolutionReason).HasMaxLength(240);
+        b.Entity<OpenQuestion>().Property(x => x.ReplyUrl).HasMaxLength(600);
+
+        b.Entity<QuestionSyncCursor>().HasKey(x => x.Provider);
+        b.Entity<QuestionSyncCursor>().Property(x => x.Provider).HasMaxLength(24);
+        b.Entity<QuestionSyncCursor>().Property(x => x.CursorToken).HasMaxLength(240);
+        b.Entity<QuestionSyncCursor>().Property(x => x.LastError).HasMaxLength(400);
+
+        b.Entity<WhatsAppBufferedMessage>().HasIndex(x => x.ExternalId).IsUnique();
+        b.Entity<WhatsAppBufferedMessage>().HasIndex(x => new { x.Processed, x.SentAt });
+        b.Entity<WhatsAppBufferedMessage>().HasIndex(x => new { x.ChatJid, x.SentAt });
+        b.Entity<WhatsAppBufferedMessage>().Property(x => x.ExternalId).HasMaxLength(160);
+        b.Entity<WhatsAppBufferedMessage>().Property(x => x.ChatJid).HasMaxLength(160);
+        b.Entity<WhatsAppBufferedMessage>().Property(x => x.ChatName).HasMaxLength(160);
+        b.Entity<WhatsAppBufferedMessage>().Property(x => x.SenderJid).HasMaxLength(160);
+        b.Entity<WhatsAppBufferedMessage>().Property(x => x.SenderName).HasMaxLength(160);
+        b.Entity<WhatsAppBufferedMessage>().Property(x => x.QuotedMessageId).HasMaxLength(160);
+        b.Entity<WhatsAppBufferedMessage>().Property(x => x.Text).HasMaxLength(4000);
     }
 }

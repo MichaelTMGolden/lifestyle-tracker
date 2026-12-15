@@ -32,5 +32,19 @@ services:
       db:
         condition: service_healthy
 
+  whatsapp-sidecar:
+    build:
+      context: ./whatsapp-sidecar
+    container_name: personal-dashboard-whatsapp
+    restart: unless-stopped
+    environment:
+      WHATSAPP_LISTEN_ADDR: 0.0.0.0:8002
+      WHATSAPP_DATABASE_URL: postgres://dashboard:dashboard@db:5432/personal_dashboard?sslmode=disable
+    ports:
+      - "127.0.0.1:8002:8002"
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   pgdata:

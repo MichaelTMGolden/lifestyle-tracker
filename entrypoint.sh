@@ -38,4 +38,10 @@ if [ -d /app/sidecar ]; then
     > /tmp/sidecar.log 2>&1 &
 fi
 
+if [ -x /app/whatsapp-sidecar ]; then
+  echo "Starting WhatsApp Linked-Device sidecar on :8002…"
+  WHATSAPP_LISTEN_ADDR=127.0.0.1:8002 \
+  /app/whatsapp-sidecar > /tmp/whatsapp-sidecar.log 2>&1 &
+fi
+
 exec dotnet PersonalDashboard.Api.dll

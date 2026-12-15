@@ -23,3 +23,4 @@ Thumbs.db
 backups/
 *.dump
 *.dump.gpg
+whatsapp-sidecar/*.db*

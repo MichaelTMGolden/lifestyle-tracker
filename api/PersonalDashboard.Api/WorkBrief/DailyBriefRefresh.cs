@@ -3,11 +3,12 @@ using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Domain;
 using PersonalDashboard.Api.Integrations;
+using PersonalDashboard.Api.OpenQuestions;
 
 namespace PersonalDashboard.Api.WorkBrief;
 
 public sealed class DailyBriefRefresh(AppDbContext db, WorkBriefGenerator generator, IConfiguration config,
-    IHostApplicationLifetime lifetime, IHttpClientFactory clients)
+    IHostApplicationLifetime lifetime, IHttpClientFactory clients, OpenQuestionSyncService? openQuestions = null)
 {
     // The single owner's previous snapshot is replaced. AppSecrets is excluded from data exports.
     internal const string StorageKey = "daily-brief.latest.v1";
@@ -89,6 +90,11 @@ public sealed class DailyBriefRefresh(AppDbContext db, WorkBriefGenerator genera
             await WorkOweItems.PruneAsync(now, db, token);
             await db.SaveChangesAsync(token);
             if (tx != null) await tx.CommitAsync(token);
+            if (openQuestions != null)
+            {
+                try { await openQuestions.SyncAsync(fullSweep: false, requestedProviders: null, token); }
+                catch (Exception) when (!token.IsCancellationRequested) { }
+            }
             return brief;
         }
         finally { Generation.Release(); }
