@@ -9,12 +9,19 @@ import './SettingsPage.css'
 type Field = { key: keyof DashboardSettings; label: string; unit: string; min: number; max: number }
 type Group = { title: string; note: string; fields: Field[] }
 
-const active: Group = { title: 'Activity & recovery', note: 'Used on Health and Today. The resting heart rate baseline is your own reference; readiness is a descriptive estimate.', fields: [
+const active: Group = { title: 'Activity & recovery', note: 'Used on Health and Today. Starting HR/HRV anchors power "Where I Was → Where I Am".', fields: [
   { key: 'stepsTarget', label: 'Steps', unit: 'per day', min: 100, max: 100000 },
   { key: 'sleepMinutesTarget', label: 'Sleep', unit: 'minutes a night', min: 60, max: 960 },
   { key: 'sleepScoreTarget', label: 'Sleep score', unit: 'out of 100', min: 1, max: 100 },
   { key: 'restingHrBaseline', label: 'Resting HR baseline', unit: 'bpm', min: 20, max: 150 },
 ] }
+
+const optionalFields: { key: keyof DashboardSettings; label: string; unit: string; min: number; max: number }[] = [
+  { key: 'baselineRestingHr', label: 'Starting Resting HR anchor', unit: 'bpm (optional)', min: 25, max: 150 },
+  { key: 'targetRestingHr', label: 'Resting HR target', unit: 'bpm (optional)', min: 25, max: 150 },
+  { key: 'baselineHrvMs', label: 'Starting HRV anchor', unit: 'ms (optional)', min: 5, max: 250 },
+  { key: 'targetHrvMs', label: 'HRV target', unit: 'ms (optional)', min: 5, max: 250 },
+]
 // Their pages are hidden in v2, but the settings (and data) are kept.
 const hidden: Group[] = [
   { title: 'Nutrition', note: 'Targets for logged food.', fields: [
@@ -54,13 +61,17 @@ export default function SettingsPage() {
     finally { setSaving(false) }
   }
 
-  const fields = (g: Group) => <div className="st-fields">{g.fields.map(f => <label key={f.key} className="st-field">
-    <span>{f.label}</span>
-    <input className="st-input" type="number" inputMode="numeric" required step="1" min={f.min} max={f.max}
-      value={!value || Number.isNaN(value[f.key]) ? '' : value[f.key]}
-      onChange={e => value && setValue({ ...value, [f.key]: e.target.value === '' ? NaN : Number(e.target.value) })} />
-    <small>{f.unit}</small>
-  </label>)}</div>
+  const fields = (g: Group) => <div className="st-fields">{g.fields.map(f => {
+    const raw = value?.[f.key]
+    const numVal = typeof raw === 'number' && !Number.isNaN(raw) ? raw : ''
+    return <label key={f.key} className="st-field">
+      <span>{f.label}</span>
+      <input className="st-input" type="number" inputMode="numeric" required step="1" min={f.min} max={f.max}
+        value={numVal}
+        onChange={e => value && setValue({ ...value, [f.key]: e.target.value === '' ? NaN : Number(e.target.value) })} />
+      <small>{f.unit}</small>
+    </label>
+  })}</div>
 
   return <div className="st-page">
     <header className="st-head">
@@ -77,6 +88,25 @@ export default function SettingsPage() {
     {value && <form className="st-form" onSubmit={save}>
       <fieldset disabled={saving}>
         <Card title={active.title}><p className="st-muted">{active.note}</p>{fields(active)}</Card>
+        <Card title="Where I Was → Goal">
+          <p className="st-muted">Optional long-term starting points and targets for Resting HR &amp; HRV evolution (leave blank to auto-detect from your earliest readings).</p>
+          <div className="st-fields">
+            {optionalFields.map(f => {
+              const raw = value[f.key]
+              const numVal = typeof raw === 'number' && !Number.isNaN(raw) ? raw : ''
+              return (
+                <label key={f.key} className="st-field">
+                  <span>{f.label}</span>
+                  <input className="st-input" type="number" inputMode="decimal" step="0.5" min={f.min} max={f.max}
+                    placeholder="Auto"
+                    value={numVal}
+                    onChange={e => setValue({ ...value, [f.key]: e.target.value === '' ? null : Number(e.target.value) })} />
+                  <small>{f.unit}</small>
+                </label>
+              )
+            })}
+          </div>
+        </Card>
         <Collapsible title="Hidden features" storageKey="settings.hidden-features">
           <p className="st-muted">Nutrition and Artist are hidden in this version of the dashboard. Their data and targets are kept.</p>
           {hidden.map(g => <Card key={g.title} title={g.title}><p className="st-muted">{g.note}</p>{fields(g)}</Card>)}

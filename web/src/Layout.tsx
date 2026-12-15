@@ -21,10 +21,11 @@ import type { FeedbackContext } from './workBrief'
 
 type Destination = { path: string; label: string; detail: string; keywords: string; icon: IconName }
 
-// The three daily destinations get the tab bar; everything else lives under More.
+// The daily destinations get the tab bar; everything else lives under More.
 const primary: Destination[] = [
   { path: '/', label: 'Today', detail: 'Focus, next steps and your day', keywords: 'home dashboard now priorities day details carry over tasks check-in', icon: 'today' },
-  { path: '/habits', label: 'Habits', detail: 'Practice, goals and streaks', keywords: 'skills timers rhythm challenges sessions heatmap', icon: 'habits' },
+  { path: '/habits', label: 'Habits', detail: 'Practice, goals and streaks', keywords: 'skills timers rhythm sessions heatmap', icon: 'habits' },
+  { path: '/challenges', label: 'Challenges', detail: 'Daily chains and counts', keywords: 'dont break the chain avoid streak quit mini habits', icon: 'chains' },
   { path: '/tasks', label: 'Plan', detail: 'Tasks and what is coming up', keywords: 'todo to-do tasks priorities backlog', icon: 'plan' },
 ]
 const secondary: Destination[] = [

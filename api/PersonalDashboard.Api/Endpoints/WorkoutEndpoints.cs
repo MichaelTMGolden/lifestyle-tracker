@@ -9,6 +9,7 @@ using PersonalDashboard.Api.Integrations;
 namespace PersonalDashboard.Api.Endpoints;
 
 public record HevyKeyInput(string Key);
+public record StravaCredsInput(string ClientId, string ClientSecret, string RefreshToken);
 public record WorkoutHabitsInput(int? Strength, int? Run, int? Other);
 
 /// <summary>Workouts from Hevy (pulled) and Apple Health (pushed from the phone), and their settings.</summary>
@@ -58,6 +59,44 @@ public static class WorkoutEndpoints
         {
             await DeleteSecretAsync(db, HevySync.KeySecret);
             await DeleteSecretAsync(db, HevySync.CursorSecret);
+            return Results.NoContent();
+        });
+
+        // --- Strava (OAuth refresh token sync for runs & rides) ---
+        api.MapGet("/connections/strava", async (AppDbContext db) =>
+        {
+            var src = await db.DataSources.AsNoTracking().FirstOrDefaultAsync(s => s.Kind == SourceKind.Strava);
+            return new
+            {
+                connected = await StravaSync.IsConfiguredAsync(db),
+                lastSyncedAt = src?.LastSyncedAt,
+                workouts = src is null ? 0 : await db.Workouts.CountAsync(w => w.DataSourceId == src.Id),
+            };
+        });
+
+        api.MapPut("/connections/strava/credentials", async (StravaCredsInput body, AppDbContext db, IHttpClientFactory http, HttpRequest req) =>
+        {
+            if (string.IsNullOrWhiteSpace(body.ClientId) || string.IsNullOrWhiteSpace(body.ClientSecret) || string.IsNullOrWhiteSpace(body.RefreshToken))
+                return Results.BadRequest(new { message = "Client ID, Client Secret, and Refresh Token are all required." });
+            var clock = ClientClock.From(req);
+            var dayOf = await WorkoutStore.UserDayAsync(db, clock.OffsetMinutes);
+            var res = await StravaSync.ConnectAsync(db, http.CreateClient("strava"), body.ClientId, body.ClientSecret, body.RefreshToken, clock.Today, dayOf);
+            return res.Ok ? Results.Ok(res) : Results.BadRequest(new { message = res.Error });
+        });
+
+        api.MapPost("/connections/strava/sync", async (AppDbContext db, IHttpClientFactory http, HttpRequest req) =>
+        {
+            if (!await StravaSync.IsConfiguredAsync(db))
+                return Results.BadRequest(new { message = "Connect Strava first." });
+            var clock = ClientClock.From(req);
+            var dayOf = await WorkoutStore.UserDayAsync(db, clock.OffsetMinutes);
+            var res = await StravaSync.SyncStoredAsync(db, http.CreateClient("strava"), clock.Today, dayOf);
+            return res.Ok ? Results.Ok(res) : Results.BadRequest(new { message = res.Error });
+        });
+
+        api.MapDelete("/connections/strava/credentials", async (AppDbContext db) =>
+        {
+            await StravaSync.DisconnectAsync(db);
             return Results.NoContent();
         });
 

@@ -25,9 +25,11 @@ export function daily(points: MetricPoint[]): { date: string; value: number }[] 
 export function validReading(key: string, p: MetricPoint): boolean {
   if (!observed(p) || !Number.isFinite(p.value) || p.value < 0) return false
   const source = p.sourceName?.toLowerCase() ?? ''
-  if (key === 'sleep_score' || key === 'resting_hr' || key === 'stress_avg') {
+  if (key === 'sleep_score' || key === 'resting_hr' || key === 'stress_avg' || key === 'hrv') {
     if (source.includes('(imported)')) return false
-    return key === 'resting_hr' ? p.value >= 20 && p.value <= 250 : p.value <= 100
+    if (key === 'resting_hr') return p.value >= 20 && p.value <= 250
+    if (key === 'hrv') return p.value >= 5 && p.value <= 250
+    return p.value <= 100
   }
   return key !== 'body_battery' || p.value <= 100
 }

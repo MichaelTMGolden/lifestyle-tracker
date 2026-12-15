@@ -19,6 +19,9 @@ public class MetricAnomalyDetector : IAlertDetector
 
     public async Task<IEnumerable<Alert>> DetectAsync(AlertContext ctx, CancellationToken ct = default)
     {
+        if (await ctx.Db.LightDays.AsNoTracking().AnyAsync(d => d.Date == ctx.Today || d.Date == ctx.Today.AddDays(-1), ct))
+            return Array.Empty<Alert>();
+
         var alerts = new List<Alert>();
         var since = new DateTimeOffset(ctx.Today.AddDays(-29).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
 
@@ -113,6 +116,9 @@ public class StreakBreakDetector : IAlertDetector
 
     public async Task<IEnumerable<Alert>> DetectAsync(AlertContext ctx, CancellationToken ct = default)
     {
+        if (await ctx.Db.LightDays.AsNoTracking().AnyAsync(d => d.Date == ctx.Today || d.Date == ctx.Today.AddDays(-1), ct))
+            return Array.Empty<Alert>();
+
         var alerts = new List<Alert>();
         var habits = await ctx.Db.Habits.Where(h => !h.Archived)
             .Select(h => new { h.Id, h.Name, h.TracksTime, h.Cadence, Dates = h.Logs.Where(l => l.Completed).Select(l => l.Date).ToList() })
@@ -170,6 +176,9 @@ public class GoalOffPaceDetector : IAlertDetector
 
     public async Task<IEnumerable<Alert>> DetectAsync(AlertContext ctx, CancellationToken ct = default)
     {
+        if (await ctx.Db.LightDays.AsNoTracking().AnyAsync(d => d.Date == ctx.Today, ct))
+            return Array.Empty<Alert>();
+
         var pacings = await GoalPacingService.ComputeAsync(ctx.Db, ctx.Today);
         var alerts = new List<Alert>();
         foreach (var g in pacings)

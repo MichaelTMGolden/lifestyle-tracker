@@ -108,6 +108,7 @@ builder.Services.AddHttpClient("WorkBriefHttp", client =>
 builder.Services.AddHttpClient(); // for calling the Garmin sidecar
 builder.Services.AddHttpClient("push", c => c.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddHttpClient("hevy", c => c.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddHttpClient("strava", c => c.Timeout = TimeSpan.FromSeconds(25));
 builder.Services.AddSingleton<PersonalDashboard.Api.Push.PushSender>();
 builder.Services.AddSingleton<PersonalDashboard.Api.Push.ReminderService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PersonalDashboard.Api.Push.ReminderService>()); // habit reminders, once a minute
@@ -266,6 +267,7 @@ dashboardApi.MapWorkConnections();
 dashboardApi.MapAssistantChat();
 app.MapSettingsEndpoints();
 app.MapSkillProgressEndpoints();
+app.MapSongAnvilEndpoints(app.Configuration);
 app.MapExportEndpoints();
 // An unknown /api path is a 404, not the SPA page (a catch-all ranks below every real route).
 app.Map("/api/{**rest}", () => Results.NotFound(new { error = "No such API endpoint." }));

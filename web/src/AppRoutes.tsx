@@ -7,6 +7,7 @@ const pages = {
   brief: () => import('./pages/BriefPage'),
   habits: () => import('./pages/HabitsPage'),
   habit: () => import('./pages/HabitPage'),
+  challenges: () => import('./pages/ChallengesPage'),
   goals: () => import('./pages/goals/GoalsPage'),
   stats: () => import('./pages/StatsPage'),
   focus: () => import('./pages/FocusPage'),
@@ -22,6 +23,7 @@ const SchedulePage = lazy(pages.schedule)
 const TasksPage = lazy(pages.plan)
 const HabitsPage = lazy(pages.habits)
 const HabitPage = lazy(pages.habit)
+const ChallengesPage = lazy(pages.challenges)
 const GoalsPage = lazy(pages.goals)
 const StatsPage = lazy(pages.stats)
 const FocusPage = lazy(pages.focus)
@@ -68,6 +70,7 @@ export default function AppRoutes() {
       <Route path="/connect" element={<LegacyRedirect pathname="/settings/connect" />} />
       <Route path="/habits" element={<Suspense fallback={loading}><HabitsPage /></Suspense>} />
       <Route path="/habits/:id" element={<Suspense fallback={loading}><HabitPage /></Suspense>} />
+      <Route path="/challenges" element={<Suspense fallback={loading}><ChallengesPage /></Suspense>} />
       <Route path="/goals" element={<Suspense fallback={loading}><GoalsPage /></Suspense>} />
       <Route path="/goals/:id" element={<Suspense fallback={loading}><GoalsPage /></Suspense>} />
       <Route path="/focus" element={<Suspense fallback={loading}><FocusPage /></Suspense>} />

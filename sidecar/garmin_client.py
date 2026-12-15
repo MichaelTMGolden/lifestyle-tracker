@@ -120,18 +120,108 @@ def _fake(start: dt.date, end: dt.date) -> list:
     return out
 
 
-def pull(email: str, password: str, days: int = 14, end: str | None = None) -> list:
+def _collect_hrv_and_vo2(api, day: dt.date, out: list) -> None:
+    iso = day.isoformat()
+    try:
+        hrv_data = api.get_hrv_data(iso) or {}
+        summary = hrv_data.get("hrvSummary") or {}
+        _add(out, "hrv", day, summary.get("lastNightAvg"), "ms")
+        _add(out, "hrv_weekly_avg", day, summary.get("weeklyAvg"), "ms")
+    except Exception:
+        pass
+
+    try:
+        max_metrics = api.get_max_metrics(iso)
+        entry = max_metrics[0] if isinstance(max_metrics, list) and max_metrics else (max_metrics if isinstance(max_metrics, dict) else {})
+        generic = entry.get("generic") or entry.get("running") or {}
+        vo2 = generic.get("vo2MaxPreciseValue") or generic.get("vo2MaxValue")
+        _add(out, "vo2_max", day, vo2, "ml/kg/min")
+    except Exception:
+        pass
+
+
+def _collect_activities(api, start_date: dt.date, end_date: dt.date) -> list:
+    workouts: list = []
+    try:
+        acts = api.get_activities_by_date(start_date.isoformat(), end_date.isoformat()) or []
+    except Exception:
+        return workouts
+
+    for act in acts:
+        if not isinstance(act, dict):
+            continue
+        act_id = act.get("activityId")
+        type_key = ((act.get("activityType") or {}).get("typeKey") or act.get("activityTypeDTO", {}).get("typeKey") or "other")
+        start_raw = act.get("startTimeGMT") or act.get("startTimeLocal")
+        if not start_raw or not act_id:
+            continue
+        start_str = str(start_raw).replace(" ", "T")
+        if not start_str.endswith("Z") and "+" not in start_str:
+            start_str += "Z"
+        dur_sec = act.get("duration") or 0
+        dist_m = act.get("distance") or 0
+        workouts.append({
+            "externalId": str(act_id),
+            "workoutType": str(type_key),
+            "title": act.get("activityName") or str(type_key),
+            "startedAt": start_str,
+            "durationMinutes": max(1, int(round(float(dur_sec) / 60.0))) if dur_sec else 0,
+            "distanceKm": round(float(dist_m) / 1000.0, 2) if dist_m else None,
+            "calories": int(round(float(act["calories"]))) if act.get("calories") is not None else None,
+            "avgHr": int(round(float(act["averageHR"]))) if act.get("averageHR") is not None else None,
+            "maxHr": int(round(float(act["maxHR"]))) if act.get("maxHR") is not None else None,
+        })
+    return workouts
+
+
+def _fake_hrv_and_workouts(start: dt.date, end: dt.date, out: list) -> list:
+    workouts: list = []
+    d = start
+    idx = 0
+    while d <= end:
+        # Smooth upward progression in fake mode so UI shows HRV/VO2 trajectories
+        hrv_val = round(48.0 + (idx % 7) * 1.1 + idx * 0.25, 1)
+        _add(out, "hrv", d, hrv_val, "ms")
+        _add(out, "hrv_weekly_avg", d, round(hrv_val - 1.2, 1), "ms")
+        _add(out, "vo2_max", d, round(47.2 + idx * 0.04, 1), "ml/kg/min")
+        if d.weekday() in (1, 4, 6):  # Tue/Fri/Sun fake runs
+            workouts.append({
+                "externalId": f"fake-garmin-{d.isoformat()}",
+                "workoutType": "running",
+                "title": "Easy Run (sample)" if d.weekday() != 6 else "Long Run (sample)",
+                "startedAt": f"{d.isoformat()}T07:00:00Z",
+                "durationMinutes": 35 if d.weekday() != 6 else 55,
+                "distanceKm": 5.4 if d.weekday() != 6 else 8.6,
+                "calories": 390 if d.weekday() != 6 else 620,
+                "avgHr": 146,
+                "maxHr": 168,
+            })
+        d += dt.timedelta(days=1)
+        idx += 1
+    return workouts
+
+
+def pull_bundle(email: str, password: str, days: int = 14, end: str | None = None) -> tuple[list, list]:
     end_date = dt.date.fromisoformat(end) if end else dt.date.today()
     start_date = end_date - dt.timedelta(days=max(0, days - 1))
 
     if os.environ.get("SIDECAR_FAKE") == "1" or password == "__fake__":
-        return _fake(start_date, end_date)
+        out = _fake(start_date, end_date)
+        workouts = _fake_hrv_and_workouts(start_date, end_date, out)
+        return out, workouts
 
     api = _connect(email, password)
     out: list = []
     day = start_date
     while day <= end_date:
         _collect_day(api, day, out)
+        _collect_hrv_and_vo2(api, day, out)
         day += dt.timedelta(days=1)
     _collect_weight(api, start_date, end_date, out)
-    return out
+    workouts = _collect_activities(api, start_date, end_date)
+    return out, workouts
+
+
+def pull(email: str, password: str, days: int = 14, end: str | None = None) -> list:
+    samples, _ = pull_bundle(email, password, days, end)
+    return samples

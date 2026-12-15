@@ -3,7 +3,7 @@
 // from the sessions the desktop app sends; shows nothing for other habits.
 import { useQuery } from '@tanstack/react-query'
 import { api, type PractiseInstrument, type PractiseProgress as Progress, type PractiseSkill } from '../../api'
-import { fmtHours } from '../../lib'
+import { fmtHours, LOCALE } from '../../lib'
 import { Bars, Progress as Bar, Spark, Stat } from '../../ui'
 import './practise.css'
 
@@ -12,7 +12,7 @@ const AREA_LABELS: Record<string, string> = {
   technique_speed: 'Technique & speed', fretboard_harmony: 'Fretboard & chords', ear_fluency: 'Ear', rhythm_groove: 'Rhythm & timing',
 }
 const areaLabel = (a: string) => AREA_LABELS[a] ?? a.replace(/_/g, ' ')
-const shortDate = (k: string) => new Date(`${k}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+const shortDate = (k: string) => new Date(`${k}T12:00:00`).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' })
 const MILESTONES = [5, 10, 25, 50, 100, 250, 500, 1000].map(h => h * 60)
 
 /** The next hours milestone and how far along it you are. */
@@ -99,7 +99,7 @@ function Section({ p }: { p: Progress }) {
 
     <h4 className="pp-sub">Practice per week · last 12 weeks</h4>
     <Bars label="Practise Hub minutes per week" bars={p.weeks.map(w => ({
-      key: w.weekStart, label: shortDate(w.weekStart).split(' ')[0], value: w.minutes,
+      key: w.weekStart, label: String(Number(w.weekStart.slice(8))), value: w.minutes,
       readout: `Week of ${shortDate(w.weekStart)}: ${w.minutes} min, ${w.sessions} session${w.sessions === 1 ? '' : 's'}`,
     }))} />
 

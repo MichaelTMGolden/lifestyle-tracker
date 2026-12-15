@@ -5,7 +5,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { api, type Connection } from '../api'
 import { Button, Card, Icon, Pill } from '../ui'
 import { useToast } from '../ui/hooks'
-import { HealthCard, HevyCard, WorkoutHabitsCard } from './connect/WorkoutCards'
+import { HealthCard, HevyCard, StravaCard, WorkoutHabitsCard } from './connect/WorkoutCards'
 import { PractiseHubCard } from './connect/PractiseHubCard'
 import { WorkConnectionsCard } from './work/WorkConnectionsCard'
 import './connect/connect.css'
@@ -44,7 +44,7 @@ export default function ConnectionsPage() {
   const load = () => { api.connections().then(c => { setConns(c); setError(null) }, e => setError(e instanceof Error ? e.message : String(e))) }
   useEffect(load, [])
   const { busy, run } = useRunner(load)
-  const others = (conns ?? []).filter(c => !['Garmin', 'GoogleCalendar', 'Hevy', 'AppleHealth'].includes(c.kind))
+  const others = (conns ?? []).filter(c => !['Garmin', 'GoogleCalendar', 'Hevy', 'AppleHealth', 'Strava', 'PractiseHub'].includes(c.kind))
 
   return <div className="cn-page">
     <header className="cn-head">
@@ -54,6 +54,7 @@ export default function ConnectionsPage() {
     </header>
     <WorkConnectionsCard />
     <HevyCard />
+    <StravaCard />
     <HealthCard />
     <WorkoutHabitsCard />
     <PractiseHubCard />
@@ -101,7 +102,7 @@ function GarminCard() {
     void run('connect', async () => { await api.garminConnect(email.trim(), password); setPassword(''); return 'Garmin connected. Sync to pull your history.' })
   }
 
-  return <SourceCard title="Garmin" sub="Steps, sleep, heart rate, stress, Body Battery and weight."
+  return <SourceCard title="Garmin" sub="Steps, sleep, heart rate, HRV, VO₂ max, stress, Body Battery, activities and weight."
     connected={<Pill tone={st?.configured ? 'good' : undefined}>{st?.configured ? 'Connected' : 'Not connected'}</Pill>}>
     {st?.configured ? <>
       <p className="cn-p">Signed in as <b>{st.email}</b> · {st.sampleCount.toLocaleString()} readings</p>

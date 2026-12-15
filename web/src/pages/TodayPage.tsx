@@ -24,7 +24,9 @@ import { useSeasons } from './habits/useSeasons'
 import { useSkillGoals } from './habits/useSkillGoals'
 import { stepCount, type SkillGoal } from '../skillGoals'
 import { habitStyle } from '../habitColor'
+import { useChallenges, useChallengeCache, isRunning as isRunningChallenge } from '../challengesData'
 import { CheckIn } from './today/CheckIn'
+import { TodayChains } from './today/TodayChains'
 import { AdaptiveFocus, AdaptiveList, PlanCalendar } from './today/AdaptivePlan'
 import { useDayPlan } from './today/useDayPlan'
 import { dublinDay } from './work/briefDates'
@@ -66,6 +68,9 @@ export default function TodayPage() {
   const { levels, celebrate: levelUp, dismiss: dismissLevelUp } = useLevels(bundle.data?.habits ?? NO_HABITS, !!bundle.data)
   const { current: season } = useSeasons()
   const skillGoals = useSkillGoals().all
+  const challenges = useChallenges()
+  const challengeCache = useChallengeCache()
+  const runningChains = (challenges.data ?? []).filter(c => c.mode === 'Daily' && isRunningChallenge(c))
   // Once today has nothing left, the header previews tomorrow. Same cache as Plan.
   const date = new Date()
   const currentBrief = brief.data?.day === dublinDay(date) ? brief.data : null
@@ -155,7 +160,10 @@ export default function TodayPage() {
   const laterDaily = (d: DailyTodo) => void onAction(() => dailyPlanning.carry(d.id, nextDateKey()), 'Moved to tomorrow.')
 
   const addDaily = (title: string) => quick(() => writes.addDaily(title))
+  const setChainToday = (c: { id: number }, state: 'done' | 'clean' | 'slip' | 'none') =>
+    quick(async () => { challengeCache.put(await api.setChallengeDay(c.id, day, state)) })
   const checkIn = <CheckIn openHabits={focus.filter(h => !h.doneToday)} tasks={planned.filter(t => !t.completedAt)} daily={daily.filter(d => !d.done)}
+    chains={runningChains} onSetChain={setChainToday}
     busy={busy} onAction={onAction} onTapHabit={tapHabit} forced={forcedCheckIn} />
   const focusSection = <section key="focus" className="td-focus" aria-label="Focus">
     <SectionHead title="Focus" aside={<Link to="/focus">Choose habit</Link>} />
@@ -220,6 +228,7 @@ export default function TodayPage() {
     </div>
 
     <Alerts alerts={alerts} onDismiss={id => quick(() => writes.dismissAlert(id))} />
+    <TodayChains chains={runningChains} today={day} />
     {!forcedCheckIn && checkIn}
     <CarryForwardPanel items={pending} busy={busy} onAction={onAction} />
     <Collapsible title="Manage today’s tasks" storageKey="today.manage-tasks">

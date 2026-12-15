@@ -57,10 +57,41 @@ public static class WorkoutStore
     /// <param name="dayOf">The local day a moment falls on (the user's time zone).</param>
     public static async Task<bool> UpsertAsync(AppDbContext db, DataSource source, IncomingWorkout w, DateOnly today, WorkoutHabits? habits, Func<DateTimeOffset, DateOnly> dayOf)
     {
+        var startUtc = w.StartedAt.ToUniversalTime();
+        var normalizedType = NormalizeType(w.Type);
         var row = await db.Workouts.Include(x => x.Sets).FirstOrDefaultAsync(x => x.DataSourceId == source.Id && x.ExternalId == w.ExternalId);
+        if (row is null)
+        {
+            var winStart = startUtc.AddMinutes(-5);
+            var winEnd = startUtc.AddMinutes(5);
+            var nearby = await db.Workouts.Include(x => x.Sets)
+                .Where(x => x.DataSourceId != source.Id && x.StartedAt >= winStart && x.StartedAt <= winEnd)
+                .ToListAsync();
+            var dupe = nearby.FirstOrDefault(x =>
+                string.Equals(NormalizeType(x.Type), normalizedType, StringComparison.OrdinalIgnoreCase));
+            if (dupe is not null)
+            {
+                dupe.DistanceMeters ??= w.DistanceMeters is > 0 ? w.DistanceMeters : null;
+                dupe.Calories ??= w.Calories is > 0 ? w.Calories : null;
+                dupe.AverageHeartRate ??= w.AverageHeartRate is > 0 ? w.AverageHeartRate : null;
+                if (dupe.DurationMinutes <= 0 && w.DurationMinutes > 0) dupe.DurationMinutes = w.DurationMinutes;
+                if (string.IsNullOrWhiteSpace(dupe.Title) && !string.IsNullOrWhiteSpace(w.Title)) dupe.Title = Truncate(w.Title, 200);
+                if (dupe.Sets.Count == 0 && w.Sets is { Count: > 0 })
+                {
+                    dupe.Sets = w.Sets.Select(s => new WorkoutSet
+                    {
+                        ExerciseIndex = s.ExerciseIndex, Exercise = Truncate(s.Exercise, 200) ?? "Exercise",
+                        ExerciseTemplateId = Truncate(s.ExerciseTemplateId, 64), SetIndex = s.SetIndex, Kind = Truncate(s.Kind, 16) ?? "normal",
+                        WeightKg = s.WeightKg, Reps = s.Reps, DistanceMeters = s.DistanceMeters, DurationSeconds = s.DurationSeconds, Rpe = s.Rpe,
+                    }).ToList();
+                }
+                await db.SaveChangesAsync();
+                return false;
+            }
+        }
         var created = row is null;
-        if (row is null) db.Workouts.Add(row = new Workout { DataSourceId = source.Id, ExternalId = w.ExternalId, Type = w.Type });
-        row.Type = w.Type;
+        if (row is null) db.Workouts.Add(row = new Workout { DataSourceId = source.Id, ExternalId = w.ExternalId, Type = normalizedType });
+        row.Type = normalizedType;
         row.Title = Truncate(w.Title, 200);
         row.StartedAt = w.StartedAt.ToUniversalTime();
         row.EndedAt = w.EndedAt?.ToUniversalTime();

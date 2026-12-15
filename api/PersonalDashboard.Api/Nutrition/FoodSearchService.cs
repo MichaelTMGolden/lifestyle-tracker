@@ -36,6 +36,7 @@ public class FoodSearchService
         query = (query ?? "").Trim();
         if (query.Length < 2) return new();
         country = string.IsNullOrWhiteSpace(country) ? "ie" : country.Trim().ToLowerInvariant();
+        if (country.Length != 2 || !country.All(c => c is >= 'a' and <= 'z')) country = "ie";
 
         var cacheKey = $"food:{country}:{query.ToLowerInvariant()}";
         if (_cache.TryGetValue(cacheKey, out List<FoodSearchResult>? cached) && cached is not null)

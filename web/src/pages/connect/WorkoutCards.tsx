@@ -2,7 +2,7 @@
 // anything else, pushed from your phone by Health Auto Export or a Shortcut), and
 // which habit each kind of workout ticks.
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, type Habit, type WorkoutHabits } from '../../api'
+import { api, type Habit, type StravaStatus, type WorkoutHabits } from '../../api'
 import { Button, Card, Pill } from '../../ui'
 import { useToast } from '../../ui/hooks'
 
@@ -128,11 +128,70 @@ export function WorkoutHabitsCard() {
     </select>
   </label>
   return <Card title="Workouts tick habits">
-    <p className="cn-muted cn-sub">A new workout from Hevy or Apple Health marks this habit done that day (adding its minutes to a timed habit), so it counts for streaks and XP. Only workouts from the last 7 days.</p>
+    <p className="cn-muted cn-sub">A new workout from Hevy, Garmin, Strava or Apple Health marks this habit done that day (adding its minutes to a timed habit), so it counts for streaks and XP. Cross-source duplicates within 5 minutes are merged once.</p>
     <div className="cn-maps">
       {row('strength', 'Lifting')}
       {row('run', 'Runs')}
       {row('other', 'Other workouts')}
     </div>
+  </Card>
+}
+
+export function StravaCard() {
+  const toast = useToast()
+  const [st, setSt] = useState<StravaStatus | null>(null)
+  const [clientId, setClientId] = useState('')
+  const [clientSecret, setClientSecret] = useState('')
+  const [refreshToken, setRefreshToken] = useState('')
+  const [busy, setBusy] = useState(false)
+  const load = () => { api.stravaStatus().then(setSt, () => setSt(null)) }
+  useEffect(load, [])
+
+  const act = async (fn: () => Promise<string>) => {
+    setBusy(true)
+    try { toast.show({ message: await fn() }) }
+    catch (e) { toast.show({ message: message(e), tone: 'error' }) }
+    finally { setBusy(false); load() }
+  }
+
+  const connect = (e: FormEvent) => {
+    e.preventDefault()
+    if (!clientId.trim() || !clientSecret.trim() || !refreshToken.trim()) return
+    void act(async () => {
+      const r = await api.stravaConnect({
+        clientId: clientId.trim(),
+        clientSecret: clientSecret.trim(),
+        refreshToken: refreshToken.trim(),
+      })
+      setClientSecret('')
+      setRefreshToken('')
+      if (!r.ok) throw new Error(r.error ?? 'Strava connection failed')
+      return `Strava connected · ${r.created} workouts synced.`
+    })
+  }
+
+  return <Card title="Strava" aside={<Pill tone={st?.connected ? 'good' : undefined}>{st?.connected ? 'Connected' : 'Not connected'}</Pill>}>
+    <p className="cn-muted cn-sub">Running &amp; cardio workouts via Strava OAuth. Deduplicated within ±5 min against Garmin.</p>
+    {st?.connected ? <>
+      <p className="cn-p">{workouts(st.workouts)} · synced {ago(st.lastSyncedAt, 'never')}</p>
+      <div className="cn-row">
+        <Button size="sm" variant="primary" disabled={busy} onClick={() => void act(async () => {
+          const r = await api.stravaSync()
+          if (!r.ok) throw new Error(r.error ?? 'Strava sync failed')
+          return r.created + r.updated === 0 ? 'Strava is up to date.' : `Strava: ${r.created} new, ${r.updated} updated.`
+        })}>{busy ? 'Syncing…' : 'Sync now'}</Button>
+        <Button size="sm" variant="quiet" disabled={busy} onClick={() => void act(async () => {
+          await api.stravaDisconnect(); return 'Strava disconnected.'
+        })}>Disconnect</Button>
+      </div>
+    </> : <form className="cn-form" onSubmit={connect}>
+      <p className="cn-muted">Paste your Strava API Client ID, Client Secret, and Refresh Token (stored encrypted server-side).</p>
+      <input className="cn-input" placeholder="Strava Client ID" value={clientId} onChange={e => setClientId(e.target.value)} autoComplete="off" />
+      <input className="cn-input" type="password" placeholder="Strava Client Secret" value={clientSecret} onChange={e => setClientSecret(e.target.value)} autoComplete="off" />
+      <input className="cn-input" type="password" placeholder="Strava Refresh Token" value={refreshToken} onChange={e => setRefreshToken(e.target.value)} autoComplete="off" />
+      <Button type="submit" variant="primary" disabled={busy || !clientId.trim() || !clientSecret.trim() || !refreshToken.trim()}>
+        {busy ? 'Connecting…' : 'Connect Strava'}
+      </Button>
+    </form>}
   </Card>
 }
