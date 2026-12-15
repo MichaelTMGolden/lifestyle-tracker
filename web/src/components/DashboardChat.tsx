@@ -122,6 +122,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
       for (const key of ['todos', 'today-bundle']) void queryClient.invalidateQueries({ queryKey: [key] })
     if (kind === 'propose_triage_open_question') {
       void queryClient.invalidateQueries({ queryKey: openQuestionsKey })
+      void queryClient.invalidateQueries({ queryKey: ['day-plan'] })
       void queryClient.invalidateQueries({ queryKey: ['todos'] })
       void queryClient.invalidateQueries({ queryKey: ['today-bundle'] })
     }

@@ -183,6 +183,171 @@ public sealed class OpenQuestionsAndGhostieTests
     }
 
     [Fact]
+    public void Forwarded_messages_and_colleague_only_mentions_are_rejected_unless_sender_explicitly_asks_owner()
+    {
+        var now = DateTimeOffset.Parse("2026-12-15T13:00:00Z");
+
+        // 1. Pure forwarded email with a question buried inside the forward -> must be flagged IsPureForward and rejected!
+        var (pureDirect, pureFwd, isPure) = OpenQuestionGmailSource.SplitForwardedAndReplyBody(
+            "FYI\n\n---------- Forwarded message ---------\nFrom: Client <c@ext.test>\nCan you send the signed contract by Friday?",
+            "Fwd: Contract question");
+        Assert.True(isPure);
+        Assert.Equal("FYI", pureDirect);
+        Assert.Contains("signed contract", pureFwd);
+
+        // 2. Forwarded email where sender adds an explicit ask above the forward -> NOT a pure forward; direct ask is preserved!
+        var (askedDirect, askedFwd, isPure2) = OpenQuestionGmailSource.SplitForwardedAndReplyBody(
+            "Can you look into why this failed before 4pm?\n\n---------- Forwarded message ---------\nFrom: Ops <ops@ext.test>\nBatch failed.",
+            "Fwd: Batch");
+        Assert.False(isPure2);
+        Assert.Contains("look into why this failed", askedDirect);
+        Assert.NotNull(askedFwd);
+
+        // 3. Slack attachment share with no ask vs teammate-only @mention -> rejected by classifier
+        using var shareJson = JsonDocument.Parse("""
+            {
+              "ts": "1765801000.000100",
+              "user": "U_SARAH",
+              "text": "FYI",
+              "attachments": [
+                { "is_share": true, "author_name": "Customer", "text": "When will dark mode ship?" }
+              ]
+            }
+            """);
+        var parsedShare = OpenQuestionSlackSource.ParseHit(shareJson.RootElement, "C_TECH", "tech", false, null, null);
+        Assert.NotNull(parsedShare);
+        Assert.True(parsedShare!.IsPureForward);
+
+        var convWithNoise = new CandidateConversation(
+            "slack", "work", "th:CTECH:2000.1", "#tech", IsDirect: false, PriorityChannel: true, null,
+            [
+                new("2000.1", "Sarah", "U2", false, now.AddMinutes(-20),
+                    "[CHANNEL_MESSAGE_UNMENTIONED | PURE_FORWARD_NO_DIRECT_ASK]\nFYI\n[FORWARDED / QUOTED CONTENT]: When will dark mode ship?",
+                    null, IsPureForward: true),
+                new("2000.2", "Sarah", "U2", false, now.AddMinutes(-15),
+                    "[ADDRESSED_TO_OTHER_TEAMMATE_ONLY(Liam)]\n@Teammate(Liam) can you restart the staging runner?",
+                    null, RecipientRole: "ADDRESSED_TO_OTHER_TEAMMATE_ONLY(Liam)", DirectedToOtherOnly: true),
+            ]);
+
+        var res = OpenQuestionClassifier.ClassifyHeuristic([convWithNoise], []);
+        Assert.Empty(res.Detected);
+    }
+
+    [Fact]
+    public async Task Two_stage_pipeline_uses_gpt54mini_for_sweep_and_gpt54_with_xhigh_or_high_reasoning_for_judgment()
+    {
+        var now = DateTimeOffset.Parse("2026-12-15T07:30:00Z");
+        var handler = new FakeTwoModelOpenAiHandler();
+        using var http = new HttpClient(handler);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OPENAI_API_KEY"] = "test-openai-key"
+        }).Build();
+
+        var conv1 = new CandidateConversation(
+            "slack", "work", "th:CSTAB:1", "#stability", IsDirect: false, PriorityChannel: true,
+            "https://team.slack.com/archives/CSTAB/p1",
+            [new("1", "Maya", "U2", false, now.AddMinutes(-30), "502 errors spiking on checkout API — nobody has looked into this yet", null)]);
+        var conv2 = new CandidateConversation(
+            "slack", "work", "th:CGEN:2", "#general", IsDirect: false, PriorityChannel: false,
+            "https://team.slack.com/archives/CGEN/p2",
+            [new("2", "Tom", "U3", false, now.AddMinutes(-20), "Happy Tuesday everyone! Coffee in the kitchen?", null)]);
+
+        var judgeCtx = new OpenQuestionClassifier.JudgeContext(
+            DeepMorningSweep: true,
+            SavedFeedbackRules: ["Ignore kitchen chatter"],
+            ActiveAgentTasks: ["STARTED: Fix login CSS (BAE-101)"]);
+
+        var classified = await OpenQuestionClassifier.ClassifyAsync(http, config, [conv1, conv2], [], judgeCtx, default);
+
+        Assert.Equal(1, classified.SweepCallsMade);
+        Assert.Equal(1, classified.JudgeCallsMade);
+        Assert.Equal(2, handler.Requests.Count);
+
+        // Stage 1 must use gpt-5.4-mini with reasoning_effort="low"
+        Assert.Equal("gpt-5.4-mini", handler.Requests[0].GetProperty("model").GetString());
+        Assert.Equal("low", handler.Requests[0].GetProperty("reasoning_effort").GetString());
+
+        // Stage 2 must use gpt-5.4 with reasoning_effort="xhigh" (morning sweep) and only receive shortlisted c1!
+        Assert.Equal("gpt-5.4", handler.Requests[1].GetProperty("model").GetString());
+        Assert.Equal("xhigh", handler.Requests[1].GetProperty("reasoning_effort").GetString());
+        var stage2UserJson = handler.Requests[1].GetProperty("messages")[1].GetProperty("content").GetString()!;
+        Assert.Contains("checkout API", stage2UserJson);
+        Assert.DoesNotContain("Coffee in the kitchen", stage2UserJson);
+        Assert.Contains("Ignore kitchen chatter", stage2UserJson);
+        Assert.Contains("BAE-101", stage2UserJson);
+
+        var item = Assert.Single(classified.Detected);
+        Assert.Equal("high", item.Importance);
+        Assert.Equal("investigate", item.AttentionType);
+        Assert.Equal(20, item.EstimatedMinutes);
+        Assert.Contains("Unowned 502 spike", item.WhyMine);
+    }
+
+    [Fact]
+    public async Task Today_planner_prioritizes_unanswered_or_uninvestigated_work_over_Production_Mixing_during_work_hours_only()
+    {
+        await using var db = CreateDb();
+        var mixing = new Habit { Id = 77, Name = "Production/Mixing", TracksTime = true };
+        db.Habits.Add(mixing);
+        db.OpenQuestions.Add(new OpenQuestion
+        {
+            Id = 501,
+            QuestionKey = "slack:th:CTECH:501",
+            Provider = "slack",
+            Scope = "work",
+            Kind = "question",
+            Importance = "high",
+            AttentionType = "investigate",
+            EstimatedMinutes = 15,
+            WhyMine = "Uninvestigated staging regression in #testing waiting on your check",
+            Status = "open",
+            ChannelName = "#testing",
+            SenderName = "Sarah",
+            Title = "Look into staging export timeout before release",
+            Summary = "Sarah reported timeouts on staging export",
+            SourceUrl = "https://team.slack.com/archives/CTEST/p501",
+            AskedAt = DateTimeOffset.Parse("2026-12-15T11:30:00Z"),
+            LastActivityAt = DateTimeOffset.Parse("2026-12-15T11:30:00Z"),
+        });
+        await db.SaveChangesAsync();
+
+        var config = new ConfigurationBuilder().Build();
+        var noNet = new OfflineSidecarHttpFactory();
+
+        // Tuesday 14:00 (weekday work hours) — even when Production/Mixing had a morning AI pick and the OpenQuestion arrived mid-day!
+        var workClock = new ClientClock(0) { UtcNow = new DateTime(2026, 12, 15, 14, 0, 0, DateTimeKind.Utc) };
+        var workInputs = await PersonalDashboard.Api.DayPlanning.DayPlanReader.ReadAsync(db, noNet, config, workClock, null, default);
+        var mixingCandidate = Assert.Single(workInputs.Candidates, c => c.Id == "habit-77");
+        var savedMorningPlan = new PersonalDashboard.Api.DayPlanning.SavedPlan(workClock.Today)
+        {
+            Picks = [new("habit-77", 25, "Work on track mixdown.", "Afternoon")],
+            Fingerprints = new Dictionary<string, string> { ["habit-77"] = PersonalDashboard.Api.DayPlanning.DayPlan.Stamp(mixingCandidate) }
+        };
+
+        var duringWorkView = PersonalDashboard.Api.DayPlanning.DayPlan.Build(workInputs, savedMorningPlan, workClock);
+        Assert.NotNull(duringWorkView.Current);
+        Assert.Equal("open_question", duringWorkView.Current!.Kind);
+        Assert.Equal("Look into staging export timeout before release", duringWorkView.Current.Title);
+        Assert.Contains("Production/Mixing", duringWorkView.Later.Select(x => x.Title));
+
+        // Tuesday 19:00 (evening after work hours) — work question steps aside and Production/Mixing automatically leads!
+        var eveningClock = new ClientClock(0) { UtcNow = new DateTime(2026, 12, 15, 19, 0, 0, DateTimeKind.Utc) };
+        var eveningInputs = await PersonalDashboard.Api.DayPlanning.DayPlanReader.ReadAsync(db, noNet, config, eveningClock, null, default);
+        var eveningSaved = savedMorningPlan with
+        {
+            Fingerprints = new Dictionary<string, string>
+            {
+                ["habit-77"] = PersonalDashboard.Api.DayPlanning.DayPlan.Stamp(eveningInputs.Candidates.Single(c => c.Id == "habit-77"))
+            }
+        };
+        var afterWorkView = PersonalDashboard.Api.DayPlanning.DayPlan.Build(eveningInputs, eveningSaved, eveningClock);
+        Assert.NotNull(afterWorkView.Current);
+        Assert.Equal("habit", afterWorkView.Current!.Kind);
+        Assert.Equal("Production/Mixing", afterWorkView.Current.Title);
+    }
+
+    [Fact]
     public async Task WhatsApp_ingest_sync_snooze_wakeup_and_Ghostie_live_tools_work_end_to_end()
     {
         await using var db = CreateDb();
@@ -275,6 +440,63 @@ public sealed class OpenQuestionsAndGhostieTests
             {
                 Content = JsonContent.Create(new { error = "offline" })
             });
+    }
+
+    private sealed class FakeTwoModelOpenAiHandler : HttpMessageHandler
+    {
+        public List<JsonElement> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+            Requests.Add(body);
+            var schemaName = body.GetProperty("response_format").GetProperty("json_schema").GetProperty("name").GetString();
+
+            object structuredContent = schemaName == "open_questions_stage1_sweep"
+                ? new
+                {
+                    candidateConvIds = new[] { "c1" }, // drops c2 kitchen banter!
+                    existingUpdates = Array.Empty<object>()
+                }
+                : new
+                {
+                    acceptedQuestions = new[]
+                    {
+                        new
+                        {
+                            convId = "c1",
+                            messageId = "1",
+                            kind = "alert",
+                            attentionType = "investigate",
+                            importance = "high",
+                            estimatedMinutes = 20,
+                            title = "Investigate 502 spike on checkout API",
+                            summary = "Maya flagged 502 errors spiking on checkout API in #stability",
+                            whyMine = "Unowned 502 spike in #stability with no teammate reply yet",
+                            quote = "502 errors spiking on checkout API",
+                            ownerStatus = "open",
+                            ownerAckNote = ""
+                        }
+                    }
+                };
+
+            var envelope = new
+            {
+                choices = new[]
+                {
+                    new
+                    {
+                        finish_reason = "stop",
+                        message = new
+                        {
+                            role = "assistant",
+                            content = JsonSerializer.Serialize(structuredContent)
+                        }
+                    }
+                }
+            };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(envelope) };
+        }
     }
 
     private sealed class FakeMultiSourceHandler(DateTimeOffset now) : HttpMessageHandler

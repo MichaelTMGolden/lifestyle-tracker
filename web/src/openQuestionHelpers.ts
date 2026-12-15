@@ -1,8 +1,19 @@
 export type QuestionProvider = 'slack' | 'work_gmail' | 'personal_gmail' | 'whatsapp'
 export type QuestionKind = 'question' | 'decision' | 'review' | 'alert' | 'action'
+export type QuestionImportance = 'critical' | 'high' | 'normal' | 'low'
+export type QuestionAttention = 'reply' | 'investigate' | 'decision' | 'review'
 export type QuestionStatus = 'open' | 'promised_followup' | 'snoozed' | 'answered' | 'dismissed'
 export type QuestionProviderFilter = 'all' | QuestionProvider
 export type QuestionFocusFilter = 'all' | 'promised' | 'reviews_alerts' | 'aging'
+
+export function attentionLabel(attention: QuestionAttention | string): string {
+  switch (attention) {
+    case 'investigate': return 'Needs investigation'
+    case 'decision': return 'Decision needed'
+    case 'review': return 'PR Review'
+    default: return 'Needs reply'
+  }
+}
 
 export type FilterableQuestion = {
   provider: QuestionProvider

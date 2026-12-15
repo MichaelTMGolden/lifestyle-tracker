@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { Button, Icon, Pill } from '../../ui'
 import { useToast } from '../../ui/hooks'
 import {
+  attentionLabel,
   filterOpenQuestions,
   formatQuestionAge,
   kindLabel,
@@ -32,6 +33,7 @@ export function OpenQuestionsSection({ onAskGhostie }: { onAskGhostie?: (prompt:
     mutationFn: (fullSweep: boolean) => openQuestionsApi.sync(fullSweep),
     onSuccess: data => {
       qc.setQueryData(openQuestionsKey, data)
+      void qc.invalidateQueries({ queryKey: ['day-plan'] })
       toast.show({ message: `Checked connected channels · ${data.counts.totalActive} active open ${data.counts.totalActive === 1 ? 'item' : 'items'}.` })
     },
     onError: e => {
@@ -48,6 +50,7 @@ export function OpenQuestionsSection({ onAskGhostie }: { onAskGhostie?: (prompt:
     try {
       await openQuestionsApi.triage(item.id, { action, snoozeUntil })
       await qc.invalidateQueries({ queryKey: openQuestionsKey })
+      void qc.invalidateQueries({ queryKey: ['day-plan'] })
       if (action === 'todo') {
         void qc.invalidateQueries({ queryKey: ['todos'] })
         void qc.invalidateQueries({ queryKey: ['today-bundle'] })
@@ -194,10 +197,13 @@ export function OpenQuestionsSection({ onAskGhostie }: { onAskGhostie?: (prompt:
                       <b>{item.title}</b>
                       <div className="oq-meta">
                         <span className="oq-badge">{providerLabel(item.provider)}</span>
+                        {item.importance === 'critical' && <span className="oq-badge oq-badge--aging">Critical</span>}
+                        {item.importance === 'high' && <span className="oq-badge oq-badge--priority">High</span>}
+                        {item.attentionType === 'investigate' && <span className="oq-badge">{attentionLabel(item.attentionType)}</span>}
                         {item.channelName && <span>{item.channelName}</span>}
                         <span>From {item.senderName}</span>
                         <span className={item.ageHours >= 24 ? 'oq-badge oq-badge--aging' : ''}>{ageText}</span>
-                        {item.kind !== 'question' && (
+                        {item.kind !== 'question' && item.attentionType !== 'investigate' && (
                           <span className={item.priorityChannel ? 'oq-badge oq-badge--priority' : 'oq-badge'}>
                             {kindLabel(item.kind)}
                           </span>
@@ -206,6 +212,7 @@ export function OpenQuestionsSection({ onAskGhostie }: { onAskGhostie?: (prompt:
                           <span className="oq-badge oq-badge--promised">Promised follow-up</span>
                         )}
                       </div>
+                      {item.whyMine && <small style={{ display: 'block', marginTop: 4, color: 'var(--rite-muted)' }}>{item.whyMine}</small>}
                       {item.status === 'promised_followup' && item.ownerAckNote && (
                         <p className="oq-ack">Still owed · {item.ownerAckNote}</p>
                       )}
