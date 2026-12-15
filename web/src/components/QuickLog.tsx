@@ -8,6 +8,7 @@ import { addMinutes, pendingWrites, QUEUED, setDone, subscribe } from '../offlin
 import { describe, parseQuickLog, resolveChoice, type Intent } from '../quickLog'
 import { confirmLabel, dayLimit, groupTaps, increments, saveDraft, type Tap } from '../quickLogDraft'
 import { useTimer } from '../timer/useTimer'
+import { useSkillGoals } from '../pages/habits/useSkillGoals'
 import { applyHabitRow } from '../todayData'
 import { Button, Icon, Sheet } from '../ui'
 import { useToast } from '../ui/hooks'
@@ -33,6 +34,7 @@ export function QuickLogSheet({ open, onClose }: { open: boolean; onClose: () =>
 function QuickLog({ onClose }: { onClose: () => void }) {
   const toast = useToast()
   const { timers, start, notifyChange } = useTimer()
+  const skillGoals = useSkillGoals().all
   const qc = useQueryClient()
   const [day] = useState(() => dateKey())
   const [habits, setHabits] = useState<Habit[]>(() => qc.getQueryData<TodayBundle>(['today-bundle', day])?.habits ?? cachedHabits(day))
@@ -142,10 +144,12 @@ function QuickLog({ onClose }: { onClose: () => void }) {
           toast.show({ message: r === QUEUED ? `${action.habit.name}: ${OFFLINE}` : `${action.habit.name} done` })
           break
         }
-        case 'timer':
-          await start(action.habit.id, action.habit.name)
+        case 'timer': {
+          const focused = skillGoals.find(g => g.habitId === action.habit.id && g.placement === 'focus' && !g.doneOn)
+          await start(action.habit.id, action.habit.name, focused?.id)
           toast.show({ message: `${action.habit.name} timer started` })
           break
+        }
         case 'todo':
           await api.createDailyTodo(action.title)
           toast.show({ message: 'Added to today' })

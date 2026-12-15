@@ -52,6 +52,7 @@ function HabitView({ id }: { id: number }) {
   // Every habit's id: a season whose habits were all deleted counts as none.
   const [allIds, setAllIds] = useState<number[]>(() => cached?.habits.map(x => x.id) ?? [])
   const [state, setState] = useState<'loading' | 'ready' | 'missing' | string>('loading')
+  const skillGoals = useSkillGoals().all
 
   const notes = useQuery({ queryKey: ['day-notes', YEAR_DAYS], queryFn: () => api.dayNotes(YEAR_DAYS) })
   const notesByDate = new Map((notes.data ?? []).map(n => [n.date, n] as const))
@@ -145,7 +146,10 @@ function HabitView({ id }: { id: number }) {
       insights={<Insights habit={h} byDate={byDate} today={today} goal={goal} allIds={allIds} />}
       running={isRunning(h.id)} elapsedMs={elapsedMs(h.id)}
       onLog={logTime} onToggle={() => void toggle()}
-      onStart={() => { void start(h.id, h.name).catch(e => toast.show({ message: message(e), tone: 'error' })) }}
+      onStart={() => {
+        const focused = skillGoals.find(g => g.habitId === h.id && g.placement === 'focus' && !g.doneOn)
+        void start(h.id, h.name, focused?.id).catch(e => toast.show({ message: message(e), tone: 'error' }))
+      }}
       onStop={() => { void stop(h.id).catch(e => toast.show({ message: message(e), tone: 'error' })) }}
       onChanged={load} onDelete={() => void remove()} />
   </div>

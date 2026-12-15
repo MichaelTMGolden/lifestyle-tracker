@@ -59,6 +59,7 @@ public class AppDbContext : DbContext
         b.Entity<DataSource>().HasIndex(x => new { x.Kind, x.Name }).IsUnique();
         b.Entity<PractiseSession>().HasIndex(x => x.ExternalId).IsUnique();
         b.Entity<PractiseSession>().HasIndex(x => x.RecordedOn);
+        b.Entity<PractiseSession>().HasIndex(x => new { x.Instrument, x.RecordedAt });
         b.Entity<PractiseSession>().Property(x => x.ExternalId).HasMaxLength(80);
         b.Entity<PractiseSession>().Property(x => x.Instrument).HasMaxLength(16);
         b.Entity<PractiseSession>().Property(x => x.Area).HasMaxLength(40);
@@ -70,6 +71,7 @@ public class AppDbContext : DbContext
         b.Entity<PractiseSession>().Property(x => x.Display).HasMaxLength(40);
         // Client-chosen ids (see AppliedRequest); never generated here.
         b.Entity<AppliedRequest>().Property(x => x.Id).ValueGeneratedNever();
+        b.Entity<AppliedRequest>().HasIndex(x => x.AppliedAt);
         b.Entity<PushSubscription>().HasIndex(x => x.Endpoint).IsUnique();
         b.Entity<PushSubscription>().Property(x => x.Endpoint).HasMaxLength(2048);
 
@@ -84,6 +86,7 @@ public class AppDbContext : DbContext
 
         // One log per habit per day — this is what makes minutes-per-day work.
         b.Entity<HabitLog>().HasIndex(x => new { x.HabitId, x.Date }).IsUnique();
+        b.Entity<HabitLog>().HasIndex(x => x.Date);
 
         b.Entity<AppSecret>().HasKey(x => x.Key);
         b.Entity<ChatAuditRow>().ToTable("chat_audit");
@@ -173,6 +176,7 @@ public class AppDbContext : DbContext
 
         b.Entity<TodoItem>().HasIndex(x => x.DueAt);
         b.Entity<TodoItem>().HasIndex(x => new { x.PlannedFor, x.IsPriority });
+        b.Entity<TodoItem>().HasIndex(x => x.CompletedAt).HasFilter("\"CompletedAt\" IS NULL");
         b.Entity<TodoItem>().Property(x => x.Scope).HasMaxLength(12).HasDefaultValue("personal");
         b.Entity<DailyTodo>().Property(x => x.Scope).HasMaxLength(12).HasDefaultValue("personal");
         b.Entity<DashboardSettings>().Property(x => x.Id).ValueGeneratedNever();
@@ -199,6 +203,7 @@ public class AppDbContext : DbContext
         // Regeneration upserts by DedupeKey instead of duplicating.
         b.Entity<Alert>().HasIndex(x => x.DedupeKey).IsUnique();
         b.Entity<Alert>().HasIndex(x => x.Status);
+        b.Entity<Alert>().HasIndex(x => new { x.Status, x.ForDate });
 
         // Remembered foods dedupe on (Name, Brand, ExternalRef) — repeats increment instead of duplicating.
         b.Entity<SavedFood>().HasIndex(x => new { x.Name, x.Brand, x.ExternalRef }).IsUnique();

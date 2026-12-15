@@ -159,7 +159,10 @@ export default function TodayPage() {
   const completeTask = (t: Todo) => void onAction(() => api.toggleTodo(t.id), t.completedAt ? 'Task reopened.' : 'Task done.')
   const laterDaily = (d: DailyTodo) => void onAction(() => dailyPlanning.carry(d.id, nextDateKey()), 'Moved to tomorrow.')
 
-  const addDaily = (title: string) => quick(() => writes.addDaily(title))
+  const addDaily = (title: string) => quick(async () => {
+    await writes.addDaily(title)
+    toast.show({ message: 'Added to today.' })
+  })
   const setChainToday = (c: { id: number }, state: 'done' | 'clean' | 'slip' | 'none') =>
     quick(async () => { challengeCache.put(await api.setChallengeDay(c.id, day, state)) })
   const checkIn = <CheckIn openHabits={focus.filter(h => !h.doneToday)} tasks={planned.filter(t => !t.completedAt)} daily={daily.filter(d => !d.done)}

@@ -8,6 +8,9 @@ the same shape the .NET /api/ingest/metrics endpoint upserts.
 from __future__ import annotations
 import datetime as dt
 import os
+import threading
+
+_TOKEN_LOCK = threading.Lock()
 
 # garminconnect is imported lazily inside _connect so fake-mode (wiring tests)
 # works without it installed.
@@ -39,20 +42,21 @@ def _add(out, key, day, value, unit):
 def _connect(email: str, password: str):
     from garminconnect import Garmin  # lazy — only needed for a real pull
     token_dir = os.environ.get("GARMINTOKENS", "/tmp/garmintokens")
-    # Resume a cached token first (no password / MFA prompt on warm starts).
-    try:
-        api = Garmin()
-        api.login(token_dir)
+    with _TOKEN_LOCK:
+        # Resume a cached token first (no password / MFA prompt on warm starts).
+        try:
+            api = Garmin()
+            api.login(token_dir)
+            return api
+        except Exception:
+            pass
+        api = Garmin(email=email, password=password)
+        api.login()
+        try:
+            api.garth.dump(token_dir)
+        except Exception:
+            pass
         return api
-    except Exception:
-        pass
-    api = Garmin(email=email, password=password)
-    api.login()
-    try:
-        api.garth.dump(token_dir)
-    except Exception:
-        pass
-    return api
 
 
 def _collect_day(api: Garmin, day: dt.date, out: list):

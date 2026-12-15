@@ -1,9 +1,9 @@
 // Health: today's readiness and its inputs, trends from Garmin, and saved weekly reviews.
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { api, type ReviewOutput, type WeeklyReview } from '../api'
-import { dateKey } from '../dailyPlanning'
+import { api, type ReviewOutput, type ReviewRecommendation, type WeeklyReview } from '../api'
+import { dateKey, recommendationTag } from '../dailyPlanning'
 import { useTodayBundle } from '../todayData'
 import { Button, Card, Pill, Ring, SectionHead, Skeleton, Spark, Stat, Tabs } from '../ui'
 import { useToast } from '../ui/hooks'
@@ -70,6 +70,7 @@ export default function HealthPage() {
           </li>)}
         </ul>
       </>}
+      <WeightQuickLog />
     </Card>
 
     {trajectory.data && trajectory.data.metrics.some(m => m.sampleCount > 0 || m.startingBaseline != null) && (
@@ -165,14 +166,66 @@ function WeeklySummary() {
   </section>
 }
 
+function WeightQuickLog() {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const [kg, setKg] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    const val = parseFloat(kg)
+    if (!Number.isFinite(val) || val < 30 || val > 250 || busy) return
+    setBusy(true)
+    try {
+      await api.addWeight(val)
+      setKg('')
+      toast.show({ message: `Weight logged · ${val} kg` })
+      await Promise.all([qc.invalidateQueries({ queryKey: ['metric'] }), qc.invalidateQueries({ queryKey: ['today-bundle'] })])
+    } catch (err) { toast.show({ message: err instanceof Error ? err.message : String(err), tone: 'error' }) }
+    finally { setBusy(false) }
+  }
+  return <form onSubmit={e => void submit(e)} style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 12 }}>
+    <label className="ui-sr-only" htmlFor="hl-weight-input">Body weight (kg)</label>
+    <input id="hl-weight-input" className="hb-input" style={{ maxWidth: 132 }} type="number" inputMode="decimal" step="0.1" min={30} max={250}
+      placeholder="Weight (kg)" value={kg} onChange={e => setKg(e.target.value)} />
+    <Button type="submit" size="sm" variant="quiet" disabled={busy || !kg.trim()}>{busy ? 'Saving…' : 'Log weight'}</Button>
+  </form>
+}
+
 function ReviewCard({ review }: { review: WeeklyReview }) {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const todos = useQuery({ queryKey: ['todos'], queryFn: api.todos })
+  const [addingTag, setAddingTag] = useState<string | null>(null)
   const out = review.output && !('error' in review.output) ? review.output as ReviewOutput : null
   const recs = [...(out?.recommendations ?? [])].sort((a, b) => rank(a.priority) - rank(b.priority))
+  const existingTags = new Set((todos.data ?? []).flatMap(t => t.notes?.match(/\[weekly-review:[^\]]+\]/g) ?? []))
+
+  async function addToPlan(r: ReviewRecommendation) {
+    const tag = recommendationTag(review.weekStart, r)
+    if (addingTag || existingTags.has(tag)) return
+    setAddingTag(tag)
+    try {
+      await api.createTodo({ title: r.text.trim(), notes: tag, priority: r.priority === 'high' ? 1 : 2, scope: 'personal' })
+      await qc.invalidateQueries({ queryKey: ['todos'] })
+      toast.show({ message: 'Added to Plan.' })
+    } catch (e) { toast.show({ message: e instanceof Error ? e.message : String(e), tone: 'error' }) }
+    finally { setAddingTag(null) }
+  }
+
   return <Card tone="accent">
     {review.narrative && <p className="hl-narrative">{review.narrative}</p>}
     {(out?.wins?.length ?? 0) > 0 && <div className="hl-list"><h3 className="hl-label">Went well</h3><ul>{out!.wins!.map(w => <li key={w.factId + w.text}>{w.text}</li>)}</ul></div>}
     {(out?.misses?.length ?? 0) > 0 && <div className="hl-list"><h3 className="hl-label">Slipped</h3><ul>{out!.misses!.map(m => <li key={m.factId + m.text}>{m.text}</li>)}</ul></div>}
-    {recs.length > 0 && <div className="hl-list"><h3 className="hl-label">This week</h3><ul>{recs.map(r => <li key={r.text}>{r.priority === 'high' && <Pill tone="accent">Priority</Pill>} {r.text}</li>)}</ul></div>}
+    {recs.length > 0 && <div className="hl-list"><h3 className="hl-label">This week</h3><ul>{recs.map(r => {
+      const tag = recommendationTag(review.weekStart, r)
+      const planned = existingTags.has(tag)
+      return <li key={r.text} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span>{r.priority === 'high' && <Pill tone="accent">Priority</Pill>} {r.text}</span>
+        {planned ? <span className="hl-muted" style={{ fontSize: 12 }}>In Plan ✓</span>
+          : <Button size="sm" variant="quiet" disabled={addingTag === tag} onClick={() => void addToPlan(r)}>+ Plan</Button>}
+      </li>
+    })}</ul></div>}
   </Card>
 }
 const rank = (p: string | null) => p === 'high' ? 0 : p === 'medium' ? 1 : 2

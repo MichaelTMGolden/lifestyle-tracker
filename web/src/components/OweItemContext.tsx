@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { useMutation, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Button, Icon } from '../ui'
-import { workBriefApi, workResultKey, oweDetailKey, type OweDetail } from '../workBrief'
+import { workBriefApi, workResultKey, oweDetailKey, type FeedbackContext, type OweDetail } from '../workBrief'
 import { briefTimestamp } from '../pages/work/briefDates'
 import { WorkPromiseList } from '../pages/work/WorkPromiseList'
 import { trackedSuggestion } from './promiseSuggestion'
@@ -36,7 +36,11 @@ export function SuggestedPromise({ item, title }: { item: OweDetail; title: stri
   </section>
 }
 
-export function OweItemContext({ itemKey, detail }: { itemKey: string; detail: UseQueryResult<OweDetail> }) {
+export function OweItemContext({ itemKey, detail, onOpenFeedback }: {
+  itemKey: string
+  detail: UseQueryResult<OweDetail>
+  onOpenFeedback?: (context: FeedbackContext) => void
+}) {
   const cache = useQueryClient()
   const [adding, setAdding] = useState(false)
   const [title, setTitle] = useState('')
@@ -69,6 +73,8 @@ export function OweItemContext({ itemKey, detail }: { itemKey: string; detail: U
       {item.status === 'open' && <Button size="sm" variant="ghost" disabled={handle.isPending}
         onClick={() => handle.mutate()}><Icon name="check" size={14} />{handle.isPending ? 'Saving…' : 'Mark handled'}</Button>}
       {!adding && <Button size="sm" variant="quiet" onClick={() => { track.reset(); setAdding(true) }}>Track a promise</Button>}
+      {onOpenFeedback && <Button size="sm" variant="quiet" icon="feedback"
+        onClick={() => onOpenFeedback({ item: { key: itemKey, title: item.title, reason: item.reason, sources: item.sources } })}>Feedback on this item</Button>}
     </div>
     {handle.isError && <p className="assistant-error" role="alert">{handle.error.message}</p>}
     {adding && <form className="owe-promise-form" onSubmit={event => {

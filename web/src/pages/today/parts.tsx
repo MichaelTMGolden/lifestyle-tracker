@@ -16,7 +16,7 @@ import './today.css'
 
 /* ---------- Running timers (hero) ---------- */
 export function RunningTimers({ timers, goals, elapsedMs, onStop }: {
-  timers: { habitId: number; habitName: string }[]
+  timers: { habitId: number; habitName: string; skillGoalId?: number | null; goalTitle?: string | null }[]
   goals: Goal[] | undefined
   elapsedMs: (id: number) => number
   onStop: (id: number) => void
@@ -33,7 +33,9 @@ export function RunningTimers({ timers, goals, elapsedMs, onStop }: {
       return <section key={t.habitId} className="td-timer" aria-label={`${t.habitName} timer running`}>
         <div className="td-timer__top">
           <span className="td-timer__label"><span className="td-timer__dot" aria-hidden="true" />Running · {t.habitName}</span>
-          {goal && <span className="td-timer__goal">{goal.name} · {fmtHours(Math.floor(total))} / {fmtHours(goal.targetMinutes)}</span>}
+          {t.goalTitle
+            ? (t.skillGoalId ? <Link className="td-timer__goal" to={`/goals/${t.skillGoalId}`}>{t.goalTitle}</Link> : <span className="td-timer__goal">{t.goalTitle}</span>)
+            : goal && <span className="td-timer__goal">{goal.name} · {fmtHours(Math.floor(total))} / {fmtHours(goal.targetMinutes)}</span>}
         </div>
         <div className="td-timer__main">
           <span className="td-timer__time" role="timer" aria-label={`${t.habitName} elapsed`}>{fmtElapsed(ms)}</span>

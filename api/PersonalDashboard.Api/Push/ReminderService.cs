@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.Data;
+using PersonalDashboard.Api.Endpoints;
 
 namespace PersonalDashboard.Api.Push;
 
@@ -31,11 +32,39 @@ public class ReminderService(IServiceScopeFactory scopes, ILogger<ReminderServic
         var localNow = ReminderPolicy.LocalNow(utcNow, device.TimeZoneId, device.TzOffsetMinutes);
         var today = DateOnly.FromDateTime(localNow);
 
+        // Skip daily reminders on sick / travel light days.
+        if (await db.LightDays.AsNoTracking().AnyAsync(d => d.Date == today, ct)) return;
+
         var habits = await db.Habits.Where(h => !h.Archived && h.ReminderMinutes != null).ToListAsync(ct);
         if (habits.Count == 0) return;
+
+        // If a focused Season is active, only remind habits inside that season.
+        var season = await Seasons.CurrentAsync(db, today);
+        if (season is { HabitIds.Count: > 0 })
+        {
+            var focusIds = season.HabitIds.ToHashSet();
+            if (habits.Any(h => focusIds.Contains(h.Id)))
+                habits = habits.Where(h => focusIds.Contains(h.Id)).ToList();
+        }
+        if (habits.Count == 0) return;
+
         var ids = habits.Select(h => h.Id).ToList();
-        var done = (await db.HabitLogs.AsNoTracking().Where(l => ids.Contains(l.HabitId) && l.Date == today && l.Completed)
-            .Select(l => l.HabitId).ToListAsync(ct)).ToHashSet();
+        // Don't nag while a timer for that habit is actively running.
+        var running = (await db.HabitTimers.AsNoTracking().Where(t => ids.Contains(t.HabitId))
+            .Select(t => t.HabitId).ToListAsync(ct)).ToHashSet();
+        var monday = HabitCadencePolicy.WeekStart(today);
+        var weekLogs = await db.HabitLogs.AsNoTracking()
+            .Where(l => ids.Contains(l.HabitId) && l.Date >= monday && l.Date <= today && l.Completed)
+            .Select(l => new { l.HabitId, l.Date })
+            .ToListAsync(ct);
+        var done = weekLogs.Where(l => l.Date == today).Select(l => l.HabitId).ToHashSet();
+        var weekCounts = weekLogs.GroupBy(l => l.HabitId).ToDictionary(g => g.Key, g => g.Select(x => x.Date).Distinct().Count());
+        foreach (var h in habits)
+        {
+            if (running.Contains(h.Id)) done.Add(h.Id);
+            if (h.Cadence == "weekly" && weekCounts.GetValueOrDefault(h.Id) >= Math.Max(1, h.TargetPerPeriod))
+                done.Add(h.Id);
+        }
 
         var sender = scope.ServiceProvider.GetRequiredService<PushSender>();
         foreach (var h in habits.Where(h => ReminderPolicy.IsDue(h.ReminderMinutes, h.ReminderLastSentOn, done.Contains(h.Id), localNow)))

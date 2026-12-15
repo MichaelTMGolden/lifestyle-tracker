@@ -150,6 +150,7 @@ public static partial class ApiEndpoints
                 Label = string.IsNullOrWhiteSpace(body.Label) ? null : body.Label.Trim(),
             });
             ChallengeProgress.ApplyCompletion(c, today, DateTimeOffset.UtcNow);
+            await SyncLinkedGoalCountsAsync(db, c, today);
             await db.SaveChangesAsync();
             return Results.Ok(ChallengeProgress.ToDto(c, today));
         });
@@ -166,10 +167,22 @@ public static partial class ApiEndpoints
             {
                 c.Entries = c.Entries.Where(e => e.Id != entryId).ToList();
                 ChallengeProgress.ApplyCompletion(c, today, DateTimeOffset.UtcNow);
+                await SyncLinkedGoalCountsAsync(db, c, today);
             }
             await db.SaveChangesAsync();
             return c is null ? Results.NoContent() : Results.Ok(ChallengeProgress.ToDto(c, today));
         });
+    }
+
+    private static async Task SyncLinkedGoalCountsAsync(AppDbContext db, Challenge c, DateOnly today)
+    {
+        if (c.Mode != ChallengeMode.Quantity) return;
+        var total = (int)Math.Round(ChallengeProgress.Compute(c, today).Total);
+        var linked = await db.SkillGoals
+            .Where(g => g.ChallengeId == c.Id && g.DoneOn == null && g.CountTarget != null)
+            .ToListAsync();
+        foreach (var g in linked)
+            g.CountValue = Math.Clamp(total, 0, g.CountTarget!.Value);
     }
 
     /// <summary>

@@ -109,7 +109,16 @@ public static class PractiseHubEndpoints
         api.MapGet("/practise-hub/progress", async (AppDbContext db, HttpRequest req, string instrument = "voice") =>
         {
             if (!PractiseProgress.AreasFor.ContainsKey(instrument)) return Results.BadRequest(new { message = "instrument must be voice or guitar" });
-            var rows = await db.PractiseSessions.AsNoTracking().Where(s => s.Instrument == instrument).ToListAsync();
+            var rows = await db.PractiseSessions.AsNoTracking()
+                .Where(s => s.Instrument == instrument)
+                .Select(s => new PractiseSession
+                {
+                    Id = s.Id, ExternalId = s.ExternalId, Instrument = s.Instrument, Area = s.Area, Activity = s.Activity,
+                    Kind = s.Kind, Name = s.Name, Label = s.Label, Value = s.Value, Unit = s.Unit,
+                    HigherIsBetter = s.HigherIsBetter, Display = s.Display, DurationMinutes = s.DurationMinutes,
+                    RecordedOn = s.RecordedOn, RecordedAt = s.RecordedAt, ReceivedAt = s.ReceivedAt, HabitId = s.HabitId,
+                })
+                .ToListAsync();
             return Results.Ok(PractiseProgress.Build(instrument, rows, ClientClock.From(req).Today));
         });
 
@@ -222,7 +231,23 @@ public static class PractiseHubEndpoints
                 var outcome = habitId is int id
                     ? await HabitWrites.AddMinutesAsync(db, id, row.RecordedOn, row.DurationMinutes, WorkoutStore.RequestId(SourceKind.PractiseHub, row.ExternalId), today)
                     : HabitWrites.Outcome.NotFound;
-                if (outcome == HabitWrites.Outcome.Applied) { row.HabitId = habitId; minutes += row.DurationMinutes; }
+                if (outcome == HabitWrites.Outcome.Applied && habitId is int appliedHabitId)
+                {
+                    row.HabitId = appliedHabitId;
+                    minutes += row.DurationMinutes;
+                    var focusedGoal = await db.SkillGoals.FirstOrDefaultAsync(
+                        g => g.HabitId == appliedHabitId && g.Placement == "focus" && g.DoneOn == null);
+                    if (focusedGoal is not null) focusedGoal.InvestedMinutes += row.DurationMinutes;
+                    db.FocusSessions.Add(new FocusSession
+                    {
+                        HabitId = appliedHabitId,
+                        SkillGoalId = focusedGoal?.Id,
+                        GoalTitle = focusedGoal?.Title,
+                        StartedAt = row.RecordedAt.AddMinutes(-row.DurationMinutes),
+                        EndedAt = row.RecordedAt,
+                        Minutes = row.DurationMinutes,
+                    });
+                }
                 // Added by an earlier upload whose session save didn't finish: just link it.
                 else if (outcome == HabitWrites.Outcome.Duplicate) row.HabitId = habitId;
                 else notAdded++;

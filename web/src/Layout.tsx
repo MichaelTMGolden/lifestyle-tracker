@@ -139,7 +139,7 @@ export default function Layout() {
 
         <div className="shell-content">
           <main id="main-content" ref={main} tabIndex={-1}>
-            <RouteErrorBoundary key={location.pathname}><div className="route-view"><Outlet context={{feedbackRevision, openChat, openOweChat, openGoalChat}} /></div></RouteErrorBoundary>
+            <RouteErrorBoundary key={location.pathname}><div className="route-view"><Outlet context={{feedbackRevision, openChat, openOweChat, openGoalChat, openFeedback}} /></div></RouteErrorBoundary>
           </main>
         </div>
 
@@ -167,10 +167,11 @@ export default function Layout() {
           </nav>
         </Sheet>
       </div>
-      <MobileActionBar />
+      <MobileActionBar onQuickLog={() => setQuickOpen(true)} />
       <AssistantLauncher onOpen={openChat} />
       <DashboardChat open={chatOpen && !scope} onClose={() => setChatOpen(false)} onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />
       {scope?.kind === 'owe' && <DashboardChat key={scope.key} oweItemKey={scope.key} open={chatOpen} onClose={() => setChatOpen(false)}
+        onOpenFeedback={ctx => { setChatOpen(false); openFeedback(ctx) }}
         onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />}
       {scope?.kind === 'goal' && scope.routeKey === location.key && <DashboardChat key={'goal-' + scope.habitId} goalHabitId={scope.habitId} open={chatOpen} onClose={() => setChatOpen(false)}
         onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />}

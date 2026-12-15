@@ -30,10 +30,11 @@ public static partial class ApiEndpoints
             .ToListAsync();
     }
 
-    internal static Task<List<TodoItem>> TodosAsync(AppDbContext db, string? scope = null)
+    internal static Task<List<TodoItem>> TodosAsync(AppDbContext db, string? scope = null, DateTimeOffset? completedSince = null)
     {
         var q = db.TodoItems.AsNoTracking();
         if (scope is "personal" or "work") q = q.Where(t => t.Scope == scope);
+        if (completedSince is { } cutoff) q = q.Where(t => t.CompletedAt == null || t.CompletedAt >= cutoff);
         return q
             .OrderBy(t => t.CompletedAt != null).ThenBy(t => t.SortOrder)
             .ThenBy(t => t.Priority).ThenBy(t => t.DueAt).ToListAsync();

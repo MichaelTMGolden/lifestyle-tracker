@@ -1,6 +1,7 @@
 // Connect: where the dashboard's data comes from. Workouts (Hevy, Apple Health), Garmin (live sync or CSV),
 // Google Calendar (secret iCal feeds, read-only), and the remaining sources.
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router-dom'
 import { api, type Connection } from '../api'
 import { Button, Card, Icon, Pill } from '../ui'
@@ -22,10 +23,18 @@ const ago = (iso: string | null) => {
 /** Runs an action with a busy key, reporting success or failure as a toast. */
 function useRunner(reload: () => void) {
   const toast = useToast()
+  const qc = useQueryClient()
   const [busy, setBusy] = useState<string | null>(null)
   const run = async (key: string, fn: () => Promise<string>) => {
     setBusy(key)
-    try { toast.show({ message: await fn() }) }
+    try {
+      toast.show({ message: await fn() })
+      void qc.invalidateQueries({ queryKey: ['today-bundle'] })
+      void qc.invalidateQueries({ queryKey: ['metric'] })
+      void qc.invalidateQueries({ queryKey: ['health-trajectory'] })
+      void qc.invalidateQueries({ queryKey: ['calendar'] })
+      void qc.invalidateQueries({ queryKey: ['day-plan'] })
+    }
     catch (e) { toast.show({ message: e instanceof Error ? e.message : String(e), tone: 'error' }) }
     finally { setBusy(null); reload() }
   }
