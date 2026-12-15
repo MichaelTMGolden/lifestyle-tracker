@@ -204,14 +204,16 @@ internal static partial class DayPlanReader
             {
                 var detail = item.RequestedBy is { Length: > 0 } who ? $"Requested by {who}" : "Direct request";
                 candidates.Add(new($"brief-{item.Key}", "brief", item.Key, Clip(item.Title), Clip(detail),
-                    item.DirectRequestKind == "deliverable" ? 25 : 10, Work: true, Evidence: Clip(item.Reason, 200)));
+                    item.DirectRequestKind == "deliverable" ? 25 : 10, Work: true, Evidence: Clip(item.Reason, 200),
+                    WorkPriorityTier: 2));
             }
         }
         // Promises outlive the snapshot that recorded the original question.
         foreach (var p in brief.Promises.Where(p => p.CompletedAt == null && !claims.Covers(p.Title) &&
                      !DirectWorkActions.IsExcludedTask(p.Title, "")).Take(4))
             candidates.Add(new($"promise-{p.Id}", "promise", p.Id, Clip(p.Title), "Open promise", 15,
-                Work: true, Evidence: $"Promised {p.CreatedAt:yyyy-MM-dd} · {Clip(p.SourceTitle, 100)}"));
+                Work: true, Evidence: $"Promised {p.CreatedAt:yyyy-MM-dd} · {Clip(p.SourceTitle, 100)}",
+                WorkPriorityTier: 2));
     }
 
     private static async Task AddOpenQuestionsAsync(AppDbContext db, List<PlanCandidate> candidates,

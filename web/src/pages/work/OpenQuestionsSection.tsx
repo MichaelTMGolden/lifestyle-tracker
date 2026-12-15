@@ -6,6 +6,7 @@ import { useToast } from '../../ui/hooks'
 import {
   attentionLabel,
   filterOpenQuestions,
+  flagKindLabel,
   formatQuestionAge,
   kindLabel,
   nextMondayIso,
@@ -14,6 +15,7 @@ import {
   providerLabel,
   tomorrowIso,
   useOpenQuestions,
+  type FlagFeedbackKind,
   type OpenQuestionItem,
   type QuestionFocusFilter,
   type QuestionProviderFilter,
@@ -28,6 +30,8 @@ export function OpenQuestionsSection({ onAskGhostie }: { onAskGhostie?: (prompt:
   const [providerFilter, setProviderFilter] = useState<QuestionProviderFilter>('all')
   const [focusFilter, setFocusFilter] = useState<QuestionFocusFilter>('all')
   const [busyId, setBusyId] = useState<number | null>(null)
+  const [flagOpenId, setFlagOpenId] = useState<number | null>(null)
+  const [customRuleText, setCustomRuleText] = useState('')
 
   const syncMutation = useMutation({
     mutationFn: (fullSweep: boolean) => openQuestionsApi.sync(fullSweep),
@@ -67,6 +71,41 @@ export function OpenQuestionsSection({ onAskGhostie }: { onAskGhostie?: (prompt:
       toast.show({ message: e instanceof Error ? e.message : String(e), tone: 'error' })
     } finally {
       setBusyId(null)
+    }
+  }
+
+  async function flagQuestion(
+    item: OpenQuestionItem,
+    kind: FlagFeedbackKind,
+    resolutionChannel?: string,
+    customRule?: string,
+  ) {
+    setBusyId(item.id)
+    try {
+      await openQuestionsApi.flag(item.id, { kind, resolutionChannel, customRule })
+      setFlagOpenId(null)
+      setCustomRuleText('')
+      await qc.invalidateQueries({ queryKey: openQuestionsKey })
+      void qc.invalidateQueries({ queryKey: ['day-plan'] })
+      toast.show({
+        message: kind === 'answered_elsewhere'
+          ? `Marked answered via ${resolutionChannel ?? 'another channel'}.`
+          : 'Flagged — the Stage-2 Judge will use this to filter similar non-important noise.',
+      })
+    } catch (e) {
+      toast.show({ message: e instanceof Error ? e.message : String(e), tone: 'error' })
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function removeRule(ruleId: number) {
+    try {
+      await openQuestionsApi.deleteFeedback(ruleId)
+      await qc.invalidateQueries({ queryKey: openQuestionsKey })
+      toast.show({ message: 'Removed learned rule.' })
+    } catch (e) {
+      toast.show({ message: e instanceof Error ? e.message : String(e), tone: 'error' })
     }
   }
 
@@ -250,10 +289,70 @@ export function OpenQuestionsSection({ onAskGhostie }: { onAskGhostie?: (prompt:
                       <Button size="sm" variant="quiet" disabled={isBusy} onClick={() => void triage(item, 'todo')}>
                         + Plan task
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="quiet"
+                        disabled={isBusy}
+                        aria-expanded={flagOpenId === item.id}
+                        onClick={() => {
+                          setFlagOpenId(prev => (prev === item.id ? null : item.id))
+                          setCustomRuleText('')
+                        }}
+                      >
+                        Flag / Teach ▾
+                      </Button>
                       <Button size="sm" variant="quiet" disabled={isBusy} onClick={() => void triage(item, 'dismiss')}>
                         Dismiss
                       </Button>
                     </div>
+                    {flagOpenId === item.id && (
+                      <div className="oq-flag-panel" role="region" aria-label="Teach AI about this suggestion">
+                        <p className="oq-flag-panel__title">
+                          Why shouldn’t this be open? (Important direct asks from {item.senderName} will never be blanket-muted.)
+                        </p>
+                        <div className="oq-flag-chips">
+                          <Button size="sm" variant="quiet" disabled={isBusy}
+                            onClick={() => void flagQuestion(item, 'answered_elsewhere', item.provider === 'slack' ? 'Email' : 'Slack')}>
+                            Answered in {item.provider === 'slack' ? 'Email' : 'Slack'}
+                          </Button>
+                          <Button size="sm" variant="quiet" disabled={isBusy}
+                            onClick={() => void flagQuestion(item, 'answered_elsewhere', 'call / in person')}>
+                            Answered on call / live
+                          </Button>
+                          <Button size="sm" variant="quiet" disabled={isBusy}
+                            onClick={() => void flagQuestion(item, 'not_for_me')}>
+                            Not directed at me
+                          </Button>
+                          <Button size="sm" variant="quiet" disabled={isBusy}
+                            onClick={() => void flagQuestion(item, 'fyi_or_forward')}>
+                            Just FYI / Forwarded
+                          </Button>
+                          <Button size="sm" variant="quiet" disabled={isBusy}
+                            onClick={() => void flagQuestion(item, 'handled_by_other')}>
+                            Teammate / Agent owns
+                          </Button>
+                        </div>
+                        <form
+                          className="oq-rule-form"
+                          onSubmit={e => {
+                            e.preventDefault()
+                            if (!customRuleText.trim()) return
+                            void flagQuestion(item, 'custom_rule', undefined, customRuleText.trim())
+                          }}
+                        >
+                          <input
+                            type="text"
+                            placeholder="Optional standing rule (e.g. Ignore automated digests unless critical)…"
+                            maxLength={350}
+                            value={customRuleText}
+                            onChange={e => setCustomRuleText(e.target.value)}
+                          />
+                          <Button type="submit" size="sm" variant="primary" disabled={isBusy || !customRuleText.trim()}>
+                            Save rule &amp; dismiss
+                          </Button>
+                        </form>
+                      </div>
+                    )}
                   </div>
                 </details>
               </div>
@@ -290,6 +389,26 @@ export function OpenQuestionsSection({ onAskGhostie }: { onAskGhostie?: (prompt:
               </div>
               <Button size="sm" variant="quiet" disabled={busyId === item.id} onClick={() => void triage(item, 'reopen')}>
                 Reopen
+              </Button>
+            </div>
+          ))}
+        </details>
+      )}
+
+      {!!bundle?.learnedRules?.length && (
+        <details className="wb-card oq-drawer">
+          <summary>AI learning &amp; false-positive memory ({bundle.learnedRules.length})</summary>
+          <p className="wb-hint" style={{ padding: '6px 0 8px' }}>
+            Used by the Stage-2 GPT-5.4 Judge to filter recurring non-actionable noise without ever muting genuine high-importance asks.
+          </p>
+          {bundle.learnedRules.map(rule => (
+            <div key={rule.id} className="oq-drawer-row">
+              <div>
+                <span><b>{flagKindLabel(rule.kind)}</b> · {rule.patternSummary}</span>
+                <small>{providerLabel(rule.provider)}{rule.channelName ? ` (${rule.channelName})` : ''} · {rule.senderName}</small>
+              </div>
+              <Button size="sm" variant="quiet" onClick={() => void removeRule(rule.id)}>
+                Forget
               </Button>
             </div>
           ))}

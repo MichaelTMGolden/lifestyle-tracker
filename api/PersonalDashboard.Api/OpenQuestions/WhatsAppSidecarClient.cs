@@ -286,6 +286,25 @@ public sealed class WhatsAppSidecarClient(IHttpClientFactory clients, IConfigura
         return (conversations, processedIds, maxSeen);
     }
 
+    internal static async Task<List<OwnerOutboundMessage>> ReadRecentOutboundAsync(
+        AppDbContext db,
+        DateTimeOffset sinceUtc,
+        CancellationToken ct)
+    {
+        var sent = await db.WhatsAppBufferedMessages.AsNoTracking()
+            .Where(m => m.IsFromMe && m.SentAt >= sinceUtc)
+            .OrderByDescending(m => m.SentAt)
+            .Take(30)
+            .ToListAsync(ct);
+
+        return sent.Select(m => new OwnerOutboundMessage(
+            "whatsapp",
+            $"WhatsApp chat with {m.ChatName}",
+            m.SentAt,
+            Clip(m.Text, 450),
+            "https://web.whatsapp.com/")).ToList();
+    }
+
     private static string ExtractPhoneDigits(string jid)
     {
         int at = jid.IndexOf('@');

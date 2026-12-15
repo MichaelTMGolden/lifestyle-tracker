@@ -98,3 +98,26 @@ public class WhatsAppBufferedMessage
     public DateTimeOffset ReceivedAt { get; set; } = DateTimeOffset.UtcNow;
     public bool Processed { get; set; }
 }
+
+/// <summary>
+/// User-flagged false positives, cross-channel resolution examples, and standing structural rules
+/// fed back into Stage 2 (gpt-5.4 Judge) with an asymmetric high-recall guard so important items are never suppressed.
+/// </summary>
+public class OpenQuestionFeedback
+{
+    public int Id { get; set; }
+    public int? QuestionId { get; set; }
+
+    /// <summary>answered_elsewhere | not_for_me | fyi_or_forward | handled_by_other | custom_rule</summary>
+    public string Kind { get; set; } = "not_for_me";
+
+    public string Provider { get; set; } = "";
+    public string? ChannelName { get; set; }
+    public string SenderName { get; set; } = "";
+    public string? RecipientRole { get; set; }
+    public string OriginalTitle { get; set; } = "";
+    public string PatternSummary { get; set; } = "";
+    public string? ResolutionChannel { get; set; }
+    public bool Active { get; set; } = true;
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}

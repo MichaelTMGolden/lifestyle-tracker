@@ -45,6 +45,24 @@ public static class OpenQuestionEndpoints
             }
         });
 
+        group.MapPost("/{id:int}/flag", async (int id, FlagOpenQuestionRequest body, OpenQuestionSyncService svc, CancellationToken ct) =>
+        {
+            try
+            {
+                var updated = await svc.FlagAsync(id, body, ct);
+                return updated == null
+                    ? Results.NotFound(new { error = "Question not found." })
+                    : Results.Ok(updated);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        group.MapDelete("/feedback/{id:int}", async (int id, OpenQuestionSyncService svc, CancellationToken ct) =>
+            await svc.DeleteFeedbackAsync(id, ct) ? Results.NoContent() : Results.NotFound());
+
         // WhatsApp Linked-Device sidecar management under /api/connections/whatsapp
         var wa = api.MapGroup("/connections/whatsapp");
 

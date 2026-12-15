@@ -22,7 +22,7 @@ public static class ExportEndpoints
 
     static readonly HashSet<Type> Excluded = [
         typeof(AppSecret), typeof(WorkBriefConnection), typeof(ChatAuditRow), typeof(ChatReviewState),
-        typeof(OpenQuestion), typeof(QuestionSyncCursor), typeof(WhatsAppBufferedMessage)
+        typeof(OpenQuestion), typeof(QuestionSyncCursor), typeof(WhatsAppBufferedMessage), typeof(OpenQuestionFeedback)
     ];
 
     public static void MapExportEndpoints(this IEndpointRouteBuilder app)

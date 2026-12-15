@@ -56,6 +56,7 @@ public class AppDbContext : DbContext
     public DbSet<OpenQuestion> OpenQuestions => Set<OpenQuestion>();
     public DbSet<QuestionSyncCursor> QuestionSyncCursors => Set<QuestionSyncCursor>();
     public DbSet<WhatsAppBufferedMessage> WhatsAppBufferedMessages => Set<WhatsAppBufferedMessage>();
+    public DbSet<OpenQuestionFeedback> OpenQuestionFeedbacks => Set<OpenQuestionFeedback>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -274,5 +275,15 @@ public class AppDbContext : DbContext
         b.Entity<WhatsAppBufferedMessage>().Property(x => x.SenderName).HasMaxLength(160);
         b.Entity<WhatsAppBufferedMessage>().Property(x => x.QuotedMessageId).HasMaxLength(160);
         b.Entity<WhatsAppBufferedMessage>().Property(x => x.Text).HasMaxLength(4000);
+
+        b.Entity<OpenQuestionFeedback>().HasIndex(x => new { x.Active, x.CreatedAt });
+        b.Entity<OpenQuestionFeedback>().Property(x => x.Kind).HasMaxLength(32);
+        b.Entity<OpenQuestionFeedback>().Property(x => x.Provider).HasMaxLength(24);
+        b.Entity<OpenQuestionFeedback>().Property(x => x.ChannelName).HasMaxLength(120);
+        b.Entity<OpenQuestionFeedback>().Property(x => x.SenderName).HasMaxLength(160);
+        b.Entity<OpenQuestionFeedback>().Property(x => x.RecipientRole).HasMaxLength(120);
+        b.Entity<OpenQuestionFeedback>().Property(x => x.OriginalTitle).HasMaxLength(240);
+        b.Entity<OpenQuestionFeedback>().Property(x => x.PatternSummary).HasMaxLength(400);
+        b.Entity<OpenQuestionFeedback>().Property(x => x.ResolutionChannel).HasMaxLength(40);
     }
 }

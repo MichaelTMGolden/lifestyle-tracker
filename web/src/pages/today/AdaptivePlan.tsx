@@ -1,8 +1,10 @@
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import type { TodayBundle } from '../../api'
 import { dateKey } from '../../dailyPlanning'
 import { addMinutes, QUEUED } from '../../offline/habitSync'
+import { openQuestionsApi, openQuestionsKey, type FlagFeedbackKind } from '../../openQuestions'
 import { useTodayBundle, useTodayWrites } from '../../todayData'
 import { Button, Icon, ListRow, SectionHead, Sheet, Skeleton } from '../../ui'
 import { useToast } from '../../ui/hooks'
@@ -162,6 +164,7 @@ export function PlanCalendar({ plan, data }: Props) {
 
 function PlanSheets({ plan, data }: Props) {
   const toast = useToast()
+  const qc = useQueryClient()
   const p = plan.data
   const panel = plan.panel
   const close = () => plan.show(null)
@@ -270,6 +273,38 @@ function PlanSheets({ plan, data }: Props) {
       <ListRow icon={x.tracksTime ? 'plus' : 'check'} title={x.tracksTime ? 'Log minutes' :
         (x.kind === 'brief' || x.kind === 'open_question') ? 'Mark handled' :
         x.kind === 'backlog' ? 'Mark whole to-do done' : 'Mark done'} onClick={() => plan.complete(x)} />
+      {x.kind === 'open_question' && (
+        <>
+          <ListRow
+            icon="chat"
+            title="Answered elsewhere (Slack / Email / Call)"
+            meta="Closes this request and logs cross-channel reply."
+            onClick={() => {
+              close()
+              void openQuestionsApi.flag(Number(x.sourceId), { kind: 'answered_elsewhere' as FlagFeedbackKind, resolutionChannel: 'Slack / another channel' })
+                .then(async () => {
+                  toast.show({ message: 'Marked answered on another channel.' })
+                  await qc.invalidateQueries({ queryKey: openQuestionsKey })
+                  await plan.refresh()
+                })
+            }}
+          />
+          <ListRow
+            icon="close"
+            title="Flag false positive (Not directed at me / FYI)"
+            meta="Teaches the AI Judge without muting important asks."
+            onClick={() => {
+              close()
+              void openQuestionsApi.flag(Number(x.sourceId), { kind: 'not_for_me' as FlagFeedbackKind })
+                .then(async () => {
+                  toast.show({ message: 'Flagged false positive for AI learning.' })
+                  await qc.invalidateQueries({ queryKey: openQuestionsKey })
+                  await plan.refresh()
+                })
+            }}
+          />
+        </>
+      )}
       <ListRow icon="pin" title={x.pinned ? 'Unpin from today' : 'Pin to today'}
         meta={x.pinned ? 'Allow this to move again.' : 'Keep it on the plan even on a lighter day.'}
         onClick={() => plan.command(x.pinned ? 'unpin' : 'pin', x.id)} />
