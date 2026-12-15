@@ -20,7 +20,7 @@ internal sealed record GhostContext(bool Enabled, int Version, DateOnly Day, Gho
 internal sealed class GhostPracticeException(string message) : InvalidOperationException(message);
 
 // One owner. The existing session uploader gets no read access unless the owner enables
-// this specific key. Only the two mapped practice habits and explicitly shared fields cross.
+// this specific key. Only the mapped practice habits (guitar, voice, writing) and explicitly shared fields cross.
 internal static class GhostPractice
 {
     internal const string StateKey = "practisehub.ghost.v1";
@@ -148,7 +148,7 @@ internal static class GhostPractice
     {
         static string? Safe(string? text) => text == null || Credentials.IsMatch(text) ? null : text;
         var mapping = await PractiseHubEndpoints.ResolvedHabitsAsync(db);
-        var ids = new[] { mapping.Guitar, mapping.Voice }.OfType<int>().Distinct().ToArray();
+        var ids = new[] { mapping.Guitar, mapping.Voice, mapping.Writing }.OfType<int>().Distinct().ToArray();
         var start = day.AddDays(-6);
         var habits = await db.Habits.AsNoTracking().Where(h => ids.Contains(h.Id) && !h.Archived)
             .Select(h => new {
@@ -166,7 +166,7 @@ internal static class GhostPractice
         var plan = await DayPlanService.ReadSavedAsync(db, day, ct);
         var order = new[] { plan.Selected }.Concat(plan.Pins).Concat(plan.Picks.Select(p => p.Id)).ToList();
         var tracks = new List<(int Rank, GhostTrack Track)>();
-        foreach (var (instrument, id) in new[] { ("guitar", mapping.Guitar), ("voice", mapping.Voice) })
+        foreach (var (instrument, id) in new[] { ("guitar", mapping.Guitar), ("voice", mapping.Voice), ("writing", mapping.Writing) })
         {
             if (id == null || habits.FirstOrDefault(h => h.Id == id) is not { } habit) continue;
             goals.TryGetValue(habit.Id, out var goal);

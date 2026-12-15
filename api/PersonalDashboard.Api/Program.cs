@@ -217,6 +217,9 @@ app.Use(async (ctx, next) =>
         && !string.Equals(path, PersonalDashboard.Api.Endpoints.WorkoutEndpoints.IngestPath, StringComparison.OrdinalIgnoreCase)
         // Practise Hub's session upload checks its own key too (exact path only).
         && !string.Equals(path, PersonalDashboard.Api.Endpoints.PractiseHubEndpoints.IngestPath, StringComparison.OrdinalIgnoreCase)
+        // ...and so does its SongAnvil sync (GET + POST, exact path only, same ingest key).
+        && !((HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsPost(ctx.Request.Method))
+            && string.Equals(path, PersonalDashboard.Api.Endpoints.PractiseHubEndpoints.SongsPath, StringComparison.OrdinalIgnoreCase))
         && !(HttpMethods.IsPost(ctx.Request.Method) && string.Equals(path, OpenQuestionEndpoints.WhatsAppIngestPath, StringComparison.OrdinalIgnoreCase))
         && !(HttpMethods.IsPost(ctx.Request.Method) && string.Equals(path, AgentLogStore.IngestPath, StringComparison.Ordinal))
         && !(HttpMethods.IsGet(ctx.Request.Method) && string.Equals(path, AgentLogStore.TodayPath, StringComparison.Ordinal)))

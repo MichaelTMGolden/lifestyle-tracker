@@ -1766,6 +1766,10 @@ namespace PersonalDashboard.Api.Migrations
                     b.Property<string>("CentralLine")
                         .HasColumnType("text");
 
+                    b.Property<string>("ClientId")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1817,6 +1821,9 @@ namespace PersonalDashboard.Api.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ClientId")
+                        .IsUnique();
 
                     b.HasIndex("InAnvil", "Stage");
 

@@ -234,6 +234,8 @@ public class AppDbContext : DbContext
         b.Entity<SongProject>().Property(x => x.Title).HasMaxLength(200);
         b.Entity<SongProject>().Property(x => x.Stage).HasMaxLength(20).HasDefaultValue("vault");
         b.Entity<SongProject>().HasIndex(x => new { x.InAnvil, x.Stage });
+        b.Entity<SongProject>().Property(x => x.ClientId).HasMaxLength(80);
+        b.Entity<SongProject>().HasIndex(x => x.ClientId).IsUnique(); // Postgres lets many rows share NULL
 
         b.Entity<OpenQuestion>().HasIndex(x => x.QuestionKey).IsUnique();
         b.Entity<OpenQuestion>().HasIndex(x => new { x.Status, x.AskedAt });

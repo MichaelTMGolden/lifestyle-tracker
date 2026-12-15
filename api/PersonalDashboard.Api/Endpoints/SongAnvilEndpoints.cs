@@ -27,6 +27,39 @@ public record SongUpdateInput(
     string? Notes = null);
 
 /// <summary>
+/// One song from the Practise Hub desktop app. Id = the server's id once known; ClientId = the
+/// app's own id (echoed back, and used to match a resent create). Null fields keep the stored value.
+/// </summary>
+public record SongSyncInput(
+    int? Id = null,
+    string? ClientId = null,
+    string? Title = null,
+    string? Stage = null,
+    bool? InAnvil = null,
+    bool? InCampaign = null,
+    bool? BandLocked = null,
+    string? CentralLine = null,
+    string? CurrentLyricsText = null,
+    string? InitialDraftText = null,
+    string? Notes = null,
+    DateTimeOffset? UpdatedAt = null);
+
+public record SongSyncBatch(List<SongSyncInput>? Songs);
+
+public record SongSyncRow(
+    int Id, string? ClientId, string Title, string Stage, bool InAnvil, bool InCampaign, bool BandLocked,
+    string? CentralLine, string CurrentLyricsText, string InitialDraftText, string? Notes,
+    double? DeterministicScore, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? ShippedAt);
+
+/// <param name="Index">Position of the row in the request's songs array.</param>
+/// <param name="Status">created | updated | stale (the server copy is as new or newer; take it from songs) | rejected.</param>
+public record SongSyncOutcome(int Index, string? ClientId, int? Id, string Status, string? Reason = null);
+
+public record SongSyncResult(
+    DateTimeOffset ServerTime, int AnvilMax, int VaultMax, int CampaignMax,
+    List<SongSyncOutcome> Results, List<SongSyncRow> Songs);
+
+/// <summary>
 /// 30-Song Vault + Strict 2-Slot Active Anvil + 6-Song Band Campaign endpoints
 /// powered by deterministic LyricAnalyzer and optional ANTHROPIC_API_KEY critique.
 /// </summary>
@@ -35,6 +68,12 @@ public static class SongAnvilEndpoints
     public const int AnvilCap = 2;
     public const int VaultCap = 30;
     public const int CampaignCap = 6;
+    public const int MaxSyncSongs = 200;
+    public const long MaxSyncBytes = 4 * 1024 * 1024;
+    /// <summary>How far ahead of the server clock an updatedAt may be (a fast desktop clock), so one row can't win forever.</summary>
+    public static readonly TimeSpan MaxClockSkew = TimeSpan.FromHours(1);
+    static readonly System.Text.RegularExpressions.Regex ClientIdPattern = new("^[A-Za-z0-9._:-]{1,80}$");
+    static readonly string[] Stages = ["vault", "anvil", "campaign", "shipped", "archived"];
 
     public static void MapSongAnvilEndpoints(this IEndpointRouteBuilder app, IConfiguration cfg)
     {
@@ -218,6 +257,119 @@ public static class SongAnvilEndpoints
         await db.SaveChangesAsync();
         return (song, null, false);
     }
+
+    /// <summary>Every song, for the desktop app to pull.</summary>
+    public static async Task<SongSyncResult> SyncSnapshotAsync(AppDbContext db, DateTimeOffset now) =>
+        new(now, AnvilCap, VaultCap, CampaignCap, [], await SyncRowsAsync(db));
+
+    /// <summary>
+    /// Two-way sync, last write wins on UpdatedAt: a row lands only when its updatedAt is newer
+    /// than the stored one, and the reply carries every server song so the app can take newer
+    /// copies. Cap breaks and bad rows are rejected one by one, never the whole batch. A row
+    /// rejected for a cap is tried once more after the rest, so a batch that moves one song out
+    /// of the Anvil and another in works in either order.
+    /// </summary>
+    public static async Task<SongSyncResult> SyncAsync(AppDbContext db, IReadOnlyList<SongSyncInput> songs, DateTimeOffset now)
+    {
+        var outcomes = new SongSyncOutcome[songs.Count];
+        var retry = new List<int>();
+        for (var i = 0; i < songs.Count; i++)
+        {
+            var (outcome, capHit) = await SyncOneAsync(db, i, songs[i], now);
+            outcomes[i] = outcome;
+            if (capHit) retry.Add(i);
+        }
+        foreach (var i in retry) outcomes[i] = (await SyncOneAsync(db, i, songs[i], now)).Outcome;
+        return new(now, AnvilCap, VaultCap, CampaignCap, [.. outcomes], await SyncRowsAsync(db));
+    }
+
+    static async Task<(SongSyncOutcome Outcome, bool CapHit)> SyncOneAsync(AppDbContext db, int index, SongSyncInput s, DateTimeOffset now)
+    {
+        SongSyncOutcome Reject(string reason, int? id = null) => new(index, s.ClientId, id, "rejected", reason);
+
+        if (s.UpdatedAt is not DateTimeOffset updatedAt) return (Reject("updatedAt is required"), false);
+        if (updatedAt > now + MaxClockSkew) return (Reject("updatedAt is in the future; check the computer's clock"), false);
+        if (s.ClientId is not null && !ClientIdPattern.IsMatch(s.ClientId)) return (Reject("clientId: 1-80 letters, digits or . _ : -"), false);
+        if (s.Id is null && s.ClientId is null) return (Reject("send id (known songs) or clientId (new songs)"), false);
+        var stageIn = s.Stage?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(stageIn) && !Stages.Contains(stageIn)) return (Reject("stage: vault, anvil, campaign, shipped or archived"), false);
+        var title = s.Title?.Trim();
+        if (title is { Length: > 200 }) return (Reject("title: at most 200 characters"), false);
+
+        SongProject? song;
+        if (s.Id is int id)
+        {
+            song = await db.SongProjects.FindAsync(id);
+            if (song is null) return (Reject("not on the server (deleted?); send it without id to create it again", id), false);
+        }
+        else song = await db.SongProjects.FirstOrDefaultAsync(x => x.ClientId == s.ClientId);
+
+        if (song is null && string.IsNullOrEmpty(title)) return (Reject("title is required for a new song"), false);
+        if (song is not null && title is { Length: 0 }) return (Reject("title cannot be blank", song.Id), false);
+        var stamp = updatedAt.ToUniversalTime();
+        if (song is not null && stamp <= song.UpdatedAt.ToUniversalTime())
+            return (new(index, s.ClientId ?? song.ClientId, song.Id, "stale"), false);
+
+        // The row as it will be, then the caps for whatever it newly joins.
+        var inAnvil = s.InAnvil ?? song?.InAnvil ?? false;
+        var inCampaign = s.InCampaign ?? song?.InCampaign ?? stageIn == "campaign";
+        var stage = string.IsNullOrEmpty(stageIn) ? song?.Stage ?? NormalizeStage(null, inAnvil, inCampaign) : stageIn;
+        if (stage == "anvil") inAnvil = true;
+        if (stage is "shipped" or "archived") inAnvil = false;
+
+        static bool Active(string st) => st is not ("shipped" or "archived");
+        var selfId = song?.Id ?? 0;
+        var others = db.SongProjects.Where(x => x.Id != selfId);
+        if (Active(stage) && !(song is not null && Active(song.Stage))
+            && await others.CountAsync(x => x.Stage != "shipped" && x.Stage != "archived") >= VaultCap)
+            return (Reject($"Vault cap of {VaultCap} active ideas reached. Ship or archive a song first.", song?.Id), true);
+        if (inAnvil && Active(stage) && !(song is { InAnvil: true } && Active(song.Stage))
+            && await others.CountAsync(x => x.InAnvil && x.Stage != "shipped" && x.Stage != "archived") >= AnvilCap)
+            return (Reject($"The Anvil holds at most {AnvilCap} active songs. Ship or bench one before moving another in.", song?.Id), true);
+        if (inCampaign && stage != "archived" && !(song is { InCampaign: true } && song.Stage != "archived")
+            && await others.CountAsync(x => x.InCampaign && x.Stage != "archived") >= CampaignCap)
+            return (Reject($"Campaign cap reached ({CampaignCap} songs). Archive or drop one first.", song?.Id), true);
+
+        var created = song is null;
+        if (song is null)
+        {
+            song = new SongProject { Title = title!, ClientId = s.ClientId, CreatedAt = now };
+            db.SongProjects.Add(song);
+        }
+        if (!string.IsNullOrEmpty(title)) song.Title = title;
+        song.Stage = stage;
+        song.InAnvil = inAnvil;
+        song.InCampaign = inCampaign;
+        if (s.BandLocked is bool locked) song.BandLocked = locked;
+        if (s.CurrentLyricsText is not null) song.CurrentLyricsText = s.CurrentLyricsText;
+        if (s.InitialDraftText is not null) song.InitialDraftText = s.InitialDraftText;
+        if (string.IsNullOrWhiteSpace(song.InitialDraftText) && !string.IsNullOrWhiteSpace(song.CurrentLyricsText))
+            song.InitialDraftText = song.CurrentLyricsText;
+        if (s.CentralLine is not null) song.CentralLine = string.IsNullOrWhiteSpace(s.CentralLine) ? null : s.CentralLine.Trim();
+        // Notes may hold the app's serialized dossier JSON: stored exactly as sent (text column, no length limit).
+        if (s.Notes is not null) song.Notes = string.IsNullOrWhiteSpace(s.Notes) ? null : s.Notes;
+        if (stage == "shipped") song.ShippedAt ??= stamp;
+        song.UpdatedAt = stamp;
+
+        var analysis = LyricAnalyzer.Analyze(song.CurrentLyricsText, song.InitialDraftText, song.CentralLine);
+        song.DeterministicScore = analysis.OverallBaseScore;
+        song.MetricsJson = JsonSerializer.Serialize(analysis);
+        try { await db.SaveChangesAsync(); }
+        catch (DbUpdateException)
+        {
+            // Most likely the same clientId created from another request at the same moment.
+            db.ChangeTracker.Clear();
+            return (Reject("could not save; send it again"), false);
+        }
+        return (new(index, song.ClientId ?? s.ClientId, song.Id, created ? "created" : "updated"), false);
+    }
+
+    static async Task<List<SongSyncRow>> SyncRowsAsync(AppDbContext db) =>
+        await db.SongProjects.AsNoTracking().OrderBy(s => s.Id)
+            .Select(s => new SongSyncRow(s.Id, s.ClientId, s.Title, s.Stage, s.InAnvil, s.InCampaign, s.BandLocked,
+                s.CentralLine, s.CurrentLyricsText, s.InitialDraftText, s.Notes, s.DeterministicScore,
+                s.CreatedAt, s.UpdatedAt, s.ShippedAt))
+            .ToListAsync();
 
     private static string NormalizeStage(string? raw, bool inAnvil, bool inCampaign)
     {
