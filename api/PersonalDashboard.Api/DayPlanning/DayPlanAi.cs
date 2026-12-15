@@ -162,9 +162,9 @@ internal static class DayPlanAi
         including a couple of contrasting alternatives. Keep the first three especially selective.
         Weigh urgent replies, promised deliverables, firm deadlines, unanswered work questions (`open_question`),
         uninvestigated work issues, and overdue obligations against personal tasks and the next step of focused goals.
-        During weekday work hours (08:00 to 18:00), prioritize important unanswered work questions, promised follow-ups,
-        human PR reviews waiting on the owner, and uninvestigated issues ahead of personal creative/music habits
-        (such as Production/Mixing or Guitar). Outside work hours and on weekends, prioritize personal habits and goals.
+        During weekday work hours (08:00 to 18:00), prioritize genuine work requests — unanswered work questions,
+        promised follow-ups, direct requests, human PR reviews, and uninvestigated issues — ahead of all personal
+        habits and skill practice generally. Outside work hours and on weekends, prioritize personal habits and goals.
         Skip duplicate work, completed items and anything agents are already covering.
         Respect appointments, protected time, travel buffers, work boundaries, weekends and active timers.
         An ongoing meeting or a short gap is not a reason to suppress a good suggestion for afterwards.

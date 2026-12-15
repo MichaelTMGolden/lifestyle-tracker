@@ -5,6 +5,18 @@ export type QuestionAttention = 'reply' | 'investigate' | 'decision' | 'review'
 export type QuestionStatus = 'open' | 'promised_followup' | 'snoozed' | 'answered' | 'dismissed'
 export type QuestionProviderFilter = 'all' | QuestionProvider
 export type QuestionFocusFilter = 'all' | 'promised' | 'reviews_alerts' | 'aging'
+export type FlagFeedbackKind = 'answered_elsewhere' | 'not_for_me' | 'fyi_or_forward' | 'handled_by_other' | 'custom_rule'
+
+export function flagKindLabel(kind: FlagFeedbackKind | string): string {
+  switch (kind) {
+    case 'answered_elsewhere': return 'Answered elsewhere'
+    case 'not_for_me': return 'Not directed at me'
+    case 'fyi_or_forward': return 'FYI / Forwarded'
+    case 'handled_by_other': return 'Teammate / Agent owns'
+    case 'custom_rule': return 'Standing rule'
+    default: return kind
+  }
+}
 
 export function attentionLabel(attention: QuestionAttention | string): string {
   switch (attention) {

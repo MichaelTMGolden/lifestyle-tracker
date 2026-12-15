@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   attentionLabel,
   filterOpenQuestions,
+  flagKindLabel,
   formatQuestionAge,
   kindLabel,
   nextMondayIso,
@@ -10,7 +11,7 @@ import {
   tomorrowIso,
 } from '../src/openQuestionHelpers.ts'
 
-test('providerLabel, kindLabel, and attentionLabel map channels and attention types cleanly', () => {
+test('providerLabel, kindLabel, attentionLabel, and flagKindLabel map channels and labels cleanly', () => {
   assert.equal(providerLabel('slack'), 'Slack')
   assert.equal(providerLabel('work_gmail'), 'Work Email')
   assert.equal(providerLabel('personal_gmail'), 'Personal Email')
@@ -21,6 +22,9 @@ test('providerLabel, kindLabel, and attentionLabel map channels and attention ty
   assert.equal(attentionLabel('investigate'), 'Needs investigation')
   assert.equal(attentionLabel('decision'), 'Decision needed')
   assert.equal(attentionLabel('reply'), 'Needs reply')
+  assert.equal(flagKindLabel('answered_elsewhere'), 'Answered elsewhere')
+  assert.equal(flagKindLabel('not_for_me'), 'Not directed at me')
+  assert.equal(flagKindLabel('fyi_or_forward'), 'FYI / Forwarded')
 })
 
 test('formatQuestionAge formats recent, hourly, and multi-day ages', () => {

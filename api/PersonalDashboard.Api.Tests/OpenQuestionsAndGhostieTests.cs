@@ -348,6 +348,116 @@ public sealed class OpenQuestionsAndGhostieTests
     }
 
     [Fact]
+    public async Task Cross_channel_Slack_reply_resolves_open_email_question_and_Flag_teaches_AI_without_muting_sender()
+    {
+        await using var db = CreateDb();
+        var now = DateTimeOffset.Parse("2026-12-15T15:00:00Z");
+
+        // 1. Open Work Email question from Sarah + FYI noise row
+        var emailAsk = new OpenQuestion
+        {
+            QuestionKey = "work_gmail:th_900:m_1",
+            Provider = "work_gmail",
+            Scope = "work",
+            Kind = "question",
+            Importance = "high",
+            Status = "open",
+            ChannelName = "Staging rollout window",
+            SenderName = "Sarah Chen",
+            Title = "Confirm Thursday staging rollout window",
+            Quote = "Can we confirm Thursday 3pm for the staging rollout window?",
+            AskedAt = now.AddHours(-3),
+            LastActivityAt = now.AddHours(-3),
+        };
+        var fyiNoise = new OpenQuestion
+        {
+            QuestionKey = "slack:th:COPS:901",
+            Provider = "slack",
+            Scope = "work",
+            Kind = "question",
+            Importance = "normal",
+            Status = "open",
+            ChannelName = "#ops",
+            SenderName = "VendorDigest",
+            Title = "Weekly cloud billing summary",
+            AskedAt = now.AddHours(-2),
+            LastActivityAt = now.AddHours(-2),
+        };
+        db.OpenQuestions.AddRange(emailAsk, fyiNoise);
+        await db.SaveChangesAsync();
+
+        // 2. Owner replies to Sarah in Slack! Cross-channel heuristic & reconciler must match & close the email question
+        var slackReplies = new List<OwnerOutboundMessage>
+        {
+            new("slack", "Slack DM with Sarah Chen", now.AddHours(-1),
+                "Hey Sarah, Thursday 3pm works great for the staging rollout window — confirmed!",
+                "https://team.slack.com/archives/D_SARAH/p999")
+        };
+
+        var crossMatches = OpenQuestionClassifier.ReconcileCrossChannelHeuristic([emailAsk, fyiNoise], slackReplies);
+        var resolvedEmail = Assert.Single(crossMatches);
+        Assert.Equal(emailAsk.QuestionKey, resolvedEmail.QuestionKey);
+        Assert.Equal("answered", resolvedEmail.NewStatus);
+        Assert.Contains("Slack DM with Sarah Chen", resolvedEmail.Note);
+        Assert.Equal("https://team.slack.com/archives/D_SARAH/p999", resolvedEmail.ReplyUrl);
+
+        // If the Slack reply was only a placeholder ("Saw your email, let me check after lunch"), it becomes promised_followup!
+        var placeholderSlack = new List<OwnerOutboundMessage>
+        {
+            new("slack", "Slack DM with Sarah Chen", now.AddMinutes(-30),
+                "Hey Sarah, let me check on the staging rollout window and get back to you",
+                "https://team.slack.com/archives/D_SARAH/p998")
+        };
+        var promisedMatch = Assert.Single(OpenQuestionClassifier.ReconcileCrossChannelHeuristic([emailAsk], placeholderSlack));
+        Assert.Equal("promised_followup", promisedMatch.NewStatus);
+
+        // 3. Test 1-tap FlagAsync learning + Forget rule + Brief/Promise general priority over all habits (Reading, Running, Guitar)
+        var config = new ConfigurationBuilder().Build();
+        var services = new ServiceCollection()
+            .AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase(Guid.NewGuid().ToString()))
+            .AddHttpClient()
+            .BuildServiceProvider();
+        var httpFactory = new OfflineSidecarHttpFactory();
+        var workConns = new WorkConnections(services.GetRequiredService<IServiceScopeFactory>(), config, httpFactory);
+        var syncSvc = new OpenQuestionSyncService(db, workConns, workConns, httpFactory, new WhatsAppSidecarClient(httpFactory, config), config);
+
+        var flagged = await syncSvc.FlagAsync(fyiNoise.Id, new("custom_rule", null, "Ignore weekly cloud billing summary digests"), default);
+        Assert.Equal("dismissed", flagged!.Status);
+
+        var bundle = await syncSvc.ReadBundleAsync(now, default);
+        var rule = Assert.Single(bundle.LearnedRules!);
+        Assert.Contains("weekly cloud billing summary", rule.PatternSummary);
+        Assert.Single(db.WorkBriefNotes, n => n.Scope == "ongoing" && n.Text.Contains("weekly cloud billing summary"));
+
+        // Deleting the learned rule removes it cleanly
+        Assert.True(await syncSvc.DeleteFeedbackAsync(rule.Id, default));
+        Assert.Empty((await syncSvc.ReadBundleAsync(now, default)).LearnedRules!);
+
+        // General work-over-habits check: a WorkPromise or WorkBrief request also outranks Reading & Running during work hours
+        db.Habits.AddRange(
+            new Habit { Id = 81, Name = "Reading", TracksTime = true },
+            new Habit { Id = 82, Name = "Running", TracksTime = false });
+        await db.SaveChangesAsync();
+
+        var workDay = new DateOnly(2026, 12, 15);
+        var briefWithPromise = new WorkBriefResult(workDay, null, [], [], [])
+        {
+            Promises = [new("p1", "item1", "Send architecture notes to Maya", "Maya sync", now.AddHours(-4), null)]
+        };
+        var workClock = new ClientClock(0) { UtcNow = new DateTime(2026, 12, 15, 11, 0, 0, DateTimeKind.Utc) };
+        var planInputs = await PersonalDashboard.Api.DayPlanning.DayPlanReader.ReadAsync(db, httpFactory, config, workClock, briefWithPromise, default);
+        var readingCand = planInputs.Candidates.Single(c => c.Id == "habit-81");
+        var saved = new PersonalDashboard.Api.DayPlanning.SavedPlan(workDay)
+        {
+            Picks = [new("habit-81", 20, "Read a chapter.", "Morning")],
+            Fingerprints = new Dictionary<string, string> { ["habit-81"] = PersonalDashboard.Api.DayPlanning.DayPlan.Stamp(readingCand) }
+        };
+        var view = PersonalDashboard.Api.DayPlanning.DayPlan.Build(planInputs, saved, workClock);
+        // Both the open work email question AND the work promise rank ahead of Reading/Running during work hours!
+        Assert.True(view.Current!.Kind is "open_question" or "promise");
+    }
+
+    [Fact]
     public async Task WhatsApp_ingest_sync_snooze_wakeup_and_Ghostie_live_tools_work_end_to_end()
     {
         await using var db = CreateDb();

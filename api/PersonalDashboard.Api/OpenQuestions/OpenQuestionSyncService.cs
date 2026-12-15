@@ -120,7 +120,15 @@ public sealed class OpenQuestionSyncService(
         }
 
         var schedule = OpenQuestionSchedule.DescribeSchedule(config, now);
-        return new OpenQuestionBundleDto(items, snoozed, resolved, counts, providerStatuses, schedule, warnings);
+        var learnedRules = (await db.OpenQuestionFeedbacks.AsNoTracking()
+                .Where(f => f.Active && f.Kind != "answered_elsewhere")
+                .OrderByDescending(f => f.CreatedAt)
+                .Take(40)
+                .ToListAsync(ct))
+            .Select(OpenQuestionFeedbackDto.From)
+            .ToList();
+
+        return new OpenQuestionBundleDto(items, snoozed, resolved, counts, providerStatuses, schedule, warnings, learnedRules);
     }
 
     public async Task<OpenQuestionBundleDto> SyncAsync(
@@ -150,6 +158,7 @@ public sealed class OpenQuestionSyncService(
 
             using var http = clients.CreateClient("WorkBriefHttp");
             var allConversations = new List<CandidateConversation>();
+            var allOutbound = new List<OwnerOutboundMessage>();
             var processedWhatsAppIds = new List<long>();
 
             foreach (var provider in targets)
@@ -175,6 +184,7 @@ public sealed class OpenQuestionSyncService(
                         var res = await new OpenQuestionSlackSource(http, config)
                             .ReadSinceAsync(token, sinceUtc, now, runFullForProvider, trackedThreads, ct);
                         allConversations.AddRange(res.Conversations);
+                        allOutbound.AddRange(res.OwnerOutbound);
                         UpsertCursor(cursors, provider, res.MaxSeenUtc > sinceUtc ? res.MaxSeenUtc : now, null, now, runFullForProvider, res.Conversations.Count, null);
                     }
                     else if (provider is "work_gmail" or "personal_gmail")
@@ -187,6 +197,7 @@ public sealed class OpenQuestionSyncService(
                         var res = await new OpenQuestionGmailSource(http, config)
                             .ReadSinceAsync(token, provider, scope, envKey, sinceUtc, now, runFullForProvider, trackedThreads, ct);
                         allConversations.AddRange(res.Conversations);
+                        allOutbound.AddRange(res.OwnerOutbound);
                         UpsertCursor(cursors, provider, res.MaxSeenUtc > sinceUtc ? res.MaxSeenUtc : now, null, now, runFullForProvider, res.Conversations.Count, null);
                     }
                     else if (provider == "whatsapp")
@@ -194,6 +205,7 @@ public sealed class OpenQuestionSyncService(
                         var (_, nextSeq) = await whatsApp.DrainSidecarBufferAsync(db, cursor?.CursorToken, ct);
                         var (convs, procIds, maxSeen) = await WhatsAppSidecarClient.ReadPendingConversationsAsync(
                             db, sinceUtc, runFullForProvider, trackedThreads, ct);
+                        allOutbound.AddRange(await WhatsAppSidecarClient.ReadRecentOutboundAsync(db, now.AddHours(-72), ct));
                         if (convs.Count > 0 || cursor != null || procIds.Count > 0)
                         {
                             allConversations.AddRange(convs);
@@ -209,6 +221,7 @@ public sealed class OpenQuestionSyncService(
                 }
             }
 
+            var updatedKeys = new HashSet<string>(StringComparer.Ordinal);
             if (allConversations.Count > 0)
             {
                 var savedFeedback = await db.WorkBriefNotes.AsNoTracking()
@@ -216,6 +229,13 @@ public sealed class OpenQuestionSyncService(
                     .OrderByDescending(n => n.UpdatedAt)
                     .Select(n => n.Text)
                     .Take(40)
+                    .ToListAsync(ct);
+
+                var learnedPatterns = await db.OpenQuestionFeedbacks.AsNoTracking()
+                    .Where(f => f.Active && f.Kind != "answered_elsewhere")
+                    .OrderByDescending(f => f.CreatedAt)
+                    .Take(35)
+                    .Select(f => f.PatternSummary)
                     .ToListAsync(ct);
 
                 var agentCutoff = now.AddHours(-18);
@@ -226,9 +246,21 @@ public sealed class OpenQuestionSyncService(
                     .Select(t => $"{t.Status.ToUpperInvariant()}: {t.Title}" + (t.Ticket != null ? $" ({t.Ticket})" : "") + (t.Note != null ? $" — {t.Note}" : ""))
                     .ToListAsync(ct);
 
-                var judgeCtx = new OpenQuestionClassifier.JudgeContext(fullSweep, savedFeedback, activeAgents);
+                var judgeCtx = new OpenQuestionClassifier.JudgeContext(fullSweep, savedFeedback, activeAgents, allOutbound, learnedPatterns);
                 var classified = await OpenQuestionClassifier.ClassifyAsync(http, config, allConversations, activeQuestions, judgeCtx, ct);
+                foreach (var u in classified.Updates) updatedKeys.Add(u.QuestionKey);
                 await ApplyClassificationAsync(classified, now, ct);
+            }
+
+            // Reconcile already-saved open questions against cross-channel outbound replies (e.g. email answered in Slack)!
+            if (activeQuestions.Count > 0 && allOutbound.Count > 0)
+            {
+                var crossUpdates = await OpenQuestionClassifier.ReconcileCrossChannelAsync(
+                    http, config, fullSweep, activeQuestions, allOutbound, updatedKeys, ct);
+                if (crossUpdates.Count > 0)
+                {
+                    await ApplyClassificationAsync(new([], crossUpdates, 0, 0), now, ct);
+                }
             }
 
             if (processedWhatsAppIds.Count > 0)
@@ -344,6 +376,92 @@ public sealed class OpenQuestionSyncService(
         row.UpdatedAt = now;
         await db.SaveChangesAsync(ct);
         return OpenQuestionDto.From(row, now);
+    }
+
+    public async Task<OpenQuestionDto?> FlagAsync(
+        int id,
+        FlagOpenQuestionRequest req,
+        CancellationToken ct)
+    {
+        var row = await db.OpenQuestions.FindAsync([id], ct);
+        if (row == null) return null;
+
+        var now = DateTimeOffset.UtcNow;
+        var kind = (req.Kind ?? "").Trim().ToLowerInvariant();
+        if (kind is not ("answered_elsewhere" or "not_for_me" or "fyi_or_forward" or "handled_by_other" or "custom_rule"))
+            throw new ArgumentException("Choose answered_elsewhere, not_for_me, fyi_or_forward, handled_by_other, or custom_rule.");
+
+        var channelUsed = string.IsNullOrWhiteSpace(req.ResolutionChannel) ? "another channel" : Clip(req.ResolutionChannel.Trim(), 38);
+        var customRule = string.IsNullOrWhiteSpace(req.CustomRule) ? null : Clip(req.CustomRule.Trim(), 340);
+
+        if (kind == "answered_elsewhere")
+        {
+            row.Status = "answered";
+            row.ResolvedAt = now;
+            row.SnoozedUntil = null;
+            row.ResolutionReason = $"Answered via {channelUsed}";
+        }
+        else
+        {
+            row.Status = "dismissed";
+            row.ResolvedAt = now;
+            row.SnoozedUntil = null;
+            row.ResolutionReason = kind switch
+            {
+                "not_for_me" => "Flagged: Not directed at me",
+                "fyi_or_forward" => "Flagged: FYI / Forwarded",
+                "handled_by_other" => "Flagged: Teammate / Agent owns",
+                _ => "Flagged with standing rule"
+            };
+        }
+        row.UpdatedAt = now;
+
+        var pattern = customRule ?? kind switch
+        {
+            "answered_elsewhere" => $"[{FriendlyProvider(row.Provider)}] Question '{Clip(row.Title, 110)}' from {row.SenderName} was answered via {channelUsed}.",
+            "not_for_me" => $"[{FriendlyProvider(row.Provider)}{(row.ChannelName != null ? " " + row.ChannelName : "")}] Non-direct pattern '{Clip(row.Title, 120)}' was not directed at the owner (do not mute direct asks from {row.SenderName}).",
+            "fyi_or_forward" => $"[{FriendlyProvider(row.Provider)}{(row.ChannelName != null ? " " + row.ChannelName : "")}] FYI/forwarded pattern '{Clip(row.Title, 120)}' from {row.SenderName} required no reply.",
+            "handled_by_other" => $"[{FriendlyProvider(row.Provider)}{(row.ChannelName != null ? " " + row.ChannelName : "")}] Pattern '{Clip(row.Title, 120)}' was already owned by a teammate or agent.",
+            _ => Clip(row.Title, 160)
+        };
+
+        db.OpenQuestionFeedbacks.Add(new OpenQuestionFeedback
+        {
+            QuestionId = row.Id,
+            Kind = kind,
+            Provider = row.Provider,
+            ChannelName = row.ChannelName,
+            SenderName = row.SenderName,
+            OriginalTitle = row.Title,
+            PatternSummary = Clip(pattern, 395),
+            ResolutionChannel = kind == "answered_elsewhere" ? channelUsed : null,
+            Active = true,
+            CreatedAt = now,
+        });
+
+        if (kind == "custom_rule" && !string.IsNullOrWhiteSpace(customRule))
+        {
+            db.WorkBriefNotes.Add(new WorkBriefNote
+            {
+                Scope = "ongoing",
+                Target = "brief",
+                Text = Clip(customRule, 495),
+                Day = DublinToday(now),
+                UpdatedAt = now,
+            });
+        }
+
+        await db.SaveChangesAsync(ct);
+        return OpenQuestionDto.From(row, now);
+    }
+
+    public async Task<bool> DeleteFeedbackAsync(int feedbackId, CancellationToken ct)
+    {
+        var row = await db.OpenQuestionFeedbacks.FindAsync([feedbackId], ct);
+        if (row == null) return false;
+        db.OpenQuestionFeedbacks.Remove(row);
+        await db.SaveChangesAsync(ct);
+        return true;
     }
 
     /// <summary>

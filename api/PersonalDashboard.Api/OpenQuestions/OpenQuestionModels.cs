@@ -85,6 +85,33 @@ public sealed record OpenQuestionScheduleInfoDto(
     DateTimeOffset NextRunUtc,
     bool NextIsFullSweep);
 
+public sealed record OpenQuestionFeedbackDto(
+    int Id,
+    int? QuestionId,
+    string Kind,
+    string Provider,
+    string? ChannelName,
+    string SenderName,
+    string OriginalTitle,
+    string PatternSummary,
+    string? ResolutionChannel,
+    bool Active,
+    DateTimeOffset CreatedAt)
+{
+    public static OpenQuestionFeedbackDto From(OpenQuestionFeedback row) => new(
+        row.Id,
+        row.QuestionId,
+        row.Kind,
+        row.Provider,
+        row.ChannelName,
+        row.SenderName,
+        row.OriginalTitle,
+        row.PatternSummary,
+        row.ResolutionChannel,
+        row.Active,
+        row.CreatedAt);
+}
+
 public sealed record OpenQuestionBundleDto(
     List<OpenQuestionDto> Items,
     List<OpenQuestionDto> SnoozedItems,
@@ -92,12 +119,18 @@ public sealed record OpenQuestionBundleDto(
     OpenQuestionCountsDto Counts,
     List<ProviderSyncStatusDto> Providers,
     OpenQuestionScheduleInfoDto Schedule,
-    List<string> Warnings);
+    List<string> Warnings,
+    List<OpenQuestionFeedbackDto>? LearnedRules = null);
 
 public sealed record TriageOpenQuestionRequest(
     string? Action,
     DateOnly? SnoozeUntil = null,
     string? Note = null);
+
+public sealed record FlagOpenQuestionRequest(
+    string? Kind,
+    string? ResolutionChannel = null,
+    string? CustomRule = null);
 
 public sealed record SyncOpenQuestionsRequest(
     bool FullSweep = false,
@@ -129,6 +162,13 @@ internal sealed record CandidateTurn(
     string? RecipientRole = null,
     bool IsPureForward = false,
     bool DirectedToOtherOnly = false);
+
+internal sealed record OwnerOutboundMessage(
+    string Provider,
+    string TargetOrChannel,
+    DateTimeOffset SentAt,
+    string Text,
+    string? SourceUrl);
 
 internal sealed record CandidateConversation(
     string Provider,

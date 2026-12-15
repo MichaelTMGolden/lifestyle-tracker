@@ -32,6 +32,7 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
 
     public sealed record ReadResult(
         List<CandidateConversation> Conversations,
+        List<OwnerOutboundMessage> OwnerOutbound,
         DateTimeOffset MaxSeenUtc,
         int MessagesExamined,
         string OwnerUserId);
@@ -56,6 +57,11 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
 
         if (!string.IsNullOrWhiteSpace(ownerName) && ownerName.Length >= 3)
             await CollectSearchAsync(accessToken, $"\"{ownerName}\" after:{afterDate}", 1, sinceUtc, seenMsgKeys, rawHits, ct);
+
+        // Capture recent owner outbound Slack messages (72h) so cross-channel replies to emails/WhatsApp are detected!
+        var outboundCutoff = nowUtc.AddHours(-72);
+        var outboundAfterDate = outboundCutoff.UtcDateTime.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        await CollectSearchAsync(accessToken, $"from:<@{ownerId}> after:{outboundAfterDate}", 2, outboundCutoff, seenMsgKeys, rawHits, ct);
 
         var userNames = new Dictionary<string, string>(StringComparer.Ordinal) { [ownerId] = "YOU(Owner)" };
         var grouped = new Dictionary<string, GroupBucket>(StringComparer.Ordinal);
@@ -167,7 +173,26 @@ internal sealed class OpenQuestionSlackSource(HttpClient client, IConfiguration 
                 turns));
         }
 
-        return new ReadResult(conversations, maxSeen, rawHits.Count, ownerId);
+        var ownerOutbound = new List<OwnerOutboundMessage>();
+        foreach (var h in rawHits.Where(h => h.UserId == ownerId && h.SentAt >= outboundCutoff && !string.IsNullOrWhiteSpace(h.OwnText))
+                     .OrderByDescending(h => h.SentAt).Take(40))
+        {
+            var clean = await HumanizeMentionsAsync(accessToken, h.OwnText, ownerId, userNames, ct);
+            var targetLabel = h.IsDirect
+                ? (string.IsNullOrWhiteSpace(h.ChannelName) ? "Slack DM" : $"Slack DM ({h.ChannelName})")
+                : $"#{h.ChannelName.TrimStart('#')}";
+            // Include adjacent previous message sender name if replying in a 1:1 DM so person-matching across email/Slack works!
+            var dmPartner = grouped.Values.FirstOrDefault(b => b.ChannelId == h.ChannelId)?.Hits
+                .Where(x => x.UserId != ownerId && !x.IsBot)
+                .Select(x => userNames.GetValueOrDefault(x.UserId) ?? x.Username)
+                .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+            if (h.IsDirect && !string.IsNullOrWhiteSpace(dmPartner))
+                targetLabel = $"Slack DM with {dmPartner}";
+
+            ownerOutbound.Add(new OwnerOutboundMessage("slack", targetLabel, h.SentAt, Clip(clean, 450), h.Permalink));
+        }
+
+        return new ReadResult(conversations, ownerOutbound, maxSeen, rawHits.Count, ownerId);
     }
 
     private static bool MentionsOwner(string ownText, string ownerId, string? ownerName)

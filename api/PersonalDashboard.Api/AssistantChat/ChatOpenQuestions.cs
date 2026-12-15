@@ -39,14 +39,14 @@ internal static class ChatOpenQuestions
 
     internal static readonly object TriageActionDefinition = ChatActions.Tool(
         TriageActionName,
-        "Preview resolving, dismissing, snoozing, marking as promised follow-up, or turning an open question into a Plan to-do.",
+        "Preview resolving, marking answered on another channel (e.g. email answered in Slack), flagging a false positive so the AI learns, dismissing, snoozing, marking as promised follow-up, or turning an open question into a Plan to-do.",
         new
         {
             questionId = new { type = new[] { "integer", "null" }, description = "Exact open question ID if known, or null to match by matchText." },
             matchText = new { type = new[] { "string", "null" }, description = "Sender name or title keywords identifying the open question." },
-            action = new { type = "string", @enum = new[] { "resolve", "dismiss", "snooze", "promised", "todo" } },
+            action = new { type = "string", @enum = new[] { "resolve", "answered_elsewhere", "flag_false_positive", "dismiss", "snooze", "promised", "todo" } },
             snoozeUntil = new { type = new[] { "string", "null" }, description = "Optional YYYY-MM-DD date when snoozing or scheduling a to-do." },
-            note = new { type = new[] { "string", "null" }, description = "Optional follow-up note or custom task title." }
+            note = new { type = new[] { "string", "null" }, description = "Optional channel answered on (e.g. 'Slack'), standing false-positive rule, follow-up note, or task title." }
         },
         "questionId", "matchText", "action", "snoozeUntil", "note");
 
@@ -184,9 +184,9 @@ public sealed partial class ChatActions
             ? parsedId : null;
         string? matchText = input.TryGetProperty("matchText", out var mEl) && mEl.ValueKind == JsonValueKind.String
             ? mEl.GetString()?.Trim() : null;
-        string action = ReadText(input, "action", 24).ToLowerInvariant();
-        if (action is not ("resolve" or "dismiss" or "snooze" or "promised" or "todo"))
-            throw new ChatException("Choose resolve, dismiss, snooze, promised, or todo.", 422);
+        string action = ReadText(input, "action", 28).ToLowerInvariant();
+        if (action is not ("resolve" or "answered_elsewhere" or "flag_false_positive" or "dismiss" or "snooze" or "promised" or "todo"))
+            throw new ChatException("Choose resolve, answered_elsewhere, flag_false_positive, dismiss, snooze, promised, or todo.", 422);
 
         DateOnly? snoozeUntil = null;
         if (input.TryGetProperty("snoozeUntil", out var sEl) && sEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(sEl.GetString()))
@@ -228,6 +228,8 @@ public sealed partial class ChatActions
         var (previewTitle, confirmLabel) = action switch
         {
             "resolve" => ("Mark open question handled", "Mark handled"),
+            "answered_elsewhere" => ("Mark answered on another channel", "Mark answered"),
+            "flag_false_positive" => ("Flag false positive & teach AI", "Flag & dismiss"),
             "dismiss" => ("Dismiss open question", "Dismiss"),
             "snooze" => ($"Snooze question until {targetDate:dd MMM}", "Snooze"),
             "promised" => ("Mark as promised follow-up", "Save follow-up"),
@@ -252,6 +254,43 @@ public sealed partial class ChatActions
                 row.ResolvedAt = now;
                 row.SnoozedUntil = null;
                 row.ResolutionReason = plan.Note ?? "Marked handled in Ghostie";
+                break;
+            case "answered_elsewhere":
+                row.Status = "answered";
+                row.ResolvedAt = now;
+                row.SnoozedUntil = null;
+                row.ResolutionReason = $"Answered via {plan.Note ?? "another channel"}";
+                db.OpenQuestionFeedbacks.Add(new OpenQuestionFeedback
+                {
+                    QuestionId = row.Id,
+                    Kind = "answered_elsewhere",
+                    Provider = row.Provider,
+                    ChannelName = row.ChannelName,
+                    SenderName = row.SenderName,
+                    OriginalTitle = row.Title,
+                    PatternSummary = $"Answered via {plan.Note ?? "another channel"}",
+                    ResolutionChannel = plan.Note ?? "another channel",
+                    Active = true,
+                    CreatedAt = now,
+                });
+                break;
+            case "flag_false_positive":
+                row.Status = "dismissed";
+                row.ResolvedAt = now;
+                row.SnoozedUntil = null;
+                row.ResolutionReason = "Flagged false positive in Ghostie";
+                db.OpenQuestionFeedbacks.Add(new OpenQuestionFeedback
+                {
+                    QuestionId = row.Id,
+                    Kind = string.IsNullOrWhiteSpace(plan.Note) ? "not_for_me" : "custom_rule",
+                    Provider = row.Provider,
+                    ChannelName = row.ChannelName,
+                    SenderName = row.SenderName,
+                    OriginalTitle = row.Title,
+                    PatternSummary = plan.Note ?? $"[{row.Provider}] Non-direct pattern '{row.Title}' was not directed at owner.",
+                    Active = true,
+                    CreatedAt = now,
+                });
                 break;
             case "dismiss":
                 row.Status = "dismissed";

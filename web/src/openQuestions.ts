@@ -3,11 +3,13 @@ import { get, send } from './api'
 import {
   attentionLabel,
   filterOpenQuestions,
+  flagKindLabel,
   formatQuestionAge,
   kindLabel,
   nextMondayIso,
   providerLabel,
   tomorrowIso,
+  type FlagFeedbackKind,
   type QuestionAttention,
   type QuestionFocusFilter,
   type QuestionImportance,
@@ -20,11 +22,13 @@ import {
 export {
   attentionLabel,
   filterOpenQuestions,
+  flagKindLabel,
   formatQuestionAge,
   kindLabel,
   nextMondayIso,
   providerLabel,
   tomorrowIso,
+  type FlagFeedbackKind,
   type QuestionAttention,
   type QuestionFocusFilter,
   type QuestionImportance,
@@ -91,10 +95,25 @@ export type OpenQuestionScheduleInfo = {
   nextIsFullSweep: boolean
 }
 
+export type OpenQuestionFeedbackItem = {
+  id: number
+  questionId: number | null
+  kind: FlagFeedbackKind
+  provider: string
+  channelName: string | null
+  senderName: string
+  originalTitle: string
+  patternSummary: string
+  resolutionChannel: string | null
+  active: boolean
+  createdAt: string
+}
+
 export type OpenQuestionBundle = {
   items: OpenQuestionItem[]
   snoozedItems: OpenQuestionItem[]
   recentlyResolved: OpenQuestionItem[]
+  learnedRules?: OpenQuestionFeedbackItem[]
   counts: OpenQuestionCounts
   providers: ProviderSyncStatus[]
   schedule: OpenQuestionScheduleInfo
@@ -129,6 +148,10 @@ export const openQuestionsApi = {
     send<OpenQuestionBundle>('POST', '/api/open-questions/sync', { fullSweep, providers }, noStore),
   triage: (id: number, body: { action: 'resolve' | 'dismiss' | 'snooze' | 'promised' | 'reopen' | 'todo'; snoozeUntil?: string | null; note?: string | null }) =>
     send<OpenQuestionItem>('POST', `/api/open-questions/${id}/triage`, body, noStore),
+  flag: (id: number, body: { kind: FlagFeedbackKind; resolutionChannel?: string | null; customRule?: string | null }) =>
+    send<OpenQuestionItem>('POST', `/api/open-questions/${id}/flag`, body, noStore),
+  deleteFeedback: (id: number) =>
+    send<void>('DELETE', `/api/open-questions/feedback/${id}`, undefined, noStore),
   whatsAppStatus: (signal?: AbortSignal) =>
     get<WhatsAppConnectionStatus>('/api/connections/whatsapp', { ...noStore, signal }),
   whatsAppStartQr: () =>
