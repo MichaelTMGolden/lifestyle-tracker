@@ -22,11 +22,11 @@ public sealed class GhostChatTests : IDisposable
     private readonly Model model = new();
     private readonly ClientClock clock = new(0);
     private readonly Habit guitar = new() { Name = "Guitar" };
-    private readonly Habit writing = new() { Name = "Writing" };
+    private readonly Habit journal = new() { Name = "Journal" };
 
     private async Task EnableAsync()
     {
-        db.AddRange(guitar, writing, new AppSecret { Key = "practisehub.ingest", Value = "test-hash" });
+        db.AddRange(guitar, journal, new AppSecret { Key = "practisehub.ingest", Value = "test-hash" });
         await db.SaveChangesAsync();
         await GhostPractice.SetEnabledAsync(db, true, default);
         await GhostPractice.ExchangeAsync(db, clock.Today, new(1, new(clock.Today, "Alternate picking", "Accuracy", [
@@ -54,7 +54,7 @@ public sealed class GhostChatTests : IDisposable
         foreach (var fact in new[] { "Play a solo", "Learn bars 1–4", "12 min logged", "Use a metronome", "Start at 70 bpm",
             "Alternate picking", "Accuracy", "Slow scales", "Speed drill", "13 min left" }) Assert.Contains(fact, plan);
         Assert.DoesNotContain("Warm up", plan);
-        Assert.DoesNotContain("Writing", plan);
+        Assert.DoesNotContain("Journal", plan);
         Assert.Empty(db.WorkBriefNotes);
         await Say("Forget practice memory: Use a metronome");
         await Say("Clear practice recommendation");
@@ -119,13 +119,13 @@ public sealed class GhostChatTests : IDisposable
         model.Calls = [Read("get_day_overview", new { })];
         await Say("What is my first work block?");
         Assert.DoesNotContain("Slow scales", model.Requests[^1].GetRawText());
-        await Say("How much writing have I logged today?");
+        await Say("How much journalling have I logged today?");
         Assert.DoesNotContain("Slow scales", model.Requests[^1].GetRawText());
         await Say("How should I spend my day?");
         Assert.Contains("Slow scales", model.Requests[^1].GetRawText());
         await Say("What should I try?", new(guitar.Id, null));
         Assert.Contains("Slow scales", model.Requests[^1].GetRawText());
-        await Say("What should I try?", new(writing.Id, null));
+        await Say("What should I try?", new(journal.Id, null));
         Assert.DoesNotContain("Slow scales", model.Requests[^1].GetRawText());
     }
 
