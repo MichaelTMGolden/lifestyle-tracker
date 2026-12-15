@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Domain;
@@ -26,5 +28,28 @@ public static class RoutineRest
             block.Category = ScheduleCategory.Personal;
         }
         return blocks;
+    }
+}
+
+// Schedule imports recreate the database IDs. Match an owner's choice to a recurring
+// occurrence without keeping raw activity names or changing the light-day rules.
+internal static class GhostProtection
+{
+    internal static string Key(ScheduleBlock block)
+    {
+        var identity = FormattableString.Invariant($"{(int)block.Day}/{block.StartMinutes}/{block.Activity.Trim().ToUpperInvariant()}");
+        return "schedule.ghost." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+    }
+
+    internal static async Task<HashSet<ScheduleBlock>> ResolveAsync(AppDbContext db, List<ScheduleBlock> blocks,
+        CancellationToken ct = default)
+    {
+        if (blocks.Count == 0) return [];
+        var keys = blocks.Select(Key).Distinct().ToArray();
+        var preferences = await db.AppSecrets.AsNoTracking().Where(s => keys.Contains(s.Key))
+            .ToDictionaryAsync(s => s.Key, s => s.Value, ct);
+        return blocks.Where(b => b.Activity == RoutineRest.Label ||
+            (preferences.TryGetValue(Key(b), out var value) ? value == "1"
+                : b.Protected && !ScheduleParser.IsProtected(b.Activity, b.Notes))).ToHashSet();
     }
 }

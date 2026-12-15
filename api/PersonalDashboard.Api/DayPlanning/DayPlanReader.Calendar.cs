@@ -110,10 +110,11 @@ internal static partial class DayPlanReader
         // An ordinary template entry is a preference, not a calendar constraint.
         // Its start may still end an open-ended protected block immediately before it.
         var routine = await ApiEndpoints.ReadDayRoutineAsync(db, day);
+        var protectedBlocks = await GhostProtection.ResolveAsync(db, routine, ct);
         for (var i = 0; i < routine.Count; i++)
         {
             var block = routine[i];
-            if (!block.Protected && block.Activity != RoutineRest.Label) continue;
+            if (!protectedBlocks.Contains(block)) continue;
             var until = block.DurationMinutes is { } duration ? block.StartMinutes + duration
                 : i + 1 < routine.Count ? routine[i + 1].StartMinutes : 1440;
             if (until <= block.StartMinutes) continue;

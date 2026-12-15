@@ -14,7 +14,7 @@ import { useTodayBundle, useTodayWrites } from '../todayData'
 import { Button, Icon, Ring, SectionHead, Skeleton, Tabs } from '../ui'
 import { useToast } from '../ui/hooks'
 import { addMinutes, QUEUED } from '../offline/habitSync'
-import { nextCommitment, previewOwed } from './today/dayLayout'
+import { alternatives, nextCommitment, previewOwed } from './today/dayLayout'
 import { useTodayLayout } from './today/useTodayLayout'
 import { useStreakMilestones } from './habits/milestones'
 import { useLevels } from './habits/useLevels'
@@ -119,8 +119,9 @@ export default function TodayPage() {
   const doneCount = focus.filter(h => h.doneToday).length
   const planned = tasks.filter(t => t.plannedFor === day)
   const owed = youOwe(currentBrief)
-  const preview = previewOwed(owed, [timers.length ? null : plan.data?.current,
-    ...(plan.data?.later.slice(0, 3) ?? []), ...(plan.data?.aside ?? [])])
+  const suggested = plan.data?.current
+  const preview = previewOwed(owed, [suggested,
+    ...alternatives(plan.data?.later ?? [], suggested), ...(plan.data?.aside ?? [])])
   const quiet = !next
   const tomorrow = nextDateKey()
   const tomorrowEvent = quiet ? (upcoming.data ?? []).filter(e => eventOnDay(e, tomorrow))
@@ -162,6 +163,10 @@ export default function TodayPage() {
       ? <RunningTimers timers={timers} goals={goals.data} elapsedMs={elapsedMs}
           onStop={id => { void stop(id).catch(() => { /* TimerProvider shows the error. */ }) }} />
       : <AdaptiveFocus plan={plan} data={data} />}
+    {timers.length > 0 && suggested && <button className="dp-link dp-after"
+      onClick={() => plan.show({ id: suggested.id })}>
+      <Icon name="ghost" size={18} />After this · {suggested.title} · {suggested.minutes} min
+    </button>}
   </section>
   const planSection = <AdaptiveList key="plan" plan={plan} data={data} onAdd={addDaily} />
 

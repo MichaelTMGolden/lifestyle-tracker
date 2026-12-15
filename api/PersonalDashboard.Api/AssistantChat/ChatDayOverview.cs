@@ -52,8 +52,11 @@ internal static class ChatDayOverview
             runningGoal = Clip(timers.GetValueOrDefault(h.Id)?.GoalTitle), h.CurrentStreak
         }).ToArray();
 
-        var routineBlocks = await ApiEndpoints.ReadDayRoutineAsync(db, day);
-        var overlaps = await db.CalendarEvents.AsNoTracking()
+        // The schedule is still available for an explicit lookup. For suggestions use only
+        // the resolved protected/recovery times from DayPlanReader, never the old template.
+        var choosingNext = readWorkDay != null;
+        var routineBlocks = choosingNext ? [] : await ApiEndpoints.ReadDayRoutineAsync(db, day);
+        var overlaps = routineBlocks.Count == 0 ? [] : await db.CalendarEvents.AsNoTracking()
             .Where(e => e.StartsAt < clock.TodayEndUtc && e.EndsAt > clock.TodayStartUtc)
             .Select(e => new Domain.CalendarEvent { Title = "", StartsAt = e.StartsAt, EndsAt = e.EndsAt }).ToListAsync(ct);
         var routine = Limit(routineBlocks, 48, "routine").Select(b => new {
@@ -64,7 +67,6 @@ internal static class ChatDayOverview
 
         // Plan stores due dates as UTC-anchored dates. PlannedFor and checklist dates are device-local dates.
         var tomorrow = new DateTimeOffset(day.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
-        var choosingNext = readWorkDay != null;
         var taskRows = await db.TodoItems.AsNoTracking()
             .Where(t => t.CompletedAt == null && (t.PlannedFor <= day || t.DueAt < tomorrow ||
                 (t.IsPriority && (!choosingNext || t.PlannedFor == null))))
@@ -129,8 +131,8 @@ internal static class ChatDayOverview
         var liveMeetings = await ChatPlanningWindow.ReadWorkAsync(clock, readWorkDay, ct);
         // Share the calendar read and reflow the saved ranking exactly as Today does. A chat
         // read never refreshes the brief, generates another ranking or updates preferences.
-        var inputs = await DayPlanReader.ReadAsync(db, clients, config, clock, work, ct, tokens, liveMeetings);
         var savedPlan = await DayPlanService.ReadSavedAsync(db, day, ct);
+        var inputs = await DayPlanReader.ReadAsync(db, clients, config, clock, work, ct, tokens, liveMeetings, saved: savedPlan);
         var plan = DayPlan.Build(inputs, savedPlan, clock);
         // Reuse the resolved ends of protected and recovery blocks. Removing flexible rows from
         // the template first could accidentally extend an open-ended protected block to midnight.
@@ -145,7 +147,7 @@ internal static class ChatDayOverview
             .Concat(checklistRows.Take(checklist.Length).Where(t => !t.Done).Select(t => t.Title))
             .Concat(pendingRows.Take(pendingCarryForward.Length).Select(t => t.Title))
             .Concat(focus.Select(g => g.Title)).Concat(focus.Select(g => g.NextStep).OfType<string>())
-            .Concat(routineBlocks.Select(b => b.Activity)).Concat(habits.Select(h => h.Name));
+            .Concat(habits.Select(h => h.Name));
         var workCoverage = await ChatPlanningWork.ReadAsync(db, clock, work, candidateTitles, ct);
         return new { day = overview, planningWindow, adaptivePlan = AdaptivePlan(plan, savedPlan, clock), habitBalance, workCoverage };
     }
@@ -153,15 +155,23 @@ internal static class ChatDayOverview
     private static object AdaptivePlan(DayView plan, SavedPlan saved, ClientClock clock)
     {
         object Describe(DayItem item) => new {
-            item.Kind, title = Clip(item.Title), detail = Clip(item.Detail), item.Minutes, item.When,
-            reason = Clip(item.Reason), item.Pinned, item.Urgent, item.Fits, selected = saved.Selected == item.Id
+            item.Kind, title = DayPlanAi.Text(item.Title), detail = DayPlanAi.Text(item.Detail), item.Minutes,
+            reason = DayPlanAi.Text(item.Reason), item.Pinned, item.Urgent, item.Fits, item.CheckIn, item.OutsideWork,
+            selected = saved.Selected == item.Id
         };
+        // Keep a long-term option available for a narrower follow-up even on busy days.
+        // Use the filtered list from Today so snoozed and agent-covered tasks stay out.
+        var choices = plan.Later.Where(x => !x.OutsideWork);
+        var alternatives = choices.Take(6);
+        if (plan.Current?.Kind != "backlog" && choices.FirstOrDefault(x => x.Kind == "backlog") is { } backlog
+            && !alternatives.Contains(backlog))
+            alternatives = alternatives.Append(backlog);
         return new {
             current = plan.Current is { } current ? Describe(current) : null,
-            later = plan.Later.Take(6).Select(Describe),
-            pinned = plan.Later.Append(plan.Current).Where(x => x is { Pinned: true }).Select(x => Clip(x!.Title, 90)),
-            setAside = plan.Aside.Select(x => Clip(x.Title, 90)),
-            plan.ActiveTimer, plan.LightDayMode, plan.Lighter, plan.Short,
+            later = alternatives.Select(Describe),
+            pinned = plan.Later.Append(plan.Current).Where(x => x is { Pinned: true }).Select(x => DayPlanAi.Text(x!.Title, 90)),
+            setAside = plan.Aside.Select(x => DayPlanAi.Text(x.Title, 90)),
+            plan.ActiveTimer, plan.LightDayMode, plan.Lighter, plan.Gentle, plan.Short,
             busyUntilLocal = plan.BusyUntil?.UtcDateTime.AddMinutes(-clock.OffsetMinutes).ToString("HH:mm"),
             availableMinutes = plan.Available, calendarNotice = Clip(plan.CalendarNotice, 240)
         };

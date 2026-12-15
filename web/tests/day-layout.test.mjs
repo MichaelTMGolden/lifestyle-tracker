@@ -1,10 +1,32 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { layoutKey, nextCommitment, previewOwed } from '../src/pages/today/dayLayout.ts'
+import { alternatives, layoutKey, nextCommitment, previewOwed } from '../src/pages/today/dayLayout.ts'
+import { agendaRows } from '../src/pages/today/agenda.ts'
 
 const now = new Date(2026, 11, 12, 10, 5)
 const at = (hours, minutes = 0) => new Date(2026, 11, 12, hours, minutes).toISOString()
 const event = (source, start, end) => ({ title: source, source, startsAt: at(start), endsAt: at(end) })
+
+test('the brief shows protected time and recovery, while flexible blocks can still end a reservation', () => {
+  const blocks = [
+    { id: 1, startMinutes: 480, activity: 'Family breakfast', ghostProtected: true },
+    { id: 2, startMinutes: 540, activity: 'Deep work', protected: true, ghostProtected: false },
+    { id: 3, startMinutes: 660, activity: 'Recovery time', durationMinutes: 30 },
+  ]
+  assert.deepEqual(agendaRows(blocks, [], 510).map(r => r.title), ['Family breakfast', 'Recovery time'])
+  assert.deepEqual(agendaRows(blocks, [], 540).map(r => r.title), ['Recovery time'])
+  assert.deepEqual(agendaRows(blocks, [], 690), [])
+})
+
+test('one optional backlog idea, no after-hours work or displaced deadlines and pins', () => {
+  const music = { kind: 'habit' }, books = { kind: 'task' }, admin = { kind: 'backlog' }
+  const work = { kind: 'brief', outsideWork: true }, deadline = { ...books, urgent: true }
+  const pin = { ...music, pinned: true }
+  assert.deepEqual(alternatives([work, music, books, music, admin, admin]), [music, books, admin])
+  assert.deepEqual(alternatives([music, books, admin], admin), [music, books])
+  assert.deepEqual(alternatives([deadline, pin, pin, admin]), [deadline, pin, pin])
+  assert.deepEqual(alternatives([admin, admin, work]), [admin])
+})
 
 test('phone and desktop store independent Today layouts', () => {
   const layouts = new Map([[layoutKey(true), 'plan'], [layoutKey(false), 'focus']])

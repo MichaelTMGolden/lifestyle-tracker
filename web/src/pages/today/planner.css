@@ -1,5 +1,25 @@
 /* The same list works on Today, in the full plan and on narrow screens. */
 .dp-list { min-width: 0; }
+.ct-lead .ct-goal, .dp-origin { font-size: 14px; color: var(--rite-muted); overflow-wrap: anywhere; max-width: 100%; }
+.ct-lead .ct-goal { color: var(--rite-accent-light); text-decoration: none; line-height: 1.35; }
+.ct-lead .ct-goal:hover { text-decoration: underline; }
+.ct-guitar .ct-goal { max-width: calc(100% - 78px); }
+.ct-page .dp-after, .dp-question, .dp-rest { gap: 7px; color: var(--rite-accent-light); text-align: left; overflow-wrap: anywhere; }
+.dp-after svg { flex: none; }
+.dp-checkin { border-radius: 14px; padding: 14px; background: var(--rite-surface); border: 1px solid var(--rite-border); }
+.dp-checkin p { font-size: 14px; color: var(--rite-muted); margin: 6px 0; }
+.ct-page .ct-buttons { gap: 6px; max-width: 100%; }
+.ct-page .ct-buttons .ui-btn { padding-inline: 12px; }
+.ct-page .ct-buttons .ui-btn--quiet { padding-inline: 6px; }
+@media (max-width: 430px), (min-width: 840px) and (max-width: 1070px) {
+  .ct-page .ct-buttons { gap: 4px; }
+  .ct-page .ct-buttons .ui-btn { font-size: 14px; padding-inline: 9px; }
+  .ct-page .ct-buttons .ui-btn--quiet { padding-inline: 4px; }
+}
+@media (max-width: 374px) {
+  .ct-page .ct-buttons { width: 100%; justify-content: space-around; }
+  .ct-page .ct-buttons .ui-btn--primary { width: 100%; }
+}
 .dp-card { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--rite-surface); border: 1px solid var(--rite-border); border-radius: 16px; padding: 0 14px; }
 .dp-card button, .dp-link, .dp-why { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; touch-action: manipulation; }
 .dp-card button:focus-visible, .dp-link:focus-visible, .dp-why:focus-visible { outline: 2px solid var(--rite-accent-light); border-radius: 6px; }

@@ -104,7 +104,7 @@ public static partial class ScheduleParser
         return ScheduleCategory.Other;
     }
 
-    private static bool IsProtected(string activity, string notes)
+    internal static bool IsProtected(string activity, string? notes)
     {
         var t = (activity + " " + notes).ToLowerInvariant();
         return HasAny(t, "deep work", "partner time", "studio session", "studio", "weekly review");

@@ -7,6 +7,21 @@ export type DayEvent = { title: string; startsAt: string; endsAt?: string; sourc
 // Separate keys also allow the same browser to remember both a wide and a narrow layout.
 export const layoutKey = (desktop: boolean) => desktop ? 'today.layout.desktop' : 'today.layout.phone'
 
+// Keep a single optional long-term idea visible without crowding out commitments.
+// The full plan still holds the other options, including work outside working hours.
+export function alternatives<T extends { kind: string; urgent: boolean; pinned: boolean; outsideWork: boolean }>(
+  later: T[], current?: { kind: string } | null,
+) {
+  const visible = later.filter(x => !x.outsideWork || x.pinned || x.urgent)
+  const options = visible.filter(x => x.kind !== 'backlog' || x.pinned)
+  const first = visible.find(x => x.kind === 'backlog')
+  if (current?.kind !== 'backlog' && first && !first.pinned && !options.slice(0, 3).some(x => x.kind === 'backlog')) {
+    const position = Math.min(2, visible.indexOf(first))
+    if (!options.slice(position, 3).some(x => x.urgent || x.pinned)) options.splice(position, 0, first)
+  }
+  return options.slice(0, 3)
+}
+
 export function nextCommitment(
   now: Date, events: readonly DayEvent[] | undefined, calendar: readonly CalendarEvent[],
   meetings: BriefWorkCalendar['meetings'] = [],

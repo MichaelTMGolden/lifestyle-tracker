@@ -17,6 +17,7 @@ using PersonalDashboard.Api.Schedule;
 namespace PersonalDashboard.Api.Endpoints;
 
 public record ScheduleNoteInput(string? Details);
+internal record GhostProtectionInput(bool? Enabled);
 
 // The weekly schedule, today's schedule and the calendar.
 public static partial class ApiEndpoints
@@ -66,6 +67,7 @@ public static partial class ApiEndpoints
         var dow = clock.DayOfWeek;
 
         var blocks = await RoutineRest.BlocksForDayAsync(db, clock.Today);
+        var protectedBlocks = await GhostProtection.ResolveAsync(db, blocks);
 
         var events = await db.CalendarEvents.AsNoTracking()
             .Where(e => e.StartsAt < todayEnd && e.EndsAt > todayStart)
@@ -81,12 +83,27 @@ public static partial class ApiEndpoints
             return new
             {
                 b.Id, b.StartMinutes, b.DurationMinutes, b.Activity, b.Notes,
-                category = b.Category.ToString(), b.Protected,
+                category = b.Category.ToString(), b.Protected, ghostProtected = protectedBlocks.Contains(b),
                 overlapped,
             };
         }).ToList();
 
         return new { day = dow.ToString(), blocks = annotated, events };
+    }
+
+    internal static async Task<IResult> SetGhostProtectionAsync(AppDbContext db, DateOnly today,
+        int id, GhostProtectionInput body)
+    {
+        if (body.Enabled is not bool enabled) return Results.BadRequest(new { error = "Choose whether to protect this block." });
+        await EnsureScheduleCurrentAsync(db, today);
+        var block = await db.ScheduleBlocks.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id);
+        if (block == null) return Results.NotFound();
+        var week = WeekStartOf(today);
+        if (!enabled && (block.Activity == RoutineRest.Label || RoutineRest.IsFlexible(block) &&
+            await db.ScheduleOverrides.AnyAsync(o => o.WeekStart == week && o.ScheduleBlockId == id && o.RestInstead)))
+            return Results.Conflict(new { error = "Recovery time stays protected. Restore the original block first." });
+        await SetSecretAsync(db, GhostProtection.Key(block), enabled ? "1" : "0");
+        return Results.Ok(new { id, ghostProtected = enabled });
     }
 
     private static void MapSchedule(RouteGroupBuilder api)
@@ -104,6 +121,8 @@ public static partial class ApiEndpoints
             var overrides = await db.ScheduleOverrides.AsNoTracking()
                 .Where(o => o.WeekStart == weekStart)
                 .ToDictionaryAsync(o => o.ScheduleBlockId);
+            var protectedBlocks = await GhostProtection.ResolveAsync(db, blocks);
+            bool Recovery(ScheduleBlock b) => overrides.GetValueOrDefault(b.Id)?.RestInstead == true && RoutineRest.IsFlexible(b);
             return blocks
                 .GroupBy(b => b.Day)
                 .OrderBy(g => ((int)g.Key + 6) % 7) // Monday-first
@@ -114,12 +133,16 @@ public static partial class ApiEndpoints
                     {
                         b.Id, b.StartMinutes, b.DurationMinutes, b.Activity, b.Notes, b.Details,
                         category = b.Category.ToString(), b.Protected,
+                        ghostProtected = protectedBlocks.Contains(b) || Recovery(b),
                         weekOverride = overrides.GetValueOrDefault(b.Id)?.Details,
-                        restWeek = overrides.GetValueOrDefault(b.Id)?.RestInstead == true && RoutineRest.IsFlexible(b) ? weekStart : (DateOnly?)null,
+                        restWeek = Recovery(b) ? weekStart : (DateOnly?)null,
                     }),
                 })
                 .ToList();
         });
+
+        api.MapPut("/schedule/blocks/{id:int}/ghost-protection", (int id, GhostProtectionInput body,
+            AppDbContext db, HttpRequest req) => SetGhostProtectionAsync(db, ClientClock.From(req).Today, id, body));
 
         // Set/clear a one-off description override for a block, for the current week only.
         api.MapPut("/schedule/blocks/{id:int}/week-note", async (int id, ScheduleNoteInput body, AppDbContext db, HttpRequest req) =>

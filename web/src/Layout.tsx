@@ -33,12 +33,12 @@ const secondary: Destination[] = [
   { path: '/focus', label: 'Focus', detail: 'A full-screen timer for one habit', keywords: 'timer practice session stopwatch concentrate', icon: 'play' },
   { path: '/stats', label: 'Stats', detail: 'Your year across every habit', keywords: 'statistics progress year months streaks hours insights', icon: 'review' },
   { path: '/health', label: 'Health', detail: 'Readiness and health trends', keywords: 'sleep heart steps garmin stress body battery', icon: 'health' },
-  { path: '/schedule', label: 'Routine', detail: 'Your weekly routine template', keywords: 'schedule calendar timetable agenda routine week template', icon: 'schedule' },
   { path: '/settings', label: 'Settings', detail: 'Targets, baselines and connections', keywords: 'preferences configuration', icon: 'settings' },
 ]
 const connect: Destination = { path: '/settings/connect', label: 'Connect', detail: 'Connected accounts and data sources', keywords: 'integrations sync import garmin google slack email calendar hevy apple health', icon: 'connect' }
 const chatAudit: Destination = { path: '/settings/chat-audit', label: 'Chat audit', detail: 'Private requests and replies from the last 7 days', keywords: 'assistant history conversations unsupported', icon: 'chat' }
-const all = [...primary, connect, chatAudit, ...secondary]
+const routine: Destination = { path: '/schedule', label: 'Routine', detail: 'Weekly template and protected time', keywords: 'schedule calendar timetable agenda routine week template', icon: 'schedule' }
+const all = [...primary, connect, chatAudit, routine, ...secondary]
 
 const matches = (d: Destination, pathname: string) => d.path === '/' ? pathname === '/' : pathname === d.path || pathname.startsWith(`${d.path}/`)
 const sideClass = ({ isActive }: { isActive: boolean }) => isActive ? 'side-link active' : 'side-link'
