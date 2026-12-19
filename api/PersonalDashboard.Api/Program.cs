@@ -117,6 +117,9 @@ builder.Services.AddHttpClient("strava", c => c.Timeout = TimeSpan.FromSeconds(2
 builder.Services.AddSingleton<PersonalDashboard.Api.Push.PushSender>();
 builder.Services.AddSingleton<PersonalDashboard.Api.Push.ReminderService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<PersonalDashboard.Api.Push.ReminderService>()); // habit reminders, once a minute
+// Practise Hub commitment reviews: a no-op until the owner consents and picks a channel and timing.
+builder.Services.AddSingleton<PersonalDashboard.Api.PractiseHubV2.ICommitmentNotifier, PersonalDashboard.Api.PractiseHubV2.PushCommitmentNotifier>();
+builder.Services.AddHostedService<PersonalDashboard.Api.PractiseHubV2.CommitmentReminderService>();
 if (ReviewSynthesisService.IsOptedIn(builder.Configuration))
     builder.Services.AddHostedService<WeeklyReviewSchedule>();
 builder.Services.AddHostedService<ConnectionsAutoSync>(); // periodic Garmin + Google sync (default 1h)

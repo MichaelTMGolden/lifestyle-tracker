@@ -541,6 +541,160 @@ public class PractiseHubV2Tests
         Assert.Equal(0, await w.Db.PracticeReviews.CountAsync(r => r.Kind == "commitment" && r.State == "open"));
         Assert.Null((await w.Db.PracticeCommitments.SingleAsync()).Channel); // no channel unless agreed
     }
+
+    // ---- Recorded vs credited week ----
+
+    [Fact]
+    public async Task The_week_is_seven_local_dates_and_reports_recorded_and_credited_with_reasons()
+    {
+        var w = await Setup();
+        await Run(w, Env("session.save", Guid.NewGuid(), 0, Save("voice", edited: 610)));
+        await Run(w, Env("session.save", Guid.NewGuid(), 0, Save("guitar", edited: 1200), localDate: "2026-12-05"));
+        await Run(w, Env("session.save", Guid.NewGuid(), 0, Save("voice", [new SegmentInput(Guid.NewGuid(), "phone-1", null, null, null, false, Today, "UTC")])));
+        var week = await PracticeWeek.BuildAsync(w.Db, w.Owner.OwnerId, TodayDate);
+        Assert.Equal(7, week.Days.Count);
+        Assert.Equal((new DateOnly(2026, 12, 5), TodayDate), (week.From, week.To));
+        var today = week.Days[^1];
+        Assert.Equal((610, 1, 10), (today.RecordedSeconds, today.UnknownSessions, today.CreditedMinutes));
+        Assert.Contains(today.Sessions, s => s.RecordedSeconds is null && s.Reasons.Contains("duration_unknown") && s.CreditedMinutes == 0);
+        Assert.Equal(20, week.Days[0].CreditedMinutes);
+        Assert.Equal((1810, 30), (week.RecordedSeconds, week.CreditedMinutes));
+    }
+
+    // ---- Commitment reminders (§7) ----
+
+    sealed class FakeNotifier(bool accept = true) : ICommitmentNotifier
+    {
+        public List<PersonalDashboard.Api.Push.PushSender.Note> Sent { get; } = [];
+        public Task<bool> SendAsync(AppDbContext db, PersonalDashboard.Api.Push.PushSender.Note note, CancellationToken ct)
+        {
+            Sent.Add(note);
+            return Task.FromResult(accept);
+        }
+    }
+
+    static async Task<Guid> Agree(World w, string? channel, DateTimeOffset due, string zone = "UTC")
+    {
+        var id = Guid.NewGuid();
+        var r = await Run(w, Env("commitment.agree", id, 0, new CommitmentAgreePayload(null, "Finish verse two", "A photo", "Open the notebook", due, zone, channel, null)));
+        Assert.Equal(200, r.HttpStatus);
+        return id;
+    }
+
+    [Fact]
+    public async Task Reminders_do_nothing_until_consent_channel_and_timing_are_chosen()
+    {
+        var w = await Setup();
+        await Agree(w, "push", Now.AddHours(1));
+        var fake = new FakeNotifier();
+        Assert.Equal(new CommitmentReminderSettings(), await CommitmentReminders.SettingsAsync(w.Db));
+        Assert.Equal(0, await CommitmentReminders.RunOnceAsync(w.Db, fake, Now.AddHours(1)));
+        await CommitmentReminders.SaveSettingsAsync(w.Db, new(Consented: true, Channel: "push", LeadMinutes: null));
+        Assert.Equal(0, await CommitmentReminders.RunOnceAsync(w.Db, fake, Now.AddHours(1)));
+        await CommitmentReminders.SaveSettingsAsync(w.Db, new(Consented: false, Channel: "push", LeadMinutes: 0));
+        Assert.Equal(0, await CommitmentReminders.RunOnceAsync(w.Db, fake, Now.AddHours(1)));
+        Assert.Empty(fake.Sent);
+        Assert.Equal(0, await w.Db.PracticeReminderDeliveries.CountAsync());
+    }
+
+    [Fact]
+    public async Task One_neutral_delivery_per_review_revision_with_stages_recorded_separately()
+    {
+        var w = await Setup();
+        var id = await Agree(w, "push", Now.AddHours(1));
+        await CommitmentReminders.SaveSettingsAsync(w.Db, new(true, "push", 15));
+        var fake = new FakeNotifier();
+        Assert.Equal(0, await CommitmentReminders.RunOnceAsync(w.Db, fake, Now)); // not yet due
+        var at = Now.AddMinutes(46);
+        Assert.Equal(1, await CommitmentReminders.RunOnceAsync(w.Db, fake, at));
+        Assert.Equal(0, await CommitmentReminders.RunOnceAsync(w.Db, fake, at.AddMinutes(1))); // once per revision
+        var note = Assert.Single(fake.Sent);
+        Assert.Equal((CommitmentReminders.NeutralTitle, CommitmentReminders.NeutralBody), (note.Title, note.Body));
+        Assert.DoesNotContain("verse", note.Body + note.Title + note.Tag);
+        var d = await w.Db.PracticeReminderDeliveries.SingleAsync();
+        var c = await w.Db.PracticeCommitments.SingleAsync();
+        Assert.Equal((c.ReviewId, 1, "submitted"), (d.ReviewId, d.CommitmentRevision, d.State));
+        Assert.Equal(Now.AddMinutes(45), d.ScheduledFor);
+
+        Assert.True(await CommitmentReminders.AcknowledgeAsync(w.Db, c.ReviewId, at.AddMinutes(2)));
+        Assert.Equal("acknowledged", (await w.Db.PracticeReminderDeliveries.SingleAsync()).State);
+        await Run(w, Env("commitment.resolve", id, 1, new CommitmentResolvePayload("met", null, null, null)), at.AddMinutes(3));
+        d = await w.Db.PracticeReminderDeliveries.AsNoTracking().SingleAsync();
+        Assert.Equal("answered", d.State);
+        Assert.NotNull(d.SubmittedAt);
+        Assert.NotNull(d.AcknowledgedAt);
+        Assert.NotNull(d.AnsweredAt);
+    }
+
+    [Fact]
+    public async Task A_revision_gets_its_own_delivery_and_a_missed_window_is_skipped_not_burst()
+    {
+        var w = await Setup();
+        var id = await Agree(w, "push", Now.AddHours(1));
+        await CommitmentReminders.SaveSettingsAsync(w.Db, new(true, "push", 0));
+        var fake = new FakeNotifier();
+        // The server was down past the window: no catch-up send.
+        Assert.Equal(0, await CommitmentReminders.RunOnceAsync(w.Db, fake, Now.AddHours(3)));
+        Assert.Empty(fake.Sent);
+        Assert.Equal(("skipped", "window_passed"), await w.Db.PracticeReminderDeliveries.Select(d => ValueTuple.Create(d.State, d.Reason)).SingleAsync());
+        await Run(w, Env("commitment.revise", id, 1, new CommitmentRevisePayload(null, null, null, Now.AddHours(5), null, null, null)), Now.AddHours(3));
+        Assert.Equal(1, await CommitmentReminders.RunOnceAsync(w.Db, fake, Now.AddHours(5).AddMinutes(1)));
+        Assert.Equal(2, await w.Db.PracticeReminderDeliveries.CountAsync());
+        Assert.Equal(1, await w.Db.PracticeReviews.CountAsync(r => r.Kind == "commitment" && r.State == "open"));
+    }
+
+    [Fact]
+    public async Task No_fallback_channel_and_a_failed_send_leaves_the_in_app_review_open()
+    {
+        var w = await Setup();
+        await Agree(w, "in_app", Now.AddHours(1));
+        await Agree(w, null, Now.AddHours(1));
+        var push = await Agree(w, "push", Now.AddHours(1));
+        await CommitmentReminders.SaveSettingsAsync(w.Db, new(true, "push", 0));
+        var failing = new FakeNotifier(accept: false);
+        Assert.Equal(0, await CommitmentReminders.RunOnceAsync(w.Db, failing, Now.AddHours(1)));
+        Assert.Single(failing.Sent); // only the push agreement; in-app and none never fall back to push
+        var d = await w.Db.PracticeReminderDeliveries.SingleAsync();
+        Assert.Equal(("failed", "not_delivered"), (d.State, d.Reason));
+        Assert.Equal(push, d.CommitmentId);
+        Assert.Equal(3, await w.Db.PracticeReviews.CountAsync(r => r.Kind == "commitment" && r.State == "open"));
+        Assert.Equal(0, await CommitmentReminders.RunOnceAsync(w.Db, failing, Now.AddHours(1).AddMinutes(1))); // no retry burst
+        Assert.Single(failing.Sent);
+    }
+
+    [Fact]
+    public async Task Quiet_hours_park_and_completion_are_checked_at_send_time()
+    {
+        var w = await Setup();
+        // 18:00 UTC = 18:00 Dublin in December; quiet 17:30-18:20 local.
+        var id = await Agree(w, "push", Now.AddMinutes(5), "Europe/Dublin");
+        await CommitmentReminders.SaveSettingsAsync(w.Db, new(true, "push", 5, 17 * 60 + 30, 18 * 60 + 20));
+        var fake = new FakeNotifier();
+        Assert.Equal(0, await CommitmentReminders.RunOnceAsync(w.Db, fake, Now));
+        Assert.Equal(0, await w.Db.PracticeReminderDeliveries.CountAsync()); // waits, inside the window
+        Assert.Equal(1, await CommitmentReminders.RunOnceAsync(w.Db, fake, Now.AddMinutes(21)));
+
+        // Completed before send: nothing goes out.
+        var done = await Agree(w, "push", Now.AddHours(2));
+        await Run(w, Env("commitment.resolve", done, 1, new CommitmentResolvePayload("met", null, null, null)));
+        Assert.Equal(0, await CommitmentReminders.RunOnceAsync(w.Db, fake, Now.AddHours(2)));
+
+        // Parked commitments: recorded as skipped, never sent.
+        await Agree(w, "push", Now.AddHours(3));
+        await Run(w, Env("focus.park", Guid.NewGuid(), 0, new FocusParkPayload("commitments", "Away this week", null, null)));
+        Assert.Equal(0, await CommitmentReminders.RunOnceAsync(w.Db, fake, Now.AddHours(3)));
+        Assert.Single(fake.Sent);
+        Assert.Contains(await w.Db.PracticeReminderDeliveries.ToListAsync(), d => d.State == "skipped" && d.Reason == "parked");
+    }
+
+    [Theory]
+    [InlineData("sms", 10, null, null, false)]
+    [InlineData("push", 2000, null, null, false)]
+    [InlineData("push", 10, 60, null, false)]
+    [InlineData("push", 10, 1320, 420, true)]
+    [InlineData(null, null, null, null, true)]
+    public void Reminder_settings_validation(string? channel, int? lead, int? quietStart, int? quietEnd, bool ok) =>
+        Assert.Equal(ok, CommitmentReminders.Validate(new(true, channel, lead, quietStart, quietEnd)) is null);
 }
 
 public class PractiseHubV2LegacyTests

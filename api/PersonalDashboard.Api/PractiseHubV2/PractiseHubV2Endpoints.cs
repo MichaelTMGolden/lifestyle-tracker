@@ -69,6 +69,22 @@ public static class PractiseHubV2Endpoints
         owner.MapGet("/capabilities", async (AppDbContext db, IConfiguration config, CancellationToken ct) =>
             Results.Ok(await CapabilitiesAsync(db, await PracticeOwner.OwnerAccessAsync(db, ct), config, DateTimeOffset.UtcNow, ct)));
 
+        // Seven local dates including today: recorded vs credited, with reasons.
+        owner.MapGet("/week", async (HttpRequest req, AppDbContext db, CancellationToken ct) =>
+            Results.Ok(await PracticeWeek.BuildAsync(db, (await PracticeOwner.OwnerAccessAsync(db, ct)).OwnerId, ClientClock.From(req).Today, ct)));
+
+        // Commitment reminder settings: all unset until the owner chooses them in the app.
+        owner.MapGet("/reminders", async (AppDbContext db, CancellationToken ct) => Results.Ok(await CommitmentReminders.SettingsAsync(db, ct)));
+        owner.MapPut("/reminders", async (CommitmentReminderSettings? body, AppDbContext db, CancellationToken ct) =>
+        {
+            if (body is null) return Results.BadRequest(new { error = "Send the reminder settings." });
+            if (CommitmentReminders.Validate(body) is { } bad) return Results.BadRequest(new { error = bad });
+            await CommitmentReminders.SaveSettingsAsync(db, body, ct);
+            return Results.Ok(body);
+        });
+        owner.MapPost("/reviews/{reviewId:guid}/acknowledge", async (Guid reviewId, AppDbContext db, CancellationToken ct) =>
+            await CommitmentReminders.AcknowledgeAsync(db, reviewId, DateTimeOffset.UtcNow, ct) ? Results.NoContent() : Results.NotFound());
+
         owner.MapGet("/changes", async (AppDbContext db, string? scope, string? cursor, int? limit, CancellationToken ct) =>
             await ChangesAsync(db, await PracticeOwner.OwnerAccessAsync(db, ct), scope, cursor, limit, DateTimeOffset.UtcNow, ct));
 

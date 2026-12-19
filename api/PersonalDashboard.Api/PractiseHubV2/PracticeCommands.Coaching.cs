@@ -132,6 +132,7 @@ public static partial class PracticeCommands
             old.State = "resolved";
             old.ResolvedAt = c.Now;
         }
+        await CommitmentReminders.MarkAnsweredAsync(c.Db, reviewId, c.Now, c.Ct);
     }
 
     static async Task<Outcome> CommitmentAgreeAsync(Cmd c)
