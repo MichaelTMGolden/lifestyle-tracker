@@ -15,6 +15,7 @@ import {
   buildPivotDraft,
   CANDIDATE_STATUS_LABEL,
   completionLabel,
+  conflictCompareLines,
   copyText,
   copyworkPromptView,
   CRAFT_DRILLS,
@@ -38,6 +39,7 @@ import {
   rankNextExercise,
   readBriefing,
   receiptView,
+  savedExerciseTitle,
   timeLabel,
   WRITING_AREA_LABELS,
   type AngleFieldId,
@@ -543,8 +545,7 @@ function Receipt({ local, run, snap, sync, onFinish, onUndone, onNext }: {
   const [editingTime, setEditingTime] = useState(false)
   const [place, setPlace] = useState(local.place ?? '')
   const [busy, setBusy] = useState(false)
-  const step = run ? liveSteps(run).find(s => s.stepId === local.stepId) : null
-  const title = step && run ? titleOf(step, run) : findPrompt(catalogue, local.promptRef)?.title ?? 'Exercise'
+  const title = savedExerciseTitle(catalogue, local, run?.purpose ?? 'Exercise')
   const next = run ? nextStepFor(run, snap.locals) : null
   const nextDay = next && run ? dayOf(run, next).day : null
   const items = snap.outbox.filter(i => i.localKey === local.key)
@@ -586,7 +587,7 @@ function Receipt({ local, run, snap, sync, onFinish, onUndone, onNext }: {
         <span><span className="gw-status-local">{view.localLine}</span>{view.remoteLine && <span className="gw-status-remote">{view.remoteLine}</span>}</span>
       </div>
 
-      {conflict && <ConflictPanel item={conflict} local={local} onKeepService={() => void sync.discard(local.key).then(onUndone)}
+      {conflict && <ConflictPanel item={conflict} local={local} run={run} onKeepService={() => void sync.discard(local.key).then(onUndone)}
         onRetry={run ? () => void sync.retryAgainstCurrent(local.key, run) : null} />}
       {repair && <div className="gw-panel" role="alert">
         <p className="gw-panel-title">Needs a fix before it can sync</p>
@@ -658,18 +659,22 @@ function Receipt({ local, run, snap, sync, onFinish, onUndone, onNext }: {
   </article>
 }
 
-function ConflictPanel({ item, local, onKeepService, onRetry }: { item: OutboxItem; local: LocalCompletion; onKeepService: () => void; onRetry: (() => void) | null }) {
+function ConflictPanel({ item, local, run, onKeepService, onRetry }: { item: OutboxItem; local: LocalCompletion; run: RunLike | null; onKeepService: () => void; onRetry: (() => void) | null }) {
   const reason = item.conflict?.reason ?? 'conflict'
-  const currentObj = item.conflict?.current as Record<string, unknown> | null | undefined
-  const currentDesc = currentObj?.promptRef
-    ? `Replaced by ${String(currentObj.promptRef)} (Rev ${item.conflict?.currentRevision ?? '?'})`
-    : item.conflict?.currentRevision != null ? `Revision ${item.conflict.currentRevision}` : 'Changed'
+  const serviceStep = run ? liveSteps(run).find(s => s.stepId === local.stepId) : null
+  const compare = conflictCompareLines({
+    catalogue,
+    local,
+    current: item.conflict?.current,
+    currentRevision: item.conflict?.currentRevision,
+    servicePromptRef: serviceStep?.promptRef ?? null,
+  })
   return <div className="gw-panel gw-panel--warn" role="alert">
     <p className="gw-panel-title">Needs review</p>
     <p>{CONFLICT_TEXT[reason] ?? 'It changed elsewhere after this phone saved it.'}</p>
     <dl className="gw-compare">
-      <div><dt>On this phone</dt><dd>Day {local.day} · {MODE_LABEL[local.mode]} · {timeLabel(local.minutes)}</dd></div>
-      <div><dt>On the service</dt><dd>{currentDesc}</dd></div>
+      <div><dt>On this phone</dt><dd>{compare.localLine}</dd></div>
+      <div><dt>On the service</dt><dd>{compare.serviceLine}</dd></div>
     </dl>
     <div className="gw-row-actions">
       {onRetry && reason !== 'completion_undone' && reason !== 'run_archived' && <button type="button" className="gw-secondary" onClick={onRetry}>Log it on the current exercise</button>}
@@ -755,7 +760,7 @@ function Home({ snap, sync, onOpen, onNavigate, onFinish }: {
   return <section className="gw-body">
     {runs.length === 0 && (
       <div className="gw-empty-hero">
-        <img className="gw-sigil" src={`${ART}/ghostie-sigil-128.webp`} srcSet={`${ART}/ghostie-sigil-128.webp 1x, ${ART}/ghostie-sigil-256.webp 2x, ${ART}/ghostie-sigil-384.webp 3x`} width="96" height="96" alt="" />
+        <img className="gw-sigil" src={`${ART}/ghostie-sigil-128.webp`} srcSet={`${ART}/ghostie-sigil-128.webp 1x, ${ART}/ghostie-sigil-256.webp 2x, ${ART}/ghostie-sigil-384.webp 3x`} width="128" height="128" alt="" />
         <h1 className="gw-title">Ghostie Writing</h1>
         <p className="gw-hint">{summaryLine}</p>
       </div>

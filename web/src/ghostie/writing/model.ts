@@ -828,6 +828,66 @@ export function parseMinutes(text: string): { ok: true; minutes: number | null }
 
 export const timeLabel = (minutes: number | null) => minutes === null ? 'Not timed' : `${minutes} min`
 
+/** Title of the exercise this phone actually saved, from the local prompt snapshot. */
+export function savedExerciseTitle(
+  catalogue: Catalogue,
+  saved: { promptRef: string; day: number },
+  fallback = 'Exercise',
+): string {
+  if (saved.promptRef.startsWith('manual.')) return `Day ${saved.day} checkpoint`
+  return findPrompt(catalogue, saved.promptRef)?.title ?? fallback
+}
+
+/** Catalogue title for a prompt ref. Never returns the raw machine id. */
+export function humanPromptTitle(catalogue: Catalogue, promptRef: unknown): string | null {
+  if (typeof promptRef !== 'string' || !promptRef) return null
+  if (promptRef.startsWith('manual.')) return 'Manual checkpoint'
+  return findPrompt(catalogue, promptRef)?.title ?? null
+}
+
+function promptRefOf(value: unknown): string | null {
+  if (!value || typeof value !== 'object') return null
+  const ref = (value as { promptRef?: unknown }).promptRef
+  return typeof ref === 'string' && ref ? ref : null
+}
+
+/** Human-readable conflict comparison: local saved title vs service current title. */
+export function conflictCompareLines(input: {
+  catalogue: Catalogue
+  local: { promptRef: string; day: number; mode: WorkMode; minutes: number | null }
+  current: unknown
+  currentRevision: number | null | undefined
+  servicePromptRef?: string | null
+}): { localTitle: string; serviceTitle: string; localLine: string; serviceLine: string } {
+  const localTitle = savedExerciseTitle(input.catalogue, input.local)
+  const serviceRef = promptRefOf(input.current) ?? input.servicePromptRef ?? null
+  const serviceTitle = humanPromptTitle(input.catalogue, serviceRef) ?? 'Current exercise'
+  const localLine = `${localTitle} · Day ${input.local.day} · ${MODE_LABEL[input.local.mode]} · ${timeLabel(input.local.minutes)}`
+  const rev = input.currentRevision != null ? ` (Rev ${input.currentRevision})` : ''
+  const serviceLine = serviceRef
+    ? `${serviceTitle}${rev}`
+    : input.currentRevision != null ? `Revision ${input.currentRevision}` : 'Changed'
+  return { localTitle, serviceTitle, localLine, serviceLine }
+}
+
+/**
+ * True when a transport error means the command never left this phone.
+ * Timeouts and lost replies after dispatch stay possibly-sent.
+ */
+export function neverDispatched(err: unknown): boolean {
+  const name = typeof err === 'object' && err && 'name' in err ? String((err as { name: unknown }).name) : ''
+  if (name === 'AbortError' || name === 'TimeoutError') return false
+  const message = err instanceof Error ? err.message : String(err ?? '')
+  if (/timed?\s*out|timeout|aborted|lost reply/i.test(message) && !/offline/i.test(message)) return false
+  if (/offline|ERR_INTERNET_DISCONNECTED|INTERNET_DISCONNECTED/i.test(message)) return true
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true
+  if (/Failed to fetch|NetworkError|Load failed|network request failed|network is unreachable/i.test(message)) {
+    // While the browser reports online, a failed fetch can be a lost reply.
+    return typeof navigator === 'undefined' || navigator.onLine === false
+  }
+  return false
+}
+
 // ---------------------------------------------------------------- receipt (U6 right)
 
 /** Whether the completion is on this phone's disk yet. Only 'saved' is durable. */

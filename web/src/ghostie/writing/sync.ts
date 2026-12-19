@@ -15,6 +15,7 @@ import {
   currentStep,
   dayOf,
   liveSteps,
+  neverDispatched,
   type AngleFieldId,
   type CopyworkCard,
   type CraftDrillDef,
@@ -64,7 +65,7 @@ export type OutboxItem = {
   dependsOn: string[]
   fills: Fill[]
   envelope: CommandEnvelope
-  /** Greater than zero once it may have reached the server: the body is then frozen. */
+  /** Greater than zero once dispatch may have reached the server: the body is then frozen. */
   attempts: number
   state: 'pending' | 'conflict' | 'repair'
   nextAt: number
@@ -998,9 +999,17 @@ export class WritingSync {
     try { await this.db.write([{ store: 'outbox', key: it.operationId, value: attempt }]) } catch { return 'stop' }
 
     let reply: Reply
-    try { reply = await this.transport.command(env) } catch {
+    try { reply = await this.transport.command(env) } catch (err) {
       this.setOnline(false)
-      await this.db.write([{ store: 'outbox', key: it.operationId, value: { ...attempt, nextAt: this.clock.now().getTime() + backoffMs(attempt.attempts, null) } }]).catch(() => {})
+      // Offline / pre-dispatch network errors never reached the server: keep attempts
+      // so blank time and local undo still treat the completion as unsent.
+      const keptAttempts = neverDispatched(err) ? it.attempts : attempt.attempts
+      await this.db.write([{
+        store: 'outbox',
+        key: it.operationId,
+        value: { ...attempt, attempts: keptAttempts, nextAt: this.clock.now().getTime() + backoffMs(Math.max(keptAttempts, 1), null) },
+      }]).catch(() => {})
+      this.emit()
       return 'stop'
     }
     this.setOnline(true)

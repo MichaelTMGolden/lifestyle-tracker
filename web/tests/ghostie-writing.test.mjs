@@ -9,6 +9,7 @@ import {
   buildPivotDraft,
   classify,
   completionLabel,
+  conflictCompareLines,
   copyText,
   copyworkPromptView,
   CRAFT_DRILLS,
@@ -19,6 +20,7 @@ import {
   formatHonestSummary,
   isCritiqueHidden,
   makePreview,
+  neverDispatched,
   obsidianHref,
   parseMinutes,
   PREF_KEYS,
@@ -26,6 +28,7 @@ import {
   rankNextExercise,
   readBriefing,
   receiptView,
+  savedExerciseTitle,
 } from '../src/ghostie/writing/model.ts'
 import { MemoryDb } from '../src/ghostie/writing/store.ts'
 import { WritingSync, completionKey, draftKey, nextStepFor } from '../src/ghostie/writing/sync.ts'
@@ -55,7 +58,7 @@ function run(steps, over = {}) {
 /** A scripted service: `answer(env)` decides each command's reply; every request is recorded. */
 function fakeTransport(answer, caps = { ...fixture('capabilities.json'), ownerId: OWNER.ownerId, destinationId: OWNER.destinationId, grantVersion: 0 }) {
   const t = {
-    sent: [], pulls: [], down: false, pages: {},
+    sent: [], pulls: [], down: false, lostReply: false, pages: {},
     async capabilities() { if (t.down) throw new TypeError('offline'); return { status: 200, body: caps } },
     async changes(scope, cursor) {
       if (t.down) throw new TypeError('offline')
@@ -63,7 +66,12 @@ function fakeTransport(answer, caps = { ...fixture('capabilities.json'), ownerId
       const f = t.pages[scope]
       return f ? f(cursor) : { status: 200, body: { scope, items: [], nextCursor: `${scope}-c`, hasMore: false } }
     },
-    async command(env) { t.sent.push(structuredClone(env)); if (t.down) throw new TypeError('offline'); return answer(env) },
+    async command(env) {
+      t.sent.push(structuredClone(env))
+      if (t.down) throw new TypeError('offline')
+      if (t.lostReply) { const err = new Error('The operation timed out'); err.name = 'TimeoutError'; throw err }
+      return answer(env)
+    },
   }
   return t
 }
@@ -299,12 +307,9 @@ test('undo after a send waits for the receipt and names the accepted completion'
     : applied(env, { revision: 2 }))
   const s = client(t)
   const r = run([step(0)])
-  t.down = true
   const a = await s.complete(r, r.steps[0], 'paper', null, 8)
-  await s.flush() // attempted once: may have reached the server
+  await s.flush()
   assert.equal(await s.undo(a.key), 'queued')
-  t.down = false
-  for (const it of await s.outbox()) await s.db.write([{ store: 'outbox', key: it.operationId, value: { ...it, nextAt: 0 } }])
   await s.flush()
   const undo = t.sent.find(e => e.kind === 'step.undo')
   assert.equal(undo.entityId, 'other-completion')
@@ -318,11 +323,7 @@ test('once sent, a new estimate becomes session.correct against the receipt\'s s
     : { revision: 2 }))
   const s = client(t)
   const r = run([step(0)])
-  t.down = true
   const a = await s.complete(r, r.steps[0], 'paper', null, null)
-  await s.flush() // attempted while offline: the body is now frozen
-  t.down = false
-  for (const it of await s.outbox()) await s.db.write([{ store: 'outbox', key: it.operationId, value: { ...it, nextAt: 0 } }])
   await s.flush()
   await s.setMinutes(a.key, 6)
   await s.flush()
@@ -783,4 +784,90 @@ test('M14 & M15 / M20.4: Song Anvil keeps independent dirty buffers across saves
   assert.equal(buffers[2].saveState, 'conflict')
   assert.equal(buffers[2].fields.lyrics, 'Verse B2 (unsaved work in progress)')
   assert.equal(buffers[2].conflictServer.currentLyricsText, 'Desktop competing Verse B')
+})
+
+test('conflict receipt title stays on the locally saved exercise, not the service replacement', () => {
+  const cat = JSON.parse(readFileSync(new URL('../src/ghostie/writing/writing-catalogue.v1.json', import.meta.url), 'utf8'))
+  const local = { promptRef: 'hooks.2', day: 3, stepRevision: 1 }
+  const replacedLive = { promptRef: 'prosody.0', revision: 2 }
+  assert.equal(savedExerciseTitle(cat, local), 'Chiasmus')
+  assert.notEqual(savedExerciseTitle(cat, local), savedExerciseTitle(cat, { promptRef: replacedLive.promptRef, day: 3 }))
+  assert.equal(`${savedExerciseTitle(cat, local)} saved`, 'Chiasmus saved')
+})
+
+test('ConflictPanel names both human prompt titles and never raw promptRef ids', () => {
+  const cat = JSON.parse(readFileSync(new URL('../src/ghostie/writing/writing-catalogue.v1.json', import.meta.url), 'utf8'))
+  const compare = conflictCompareLines({
+    catalogue: cat,
+    local: { promptRef: 'hooks.2', day: 3, mode: 'paper', minutes: null },
+    current: { stepId: 'step-2', revision: 2, promptRef: 'prosody.0', minutes: 10 },
+    currentRevision: 2,
+  })
+  assert.equal(compare.localTitle, 'Chiasmus')
+  assert.equal(compare.serviceTitle, 'Stress map')
+  assert.match(compare.localLine, /Chiasmus/)
+  assert.match(compare.serviceLine, /Stress map/)
+  assert.doesNotMatch(compare.localLine, /hooks\.2|prosody\.0/)
+  assert.doesNotMatch(compare.serviceLine, /hooks\.2|prosody\.0/)
+})
+
+test('offline never-dispatched completion keeps attempts at 0', async () => {
+  const t = fakeTransport(env => applied(env))
+  const s = client(t)
+  const r = run([step(0)])
+  t.down = true
+  const a = await s.complete(r, r.steps[0], 'paper', null, null)
+  await s.flush()
+  const [it] = await s.outbox()
+  assert.equal(it.attempts, 0)
+  assert.equal(await s.remoteState(a.key), 'pending')
+  assert.equal(neverDispatched(new TypeError('offline')), true)
+  const timeout = new Error('The operation timed out')
+  timeout.name = 'TimeoutError'
+  assert.equal(neverDispatched(timeout), false)
+})
+
+test('blank time can be cleared while the completion is still offline and never dispatched', async () => {
+  const t = fakeTransport(env => applied(env))
+  const s = client(t)
+  const r = run([step(0)])
+  t.down = true
+  const a = await s.complete(r, r.steps[0], 'paper', null, null)
+  await s.flush()
+  await s.setMinutes(a.key, 8)
+  const timed = await s.setMinutes(a.key, null)
+  assert.equal(timed.minutes, null)
+  const [it] = await s.outbox()
+  assert.equal(it.attempts, 0)
+  assert.equal(it.envelope.payload.session.seconds, null)
+})
+
+test('offline undo drops a never-dispatched completion instead of queuing step.undo', async () => {
+  const t = fakeTransport(env => applied(env))
+  const s = client(t)
+  const r = run([step(0)])
+  t.down = true
+  const a = await s.complete(r, r.steps[0], 'paper', null, 8)
+  await s.flush()
+  assert.equal((await s.outbox())[0].attempts, 0)
+  assert.equal(await s.undo(a.key), 'dropped')
+  t.down = false
+  await s.flush()
+  assert.equal(t.sent.filter(e => e.kind === 'step.undo').length, 0)
+  assert.equal((await s.locals()).length, 0)
+  assert.equal((await s.outbox()).length, 0)
+})
+
+test('a timeout after dispatch keeps attempts and queues undo after the receipt', async () => {
+  const t = fakeTransport(env => applied(env, env.kind === 'step.complete'
+    ? { completion: { completionId: env.entityId, runId: 'run-1', stepId: 'step-0', stepRevision: 1, generation: 0, state: 'active', responseId: null }, session: { sessionId: env.payload.session.sessionId, revision: 1, state: 'active', primaryInstrument: 'writing', tags: ['writing'], localDate: '2026-12-19', recordedSeconds: 480, estimated: true } }
+    : { revision: 2 }))
+  const s = client(t)
+  const r = run([step(0)])
+  t.lostReply = true
+  const a = await s.complete(r, r.steps[0], 'paper', null, 8)
+  await s.flush()
+  assert.equal((await s.outbox())[0].attempts, 1)
+  await assert.rejects(() => s.setMinutes(a.key, null), /not cleared/)
+  assert.equal(await s.undo(a.key), 'queued')
 })
