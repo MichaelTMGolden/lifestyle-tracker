@@ -35,6 +35,10 @@ export interface SongProject {
   createdAt: string
   updatedAt: string
   shippedAt: string | null
+  /** Stable id shared with Practise Hub. */
+  uid?: string | null
+  /** Expected revision: sent back on save so a Practise Hub edit is never overwritten. */
+  revision?: number
 }
 
 export interface SongsOverview {
@@ -71,6 +75,7 @@ export const songsApi = {
       centralLine?: string | null
       currentLyricsText?: string
       notes?: string | null
+      revision?: number
     },
   ) => send<SongProject>('PUT', `/api/songs/${id}`, body),
   critiqueSong: (id: number) => send<SongProject>('POST', `/api/songs/${id}/critique`),

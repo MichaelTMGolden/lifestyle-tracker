@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react'
 import { api, type Habit, type PractiseHabits, type PractiseHubStatus } from '../../api'
 import { Button, Card, Pill } from '../../ui'
 import { useToast } from '../../ui/hooks'
+import { PractiseHubPairings } from './PractiseHubPairings'
+import { PractiseHubReminders } from './PractiseHubReminders'
 
 const ago = (iso: string | null, never: string) => {
   if (!iso) return never
@@ -56,7 +58,7 @@ export function PractiseHubCard() {
   </label>
 
   return <Card title="Practise Hub" aside={<Pill tone={st?.hasKey ? 'good' : undefined}>{st?.hasKey ? 'Receiving' : 'Off'}</Pill>}>
-    <p className="cn-muted cn-sub">Voice and guitar sessions from the Practise Hub app on your computer: each game, exercise and test with its score, and its minutes added to the habit below (sessions from the last 7 days; Automatic picks the habit named Singing/Voice or Guitar).</p>
+    <p className="cn-muted cn-sub">Voice, guitar and writing sessions from the Practise Hub app on your computer: each game, exercise and test with its score, and its minutes added to the habit below (sessions from the last 7 days; Automatic picks the habit named Singing/Voice, Guitar or Writing/Lyrics).</p>
     {st?.hasKey && <p className="cn-p">{st.sessions.toLocaleString()} {st.sessions === 1 ? 'session' : 'sessions'} · last received {ago(st.lastReceivedAt, 'not yet')}</p>}
     {fresh && <div className="cn-key" role="status">
       <p><b>Your sync key</b>, shown only now. In Practise Hub open <b>Settings → Sync to dashboard</b> and paste it with this address:</p>
@@ -67,6 +69,7 @@ export function PractiseHubCard() {
     <div className="cn-maps">
       {row('voice', 'Voice minutes')}
       {row('guitar', 'Guitar minutes')}
+      {row('writing', 'Writing minutes')}
     </div>
     {st?.hasKey && <>
       <p className="cn-p" role="status"><b>Shared Ghost</b> · {st.ghostEnabled
@@ -87,5 +90,7 @@ export function PractiseHubCard() {
       <Button size="sm" variant={st?.hasKey ? 'quiet' : 'primary'} disabled={busy} onClick={() => void newKey()}>{st?.hasKey ? 'Make a new key' : 'Make a sync key'}</Button>
       {st?.hasKey && <Button size="sm" variant="quiet" disabled={busy} onClick={() => void revoke()}>Turn off syncing</Button>}
     </div>
+    <PractiseHubPairings />
+    <PractiseHubReminders />
   </Card>
 }

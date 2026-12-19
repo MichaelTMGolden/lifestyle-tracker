@@ -91,6 +91,7 @@ export function SongAnvil({ onScoreChanged }: SongAnvilProps) {
         inCampaign: overrides?.inCampaign,
         bandLocked: overrides?.bandLocked,
         stage: overrides?.stage,
+        revision: song.revision,
       })
       await load()
       onScoreChanged?.()

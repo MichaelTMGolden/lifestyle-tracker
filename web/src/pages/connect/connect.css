@@ -35,3 +35,11 @@
 .cn-maps { display: flex; flex-direction: column; gap: 8px; }
 .cn-map { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; }
 .cn-map select { max-width: 60%; }
+/* Practise Hub v2 pairings and reminders */
+.cn-pairings { display: flex; flex-direction: column; gap: var(--rite-2); border-top: 1px solid var(--rite-hair); padding-top: var(--rite-3); }
+.cn-h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.cn-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--rite-2); }
+.cn-pairing { display: flex; flex-direction: column; gap: 6px; padding-bottom: var(--rite-2); border-bottom: 1px solid var(--rite-hair); }
+.cn-fieldset { border: 1px solid var(--rite-hair); border-radius: var(--rite-radius-sm); padding: var(--rite-2) var(--rite-3); display: flex; flex-wrap: wrap; gap: 4px var(--rite-3); }
+.cn-fieldset legend { font-size: 13px; color: var(--rite-muted); padding: 0 4px; }
+.cn-check { display: inline-flex; align-items: center; gap: 6px; min-height: var(--rite-tap); font-size: 14px; color: var(--rite-text); }

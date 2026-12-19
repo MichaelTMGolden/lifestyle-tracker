@@ -161,3 +161,4 @@
 .lv-badge--earned b { color: var(--rite-accent-light); }
 .lv-badge:not(.lv-badge--earned) { opacity: .7; }
 
+.hb-goals__aside { display: inline-flex; flex-wrap: wrap; gap: var(--rite-2); }

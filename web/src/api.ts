@@ -4,7 +4,32 @@ import type { SeasonRow } from './seasons'
 export type { SeasonRow }
 export type HevySyncResult = { ok: boolean; error: string | null; created: number; updated: number; deleted: number }
 export type WorkoutHabits = { strength: number | null; run: number | null; other: number | null }
-export type PractiseHabits = { voice: number | null; guitar: number | null }
+export type PractiseHabits = { voice: number | null; guitar: number | null; writing?: number | null }
+
+// ---- Practise Hub protocol v2 (owner side) ----
+/** Separately grantable scopes; no scope implies another. Mirrors V2Protocol.Scopes on the server. */
+export const PRACTICE_SCOPES = [
+  'session_time', 'coaching_summaries', 'commitments', 'writing_progress', 'prompts',
+  'responses', 'note_references', 'candidates', 'songs', 'profile_summaries',
+] as const
+export type PracticeScope = typeof PRACTICE_SCOPES[number]
+export type GrantChoices = { backgroundAi: boolean; selectedText: boolean; deviceCaching: boolean; externalCritique: boolean }
+export type PracticePairing = {
+  pairingId: string; name: string; deviceId: string | null; destinationId: string; scopes: PracticeScope[]; choices: GrantChoices
+  songIds: string[]; grantVersion: number; createdAt: string; revokedAt: string | null; lastUsedAt: string | null
+}
+export type PairingCreateRequest = { name: string; deviceId?: string | null; scopes: PracticeScope[]; choices?: GrantChoices | null; songIds?: string[] | null }
+export type PairingGrantsRequest = { grantVersion: number; scopes: PracticeScope[]; choices?: GrantChoices | null; songIds?: string[] | null }
+/** The secret is in this response only. */
+export type PairingCreated = { pairing: PracticePairing; secret: string }
+/** Every field starts unset; nothing is sent until the owner consents and chooses a channel and timing. */
+export type CommitmentReminderSettings = {
+  consented: boolean; channel: 'push' | null; leadMinutes: number | null; quietStartMinutes: number | null; quietEndMinutes: number | null
+}
+export type PracticeWeekSession = { sessionId: string; instrument: string; recordedSeconds: number | null; estimated: boolean; creditedMinutes: number; state: string; reasons: string[] }
+export type PracticeWeekDay = { date: string; recordedSeconds: number; unknownSessions: number; creditedMinutes: number; sessions: PracticeWeekSession[] }
+export type PracticeWeek = { from: string; to: string; recordedSeconds: number; creditedMinutes: number; days: PracticeWeekDay[] }
+const dashboardAction = { headers: { 'X-Dashboard-Action': '1' } }
 export type PractiseHubStatus = { hasKey: boolean; lastReceivedAt: string | null; sessions: number; path: string; habits: PractiseHabits; ghostEnabled: boolean; ghostReceivedAt: string | null }
 export type PractiseInstrument = 'voice' | 'guitar'
 export type PractiseCompare = { minutes: number; sessions: number; days: number }
@@ -229,11 +254,13 @@ export interface Goal {
   expectedFraction: number | null
   projectedVsTargetDays: number | null
   paceGapDays: number | null
-  state: 'active' | 'complete' | 'overdue' | 'stalled'
+  /** "setup": the owner has not chosen a target and start date yet; never paced or completed. */
+  state: 'active' | 'complete' | 'overdue' | 'stalled' | 'setup'
   completedOn: string | null
   archived: boolean
   countAllTime: boolean
   sources: GoalSource[]
+  setupPending?: boolean
 }
 
 export interface GoalInput {
@@ -244,6 +271,8 @@ export interface GoalInput {
   targetDate?: string | null
   sourceHabitIds: number[]
   countAllTime?: boolean
+  /** Create with target, period and start date left unset until the owner chooses them. */
+  setupPending?: boolean
 }
 
 export interface BingoSquare {
@@ -699,6 +728,14 @@ export const api = {
   practiseHubNewKey: () => post<{ key: string; path: string }>('/api/connections/practise-hub/key'),
   practiseHubRevokeKey: () => send<void>('DELETE', '/api/connections/practise-hub/key'),
   setPractiseHabits: (h: PractiseHabits) => send<PractiseHabits>('PUT', '/api/connections/practise-hub/habits', h),
+  practicePairings: () => get<PracticePairing[]>('/api/connections/practise-hub/v2/pairings', { cache: 'no-store' }),
+  createPracticePairing: (body: PairingCreateRequest) => send<PairingCreated>('POST', '/api/connections/practise-hub/v2/pairings', body, dashboardAction),
+  updatePracticeGrants: (id: string, body: PairingGrantsRequest) =>
+    send<PracticePairing>('PUT', `/api/connections/practise-hub/v2/pairings/${encodeURIComponent(id)}/grants`, body, dashboardAction),
+  revokePracticePairing: (id: string) => send<void>('DELETE', `/api/connections/practise-hub/v2/pairings/${encodeURIComponent(id)}`, undefined, dashboardAction),
+  commitmentReminders: () => get<CommitmentReminderSettings>('/api/practise-hub/v2/reminders', { cache: 'no-store' }),
+  setCommitmentReminders: (body: CommitmentReminderSettings) => send<CommitmentReminderSettings>('PUT', '/api/practise-hub/v2/reminders', body, dashboardAction),
+  practiceWeek: () => get<PracticeWeek>('/api/practise-hub/v2/week', { cache: 'no-store' }),
   practiseProgress: (instrument: PractiseInstrument) => get<PractiseProgress>(`/api/practise-hub/progress?instrument=${instrument}`),
   workoutHabits: () => get<WorkoutHabits>('/api/connections/workouts/habits'),
   setWorkoutHabits: (h: WorkoutHabits) => send<void>('PUT', '/api/connections/workouts/habits', h),
