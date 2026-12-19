@@ -660,6 +660,8 @@ public class SongProject
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public DateTimeOffset? ShippedAt { get; set; }
+    /// <summary>The Practise Hub desktop app's own id for a song it created, so a resent create maps to this row.</summary>
+    public string? ClientId { get; set; }
 }
 
 /// <summary>A stable, user-defined assessment rubric for a tracked skill.</summary>

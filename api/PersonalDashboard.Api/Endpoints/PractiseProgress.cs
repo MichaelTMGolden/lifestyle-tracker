@@ -34,6 +34,7 @@ public static class PractiseProgress
     {
         ["voice"] = ["pitch_ear", "breath_efficiency", "range_register", "distortion_extreme"],
         ["guitar"] = ["technique_speed", "fretboard_harmony", "ear_fluency", "rhythm_groove"],
+        ["writing"] = ["observation_ideas", "imagery_wordcraft", "hooks_central_line", "rhythm_prosody", "structure_arc", "revision_finishing"],
     };
 
     private const int Weeks = 12;
