@@ -62,10 +62,17 @@ function useCompact() {
 export default function GhostieWritingPage() {
   const w = useWriting()
   const navigate = useNavigate()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   // Entry points (Today, Challenges, chat, the Writing habit) open the current exercise in one tap.
   const [view, setViewState] = useState<View | null>(() => params.get('open') === 'card' ? { name: 'card' } : readView())
   const [menuOpen, setMenuOpen] = useState(false)
+  // Consume the one-tap entry flag, so a reload (or the browser discarding a hidden tab) restores the saved screen.
+  useEffect(() => {
+    if (params.get('open') !== 'card') return
+    saveView({ name: 'card' })
+    const next = new URLSearchParams(params); next.delete('open')
+    setParams(next, { replace: true })
+  }, [params, setParams])
   const setView = (v: View) => { saveView(v); setViewState(v); setMenuOpen(false); window.scrollTo(0, 0) }
 
   // Ask the service worker to keep the artwork for offline opening.
@@ -161,6 +168,13 @@ function PromptCard({ run, step, sync, onSaved }: { run: RunLike; step: RunStep;
   const title = titleOf(step, run)
   const prompt = step.promptText ?? findPrompt(catalogue, step.promptRef)?.promptText ?? ''
   const exercise = copyText(title, prompt, step.minutes)
+
+  // Fetch the receipt's quill now, so it is in hand if the connection drops before Done.
+  useEffect(() => {
+    const img = new Image()
+    img.srcset = `${ART}/paper-quill-94.webp 1x, ${ART}/paper-quill-188.webp 2x, ${ART}/paper-quill-282.webp 3x`
+    img.src = `${ART}/paper-quill-94.webp`
+  }, [])
 
   // Restore the working choice for this exact run, day and revision.
   useEffect(() => {
@@ -284,7 +298,8 @@ function Receipt({ local, run, snap, sync, onFinish, onUndone, onNext }: { local
 
   return <article className="gw-card gw-receipt" aria-labelledby="gw-receipt-title">
     {view.success && <div className="gw-quill" aria-hidden="true">
-      <img src={`${ART}/paper-quill-94.webp`} srcSet={`${ART}/paper-quill-94.webp 1x, ${ART}/paper-quill-188.webp 2x, ${ART}/paper-quill-282.webp 3x`} width="94" height="94" alt="" />
+      <img src={`${ART}/paper-quill-94.webp`} srcSet={`${ART}/paper-quill-94.webp 1x, ${ART}/paper-quill-188.webp 2x, ${ART}/paper-quill-282.webp 3x`} width="94" height="94" alt=""
+        onError={e => { e.currentTarget.style.visibility = 'hidden' }} />
       <svg className="gw-quill-check" viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="12" fill="#C597F7" /><path d="M6.5 12.5l3.5 3.5 7.5-8" fill="none" stroke="#14091C" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
     </div>}
     <div className="gw-body">
