@@ -1,0 +1,23 @@
+{
+  "action": "command",
+  "command": {
+    "operationId": "00000000-0000-4000-8000-000000000019",
+    "deviceId": "desk-1",
+    "protocolVersion": 2,
+    "grantVersion": 1,
+    "kind": "session.correct",
+    "entityId": "00000000-0000-4000-8000-000000000016",
+    "expectedRevision": 1,
+    "occurredAtUtc": "2026-12-11T18:00:00+00:00",
+    "localDate": "2026-12-11",
+    "timeZone": "Europe/Dublin",
+    "payload": {
+      "editedTotalSeconds": 2700,
+      "segments": null,
+      "tags": null,
+      "split": null,
+      "reason": "Stopped early",
+      "reconcile": null
+    }
+  }
+}

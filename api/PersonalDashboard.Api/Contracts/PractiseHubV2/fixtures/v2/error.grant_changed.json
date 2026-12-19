@@ -1,0 +1,4 @@
+{
+  "error": "grant_changed",
+  "message": "Permissions changed. Refresh capabilities; pending work is kept."
+}

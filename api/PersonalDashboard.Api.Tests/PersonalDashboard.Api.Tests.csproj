@@ -18,4 +18,8 @@
     <ProjectReference Include="..\PersonalDashboard.Api\PersonalDashboard.Api.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="..\PersonalDashboard.Api\Contracts\PractiseHubV2\fixtures\v2\*.json" LinkBase="fixtures\v2" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

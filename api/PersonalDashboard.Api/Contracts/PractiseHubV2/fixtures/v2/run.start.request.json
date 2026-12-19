@@ -1,0 +1,50 @@
+{
+  "operationId": "00000000-0000-4000-8000-000000000005",
+  "deviceId": "phone-1",
+  "protocolVersion": 2,
+  "grantVersion": 0,
+  "kind": "run.start",
+  "entityId": "00000000-0000-4000-8000-000000000001",
+  "expectedRevision": 0,
+  "occurredAtUtc": "2026-12-11T17:59:00+00:00",
+  "localDate": "2026-12-11",
+  "timeZone": "Europe/Dublin",
+  "payload": {
+    "programmeId": "programme.example",
+    "programmeVersion": "1.0.0",
+    "purpose": "Find a central line",
+    "runKind": "programme",
+    "previewId": "00000000-0000-4000-8000-000000000004",
+    "steps": [
+      {
+        "stepId": "00000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "position": 0,
+        "area": "hooks_central_line",
+        "minutes": 10,
+        "stoppingRule": "Stop after ten candidate lines",
+        "reviewGate": "Pick one",
+        "equipment": [
+          "notebook"
+        ],
+        "promptRef": "prompt.hooks.ten-lines",
+        "promptText": "Write ten possible central lines."
+      },
+      {
+        "stepId": "00000000-0000-4000-8000-000000000003",
+        "revision": 1,
+        "position": 1,
+        "area": "hooks_central_line",
+        "minutes": 10,
+        "stoppingRule": "Stop after ten candidate lines",
+        "reviewGate": "Pick one",
+        "equipment": [
+          "notebook"
+        ],
+        "promptRef": "prompt.hooks.ten-lines",
+        "promptText": "Write ten possible central lines."
+      }
+    ],
+    "replacesRunId": null
+  }
+}

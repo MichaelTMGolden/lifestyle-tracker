@@ -1,0 +1,18 @@
+{
+  "operationId": "00000000-0000-4000-8000-000000000036",
+  "deviceId": "phone-1",
+  "protocolVersion": 2,
+  "grantVersion": 0,
+  "kind": "commitment.resolve",
+  "entityId": "00000000-0000-4000-8000-000000000033",
+  "expectedRevision": 2,
+  "occurredAtUtc": "2026-12-11T17:59:00+00:00",
+  "localDate": "2026-12-11",
+  "timeZone": "Europe/Dublin",
+  "payload": {
+    "outcome": "met",
+    "note": "Done",
+    "evidenceIds": null,
+    "deferToUtc": null
+  }
+}

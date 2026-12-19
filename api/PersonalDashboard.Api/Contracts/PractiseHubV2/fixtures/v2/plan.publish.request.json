@@ -1,0 +1,23 @@
+{
+  "operationId": "00000000-0000-4000-8000-000000000026",
+  "deviceId": "phone-1",
+  "protocolVersion": 2,
+  "grantVersion": 0,
+  "kind": "plan.publish",
+  "entityId": "00000000-0000-4000-8000-000000000024",
+  "expectedRevision": 0,
+  "occurredAtUtc": "2026-12-11T17:59:00+00:00",
+  "localDate": "2026-12-11",
+  "timeZone": "Europe/Dublin",
+  "payload": {
+    "scope": "writing",
+    "priority": "primary",
+    "taskId": "task.example",
+    "taskRevision": 1,
+    "decisionId": "00000000-0000-4000-8000-000000000025",
+    "reason": "Next in the programme",
+    "expiresAtUtc": "2026-12-12T18:00:00\u002B00:00",
+    "nextAction": "Open the notebook",
+    "minutes": 15
+  }
+}

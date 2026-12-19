@@ -1,0 +1,22 @@
+{
+  "operationId": "00000000-0000-4000-8000-000000000009",
+  "deviceId": "phone-1",
+  "protocolVersion": 2,
+  "grantVersion": 0,
+  "kind": "response.save",
+  "entityId": "00000000-0000-4000-8000-000000000008",
+  "expectedRevision": 0,
+  "occurredAtUtc": "2026-12-11T17:59:00+00:00",
+  "localDate": "2026-12-11",
+  "timeZone": "Europe/Dublin",
+  "payload": {
+    "runId": "00000000-0000-4000-8000-000000000001",
+    "stepId": "00000000-0000-4000-8000-000000000002",
+    "stepRevision": 1,
+    "fieldId": "lines",
+    "mode": "typed",
+    "text": "Example line one.",
+    "noteRef": null,
+    "favourite": false
+  }
+}

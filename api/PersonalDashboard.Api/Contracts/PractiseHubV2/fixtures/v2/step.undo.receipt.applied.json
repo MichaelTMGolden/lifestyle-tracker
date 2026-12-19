@@ -1,0 +1,49 @@
+{
+  "operationId": "00000000-0000-4000-8000-000000000014",
+  "entityId": "00000000-0000-4000-8000-000000000011",
+  "status": "applied",
+  "revision": 2,
+  "changedIds": [
+    "00000000-0000-4000-8000-000000000011",
+    "00000000-0000-4000-8000-000000000001"
+  ],
+  "serverTime": "2026-12-11T18:00:00+00:00",
+  "completion": {
+    "completionId": "00000000-0000-4000-8000-000000000011",
+    "runId": "00000000-0000-4000-8000-000000000001",
+    "stepId": "00000000-0000-4000-8000-000000000002",
+    "stepRevision": 1,
+    "generation": 0,
+    "state": "undone",
+    "responseId": "00000000-0000-4000-8000-000000000008"
+  },
+  "session": {
+    "sessionId": "00000000-0000-4000-8000-000000000010",
+    "revision": 1,
+    "state": "active",
+    "primaryInstrument": "writing",
+    "tags": [
+      "writing"
+    ],
+    "localDate": "2026-12-11",
+    "estimated": false
+  },
+  "credit": {
+    "sessionId": "00000000-0000-4000-8000-000000000010",
+    "sessionRevision": 1,
+    "recordedUnknown": true,
+    "creditedMinutes": 0,
+    "allocations": [
+      {
+        "habitId": 3,
+        "localDate": "2026-12-11",
+        "creditedMinutes": 0,
+        "deltaMinutes": -10,
+        "state": "credited"
+      }
+    ],
+    "reasons": [
+      "duration_unknown"
+    ]
+  }
+}

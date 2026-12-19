@@ -1,0 +1,5 @@
+{
+  "action": "changes",
+  "scope": "session_time",
+  "limit": 100
+}

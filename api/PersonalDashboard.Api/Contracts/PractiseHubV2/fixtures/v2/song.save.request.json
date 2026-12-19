@@ -1,0 +1,24 @@
+{
+  "operationId": "00000000-0000-4000-8000-000000000040",
+  "deviceId": "phone-1",
+  "protocolVersion": 2,
+  "grantVersion": 0,
+  "kind": "song.save",
+  "entityId": "00000000-0000-4000-8000-000000000039",
+  "expectedRevision": 0,
+  "occurredAtUtc": "2026-12-11T17:59:00+00:00",
+  "localDate": "2026-12-11",
+  "timeZone": "Europe/Dublin",
+  "payload": {
+    "changes": {
+      "title": "Example song",
+      "centralLine": "An example central line",
+      "currentLyricsText": "Example verse.",
+      "notes": null,
+      "stage": "vault"
+    },
+    "dossierBaseRevision": null,
+    "dossier": null,
+    "clientId": null
+  }
+}

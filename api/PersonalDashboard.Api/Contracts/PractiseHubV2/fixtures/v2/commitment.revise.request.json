@@ -1,0 +1,21 @@
+{
+  "operationId": "00000000-0000-4000-8000-000000000035",
+  "deviceId": "phone-1",
+  "protocolVersion": 2,
+  "grantVersion": 0,
+  "kind": "commitment.revise",
+  "entityId": "00000000-0000-4000-8000-000000000033",
+  "expectedRevision": 1,
+  "occurredAtUtc": "2026-12-11T17:59:00+00:00",
+  "localDate": "2026-12-11",
+  "timeZone": "Europe/Dublin",
+  "payload": {
+    "deliverable": null,
+    "proofRequested": null,
+    "nextAction": null,
+    "dueUtc": "2026-12-14T18:00:00\u002B00:00",
+    "timeZone": null,
+    "channel": null,
+    "evidenceIds": null
+  }
+}

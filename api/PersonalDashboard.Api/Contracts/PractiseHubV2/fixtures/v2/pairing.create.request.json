@@ -1,0 +1,15 @@
+{
+  "name": "Studio PC",
+  "deviceId": "desk-1",
+  "scopes": [
+    "session_time",
+    "writing_progress"
+  ],
+  "choices": {
+    "backgroundAi": false,
+    "selectedText": false,
+    "deviceCaching": false,
+    "externalCritique": false
+  },
+  "songIds": []
+}

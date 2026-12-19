@@ -1,0 +1,15 @@
+{
+  "grantVersion": 1,
+  "scopes": [
+    "session_time"
+  ],
+  "choices": {
+    "backgroundAi": false,
+    "selectedText": false,
+    "deviceCaching": false,
+    "externalCritique": false
+  },
+  "songIds": [
+    "00000000-0000-4000-8000-000000000039"
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "protocolVersion": 2,
+  "ownerId": "0a000000-0000-4000-8000-000000000001",
+  "destinationId": "0d000000-0000-4000-8000-000000000001",
+  "grantVersion": 1,
+  "serverTime": "2026-12-11T18:00:00+00:00",
+  "supportedCommands": [
+    "run.start",
+    "run.pivot",
+    "run.archive",
+    "response.save",
+    "step.complete",
+    "step.undo",
+    "session.save",
+    "session.correct",
+    "session.void",
+    "plan.publish",
+    "focus.park",
+    "focus.resume",
+    "preference.set",
+    "preference.forget",
+    "commitment.agree",
+    "commitment.revise",
+    "commitment.resolve",
+    "book.checkpoint",
+    "candidate.send",
+    "candidate.decide",
+    "song.save",
+    "song.archive",
+    "song.restore",
+    "evidence.publish",
+    "profile.publish"
+  ],
+  "scopes": [
+    "session_time",
+    "writing_progress",
+    "songs"
+  ],
+  "choices": {
+    "backgroundAi": false,
+    "selectedText": false,
+    "deviceCaching": false,
+    "externalCritique": false
+  },
+  "songIds": [
+    "00000000-0000-4000-8000-000000000039"
+  ],
+  "changeCursor": "42"
+}

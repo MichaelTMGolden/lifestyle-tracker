@@ -1,0 +1,22 @@
+{
+  "operationId": "00000000-0000-4000-8000-000000000034",
+  "deviceId": "phone-1",
+  "protocolVersion": 2,
+  "grantVersion": 0,
+  "kind": "commitment.agree",
+  "entityId": "00000000-0000-4000-8000-000000000033",
+  "expectedRevision": 0,
+  "occurredAtUtc": "2026-12-11T17:59:00+00:00",
+  "localDate": "2026-12-11",
+  "timeZone": "Europe/Dublin",
+  "payload": {
+    "outcomeId": null,
+    "deliverable": "Draft verse two",
+    "proofRequested": "A photo of the page",
+    "nextAction": "Open the notebook",
+    "dueUtc": "2026-12-13T18:00:00\u002B00:00",
+    "timeZone": "Europe/Dublin",
+    "channel": null,
+    "evidenceIds": null
+  }
+}

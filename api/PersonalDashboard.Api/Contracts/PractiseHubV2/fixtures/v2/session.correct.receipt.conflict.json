@@ -1,0 +1,33 @@
+{
+  "operationId": "00000000-0000-4000-8000-000000000020",
+  "entityId": "00000000-0000-4000-8000-000000000016",
+  "status": "conflict",
+  "revision": 2,
+  "changedIds": [],
+  "serverTime": "2026-12-11T18:00:00+00:00",
+  "conflict": {
+    "reason": "stale_revision",
+    "currentRevision": 2,
+    "current": {
+      "sessionId": "00000000-0000-4000-8000-000000000016",
+      "revision": 2,
+      "state": "active",
+      "primaryInstrument": "voice",
+      "tags": [
+        "voice",
+        "guitar"
+      ],
+      "localDate": "2026-12-11",
+      "recordedSeconds": 2700,
+      "estimated": false
+    },
+    "submitted": {
+      "editedTotalSeconds": 2700,
+      "segments": null,
+      "tags": null,
+      "split": null,
+      "reason": "Stopped early",
+      "reconcile": null
+    }
+  }
+}

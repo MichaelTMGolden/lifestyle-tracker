@@ -1,0 +1,31 @@
+{
+  "scope": "commitments",
+  "items": [
+    {
+      "phase": "snapshot",
+      "entityKind": "commitment",
+      "entityId": "00000000-0000-4000-8000-000000000033",
+      "revision": 3,
+      "op": "upsert",
+      "data": {
+        "id": "00000000-0000-4000-8000-000000000033",
+        "revision": 3,
+        "outcomeId": null,
+        "deliverable": "Draft verse two",
+        "proofRequested": "A photo of the page",
+        "nextAction": "Open the notebook",
+        "dueUtc": "2026-12-14T18:00:00\u002B00:00",
+        "timeZone": "Europe/Dublin",
+        "channel": null,
+        "state": "resolved",
+        "outcome": "met",
+        "outcomeNote": "Done",
+        "evidenceIds": [],
+        "reviewId": "69b618a9-73d5-4bff-91c4-f32da3e19c28",
+        "updatedAt": "2026-12-11T18:00:00\u002B00:00"
+      }
+    }
+  ],
+  "nextCursor": "eyJPIjoiMGEwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxIiwiRCI6IjBkMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSIsIlMiOiJjb21taXRtZW50cyIsIkciOjAsIkgiOjM1LCJQIjoiY2hhbmdlcyIsIkEiOjM1fQ.dwkvq4Y3UDkfCUcj2WY3R9252_mmAEmSFxhQ2UVJois",
+  "hasMore": false
+}

@@ -1,0 +1,15 @@
+{
+  "operationId": "00000000-0000-4000-8000-000000000015",
+  "deviceId": "phone-1",
+  "protocolVersion": 2,
+  "grantVersion": 0,
+  "kind": "run.archive",
+  "entityId": "00000000-0000-4000-8000-000000000001",
+  "expectedRevision": 4,
+  "occurredAtUtc": "2026-12-11T17:59:00+00:00",
+  "localDate": "2026-12-11",
+  "timeZone": "Europe/Dublin",
+  "payload": {
+    "reason": "Finished"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "operationId": "00000000-0000-4000-8000-000000000023",
+  "entityId": "00000000-0000-4000-8000-000000000022",
+  "status": "rejected",
+  "changedIds": [],
+  "serverTime": "2026-12-11T18:00:00+00:00",
+  "errors": [
+    {
+      "field": "primaryInstrument",
+      "rule": "one_of",
+      "message": "One of: voice, guitar, writing."
+    }
+  ]
+}

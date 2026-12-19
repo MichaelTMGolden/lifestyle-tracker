@@ -1,0 +1,22 @@
+{
+  "operationId": "00000000-0000-4000-8000-000000000043",
+  "deviceId": "phone-1",
+  "protocolVersion": 2,
+  "grantVersion": 0,
+  "kind": "candidate.send",
+  "entityId": "00000000-0000-4000-8000-000000000041",
+  "expectedRevision": 0,
+  "occurredAtUtc": "2026-12-11T17:59:00+00:00",
+  "localDate": "2026-12-11",
+  "timeZone": "Europe/Dublin",
+  "payload": {
+    "ideaId": "00000000-0000-4000-8000-000000000042",
+    "passage": "An example passage.",
+    "intendedEffect": "Sharper image",
+    "sourceRunId": "00000000-0000-4000-8000-000000000001",
+    "sourceStepId": "00000000-0000-4000-8000-000000000002",
+    "targetSongId": "00000000-0000-4000-8000-000000000039",
+    "targetSongRevision": 1,
+    "section": "verse 2"
+  }
+}

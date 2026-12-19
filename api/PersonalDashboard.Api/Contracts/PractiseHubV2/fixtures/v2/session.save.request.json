@@ -1,0 +1,37 @@
+{
+  "operationId": "00000000-0000-4000-8000-000000000018",
+  "deviceId": "phone-1",
+  "protocolVersion": 2,
+  "grantVersion": 0,
+  "kind": "session.save",
+  "entityId": "00000000-0000-4000-8000-000000000016",
+  "expectedRevision": 0,
+  "occurredAtUtc": "2026-12-11T17:59:00+00:00",
+  "localDate": "2026-12-11",
+  "timeZone": "Europe/Dublin",
+  "payload": {
+    "source": "ghostie",
+    "primaryInstrument": "voice",
+    "tags": [
+      "voice",
+      "guitar"
+    ],
+    "segments": [
+      {
+        "segmentId": "00000000-0000-4000-8000-000000000017",
+        "deviceId": "phone-1",
+        "startUtc": "2026-12-11T16:00:00\u002B00:00",
+        "endUtc": "2026-12-11T17:00:00\u002B00:00",
+        "seconds": null,
+        "estimated": false,
+        "localDate": "2026-12-11",
+        "timeZone": "Europe/Dublin",
+        "sourceRef": null
+      }
+    ],
+    "editedTotalSeconds": null,
+    "estimated": false,
+    "originRefs": null,
+    "split": null
+  }
+}

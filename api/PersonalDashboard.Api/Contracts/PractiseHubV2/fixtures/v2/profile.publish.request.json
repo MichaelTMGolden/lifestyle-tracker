@@ -1,0 +1,22 @@
+{
+  "operationId": "00000000-0000-4000-8000-000000000050",
+  "deviceId": "phone-1",
+  "protocolVersion": 2,
+  "grantVersion": 0,
+  "kind": "profile.publish",
+  "entityId": "00000000-0000-4000-8000-000000000049",
+  "expectedRevision": 0,
+  "occurredAtUtc": "2026-12-11T17:59:00+00:00",
+  "localDate": "2026-12-11",
+  "timeZone": "Europe/Dublin",
+  "payload": {
+    "metricVersion": "1",
+    "counts": {
+      "sessions": 4
+    },
+    "achievementIds": [
+      "first-song"
+    ],
+    "sourcePointers": null
+  }
+}

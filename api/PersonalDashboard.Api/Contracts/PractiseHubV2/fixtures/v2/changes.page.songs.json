@@ -1,0 +1,27 @@
+{
+  "scope": "songs",
+  "items": [
+    {
+      "phase": "snapshot",
+      "entityKind": "song",
+      "entityId": "00000000-0000-4000-8000-000000000039",
+      "revision": 3,
+      "op": "upsert",
+      "data": {
+        "id": "00000000-0000-4000-8000-000000000039",
+        "revision": 3,
+        "title": "Example song",
+        "stage": "vault",
+        "archived": false,
+        "centralLine": "An example central line",
+        "currentLyricsText": "Example verse.",
+        "notes": null,
+        "dossierRevision": 0,
+        "dossier": null,
+        "updatedAt": "2026-12-11T18:00:00\u002B00:00"
+      }
+    }
+  ],
+  "nextCursor": "eyJPIjoiMGEwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxIiwiRCI6IjBkMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSIsIlMiOiJzb25ncyIsIkciOjAsIkgiOjM1LCJQIjoiY2hhbmdlcyIsIkEiOjM1fQ.NL0gggxn5tMjQIPDDPG6hiQuWPL3BY5K2fjrGHxo0zE",
+  "hasMore": false
+}

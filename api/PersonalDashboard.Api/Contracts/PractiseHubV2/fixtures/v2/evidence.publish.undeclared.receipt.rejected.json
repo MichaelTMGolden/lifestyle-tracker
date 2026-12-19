@@ -1,0 +1,14 @@
+{
+  "operationId": "00000000-0000-4000-8000-000000000052",
+  "entityId": "00000000-0000-4000-8000-000000000051",
+  "status": "rejected",
+  "changedIds": [],
+  "serverTime": "2026-12-11T18:00:00+00:00",
+  "errors": [
+    {
+      "field": "clipPath",
+      "rule": "not_allowed",
+      "message": "Only consented counts and pointers can be published."
+    }
+  ]
+}
