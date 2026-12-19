@@ -24,7 +24,8 @@ public record SongUpdateInput(
     bool? BandLocked = null,
     string? CentralLine = null,
     string? CurrentLyricsText = null,
-    string? Notes = null);
+    string? Notes = null,
+    int? Revision = null);
 
 /// <summary>
 /// 30-Song Vault + Strict 2-Slot Active Anvil + 6-Song Band Campaign endpoints
@@ -75,7 +76,7 @@ public static class SongAnvilEndpoints
         api.MapPut("/songs/{id:int}", async (int id, SongUpdateInput body, AppDbContext db) =>
         {
             var (song, error, conflict) = await UpdateAsync(db, id, body);
-            if (conflict) return Results.Conflict(new { message = error });
+            if (conflict) return Results.Conflict(new { message = error, refreshRequired = error == RefreshRequired });
             if (error is not null) return Results.BadRequest(new { message = error });
             if (song is null) return Results.NotFound();
             return Results.Ok(ToRow(song));
@@ -104,6 +105,12 @@ public static class SongAnvilEndpoints
             var song = await db.SongProjects.FindAsync(id);
             if (song is null) return Results.NotFound();
             db.SongProjects.Remove(song);
+            if (song.Uid is Guid uid)
+            {
+                // Shared copies learn the song is gone.
+                var (owner, _) = await PersonalDashboard.Api.PractiseHubV2.PracticeOwner.ResolveAsync(db);
+                PersonalDashboard.Api.PractiseHubV2.PracticeChangeFeed.Emit(db, owner, "songs", "song", uid, song.Revision + 1, null, DateTimeOffset.UtcNow, removed: true);
+            }
             await db.SaveChangesAsync();
             return Results.NoContent();
         });
@@ -158,8 +165,11 @@ public static class SongAnvilEndpoints
         song.DeterministicScore = analysis.OverallBaseScore;
         song.MetricsJson = JsonSerializer.Serialize(analysis);
 
+        song.Uid = Guid.NewGuid();
+        song.Revision = 1;
         db.SongProjects.Add(song);
         await db.SaveChangesAsync();
+        await RecordRevisionAsync(db, song, now);
         return (song, null, false);
     }
 
@@ -167,6 +177,12 @@ public static class SongAnvilEndpoints
     {
         var song = await db.SongProjects.FindAsync(id);
         if (song is null) return (null, null, false);
+        // Shared songs use expected-revision edits: a stale editor, or an older one that sends no
+        // revision for a song Practise Hub has edited, reloads instead of overwriting.
+        if (body.Revision is int expected && expected != song.Revision) return (null, RefreshRequired, true);
+        if (body.Revision is null && song.Uid is Guid shared
+            && await db.PracticeSongRevisions.AnyAsync(r => r.SongUid == shared && r.Origin == "v2"))
+            return (null, RefreshRequired, true);
 
         var nextStage = body.Stage is not null
             ? NormalizeStage(body.Stage, body.InAnvil ?? song.InAnvil, body.InCampaign ?? song.InCampaign)
@@ -215,8 +231,20 @@ public static class SongAnvilEndpoints
         song.DeterministicScore = analysis.OverallBaseScore;
         song.MetricsJson = JsonSerializer.Serialize(analysis);
 
+        song.Uid ??= Guid.NewGuid();
+        song.Revision = Math.Max(1, song.Revision) + 1;
         await db.SaveChangesAsync();
+        await RecordRevisionAsync(db, song, song.UpdatedAt);
         return (song, null, false);
+    }
+
+    public const string RefreshRequired = "This song changed in Practise Hub. Reload it before editing.";
+
+    static async Task RecordRevisionAsync(AppDbContext db, SongProject song, DateTimeOffset now)
+    {
+        var (owner, _) = await PersonalDashboard.Api.PractiseHubV2.PracticeOwner.ResolveAsync(db);
+        PersonalDashboard.Api.PractiseHubV2.PracticeCommands.RecordSong(db, owner, song, "anvil", null, now);
+        await db.SaveChangesAsync();
     }
 
     private static string NormalizeStage(string? raw, bool inAnvil, bool inCampaign)
@@ -234,6 +262,8 @@ public static class SongAnvilEndpoints
         return new
         {
             s.Id,
+            uid = s.Uid,
+            s.Revision,
             s.Title,
             s.Stage,
             s.InAnvil,

@@ -40,6 +40,8 @@ public record PractiseIngestResult(int Created, int Updated, int MinutesAdded, i
 public static class PractiseHubEndpoints
 {
     public const string IngestPath = "/api/ingest/practise-hub";
+    /// <summary>Rejection reason for an older client writing a record that v2 now owns.</summary>
+    public const string RefreshRequired = "refresh_required: this session is managed by Practise Hub v2; update the app";
     internal const string IngestKeySecret = "practisehub.ingest";
     const string HabitsKey = "practisehub.habits";
     const string SourceName = "Practise Hub";
@@ -200,6 +202,13 @@ public static class PractiseHubEndpoints
         foreach (var s in sessions)
         {
             if (Validate(s) is string problem) { rejected.Add(new(s.ExternalId, problem)); continue; }
+            // A session that Practise Hub v2 now owns is never overwritten by an older client's upload.
+            var v2Ref = $"\"practisehub:{s.ExternalId}\"";
+            if (await db.PracticeSessionRecords.AnyAsync(x => x.OriginRefsJson.Contains(v2Ref)))
+            {
+                rejected.Add(new(s.ExternalId, RefreshRequired));
+                continue;
+            }
             var instrument = s.Instrument!.Trim().ToLowerInvariant();
             var recordedAt = s.RecordedAt!.Value;
             var row = await db.PractiseSessions.FirstOrDefaultAsync(x => x.ExternalId == s.ExternalId);

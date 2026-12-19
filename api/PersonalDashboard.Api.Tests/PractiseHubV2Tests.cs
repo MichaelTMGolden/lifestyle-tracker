@@ -542,3 +542,53 @@ public class PractiseHubV2Tests
         Assert.Null((await w.Db.PracticeCommitments.SingleAsync()).Channel); // no channel unless agreed
     }
 }
+
+public class PractiseHubV2LegacyTests
+{
+    static readonly DateTimeOffset Now = new(2026, 12, 11, 18, 0, 0, TimeSpan.Zero);
+
+    static AppDbContext Database() => new(new DbContextOptionsBuilder<AppDbContext>()
+        .UseInMemoryDatabase(Guid.NewGuid().ToString())
+        .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options);
+
+    [Fact]
+    public async Task An_older_uploader_gets_refresh_required_for_a_session_v2_owns()
+    {
+        var db = Database();
+        db.Habits.Add(new Habit { Name = "Singing", TracksTime = true });
+        await db.SaveChangesAsync();
+        var owner = await PracticeOwner.OwnerAccessAsync(db);
+        var env = new CommandEnvelope(Guid.NewGuid(), "desk-1", 2, 0, "session.save", Guid.NewGuid(), 0, Now, "2026-12-11", "UTC",
+            JsonSerializer.SerializeToElement(new SessionSavePayload("hub", "voice", null, null, 1200, false, ["practisehub:legacy-1"]), JsonSerializerOptions.Web));
+        Assert.Equal(200, (await PracticeCommands.ExecuteAsync(db, owner, env, Now)).HttpStatus);
+
+        var legacy = new PractiseSessionInput("legacy-1", "voice", "pitch", "voice:pitch", "session", "Pitch", null, null, null, null, null, null, 45,
+            new DateOnly(2026, 12, 11), Now);
+        var r = await PractiseHubEndpoints.IngestAsync(db, [legacy], new DateOnly(2026, 12, 11), Now);
+        Assert.Equal(PractiseHubEndpoints.RefreshRequired, r.Rejected.Single().Reason);
+        Assert.Equal(20, (await db.HabitLogs.SingleAsync()).Minutes);
+    }
+
+    [Fact]
+    public async Task Song_Anvil_edits_check_the_shared_revision()
+    {
+        var db = Database();
+        var (song, _, _) = await SongAnvilEndpoints.CreateAsync(db, new SongCreateInput("Harbour"));
+        Assert.Equal(1, song!.Revision);
+        Assert.NotNull(song.Uid);
+        var ok = await SongAnvilEndpoints.UpdateAsync(db, song.Id, new SongUpdateInput(Notes: "n", Revision: 1));
+        Assert.Equal(2, ok.Song!.Revision);
+        var stale = await SongAnvilEndpoints.UpdateAsync(db, song.Id, new SongUpdateInput(Notes: "old", Revision: 1));
+        Assert.Equal((true, SongAnvilEndpoints.RefreshRequired), (stale.Conflict, stale.Error));
+
+        // Once Practise Hub has edited it, an editor that sends no revision must reload.
+        var owner = await PracticeOwner.OwnerAccessAsync(db);
+        var env = new CommandEnvelope(Guid.NewGuid(), "desk-1", 2, 0, "song.save", song.Uid!.Value, 2, Now, "2026-12-11", "UTC",
+            JsonSerializer.SerializeToElement(new SongSavePayload(new(null, "line", null, null, null), null, null), JsonSerializerOptions.Web));
+        Assert.Equal(200, (await PracticeCommands.ExecuteAsync(db, owner, env, Now)).HttpStatus);
+        var blind = await SongAnvilEndpoints.UpdateAsync(db, song.Id, new SongUpdateInput(Notes: "blind"));
+        Assert.True(blind.Conflict);
+        Assert.Equal("n", (await db.SongProjects.AsNoTracking().SingleAsync()).Notes);
+        Assert.Equal(3, await db.PracticeSongRevisions.CountAsync());
+    }
+}
