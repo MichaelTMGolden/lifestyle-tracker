@@ -1,0 +1,9 @@
+.gw-entry { display: flex; align-items: center; gap: 0.75rem; min-height: 3.5rem; padding: 0.625rem 0.875rem; margin: 0 0 1rem;
+  background: #100710; color: #FFF4E7; border: 1px solid rgba(197, 151, 247, 0.45); border-radius: 14px; text-decoration: none; }
+.gw-entry:hover { border-color: #C597F7; }
+.gw-entry:focus-visible { outline: 3px solid #C597F7; outline-offset: 2px; }
+.gw-entry__mark { width: 36px; height: 36px; flex: none; pointer-events: none; }
+.gw-entry__text { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.25; }
+.gw-entry__name { font-weight: 700; }
+.gw-entry__sub { font-size: 0.875rem; color: #D7C9D3; }
+.gw-entry__chev { color: #C597F7; flex: none; }

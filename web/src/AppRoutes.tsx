@@ -16,6 +16,7 @@ const pages = {
   connect: () => import('./pages/ConnectionsPage'),
   settings: () => import('./pages/SettingsPage'),
   health: () => import('./pages/HealthPage'),
+  ghostieWriting: () => import('./pages/ghostie/GhostieWritingPage'),
 }
 const TodayPage = lazy(pages.today)
 const BriefPage = lazy(pages.brief)
@@ -30,6 +31,7 @@ const FocusPage = lazy(pages.focus)
 const ConnectionsPage = lazy(pages.connect)
 const SettingsPage = lazy(pages.settings)
 const HealthPage = lazy(pages.health)
+const GhostieWritingPage = lazy(pages.ghostieWriting)
 
 // Once the app is idle, load every page's code: switching tabs is instant and
 // the service worker caches them, so pages not yet visited still open offline.
@@ -62,6 +64,8 @@ function LegacyRedirect({ pathname }: { pathname: string }) {
 
 export default function AppRoutes() {
   return <Routes>
+    {/* Full-screen phone flow with its own header; the Writing skin stays inside it. */}
+    <Route path="/ghostie/writing" element={<Suspense fallback={loading}><GhostieWritingPage /></Suspense>} />
     <Route element={<Layout />}>
       <Route path="/" element={<Suspense fallback={loading}><TodayPage /></Suspense>} />
       <Route path="/day" element={<LegacyRedirect pathname="/" />} />

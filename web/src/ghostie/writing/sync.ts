@@ -308,6 +308,15 @@ export class WritingSync {
     return next
   }
 
+  /** The notebook page or note reference on the receipt. Kept on this phone only. */
+  async setPlace(key: string, place: string): Promise<LocalCompletion> {
+    const local = await this.db.get<LocalCompletion>('local', key)
+    if (!local) throw new Error('Nothing to change.')
+    const next = { ...local, place: place.trim() || null }
+    await this.commit([{ store: 'local', key, value: next }])
+    return next
+  }
+
   /** Undo the completion. Unsent: drop it (never replay). Possibly sent: send step.undo after its receipt. */
   async undo(key: string): Promise<'dropped' | 'queued'> {
     const local = await this.db.get<LocalCompletion>('local', key)

@@ -6,6 +6,7 @@ import { api, type PractiseInstrument, type PractiseProgress as Progress, type P
 import { fmtHours, LOCALE } from '../../lib'
 import { Bars, Progress as Bar, Spark, Stat } from '../../ui'
 import './practise.css'
+import { WritingEntry } from '../../ghostie/writing/WritingEntry'
 
 const AREA_LABELS: Record<string, string> = {
   pitch_ear: 'Pitch & ear', breath_efficiency: 'Breath & support', range_register: 'Range', distortion_extreme: 'Grit & extreme vocals',
@@ -34,7 +35,10 @@ export function PractiseProgressSection({ habitId }: { habitId: number }) {
   const status = useQuery({ queryKey: ['practise-hub-status'], queryFn: api.practiseHubStatus })
   const habits = status.data?.habits
   const instruments = (['voice', 'guitar'] as const).filter(i => habits?.[i] === habitId)
-  return <>{instruments.map(i => <InstrumentProgress key={i} instrument={i} />)}</>
+  return <>
+    {habits?.writing === habitId && <WritingEntry />}
+    {instruments.map(i => <InstrumentProgress key={i} instrument={i} />)}
+  </>
 }
 
 function InstrumentProgress({ instrument }: { instrument: PractiseInstrument }) {

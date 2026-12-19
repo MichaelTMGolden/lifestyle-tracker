@@ -1,0 +1,196 @@
+/* Ghostie Writing: the phone skin, confined to .gw. Fonts are bundled locally
+   (no network), hashed into /assets so the service worker keeps them offline. */
+@font-face { font-family: 'GW Bodoni Moda'; font-style: normal; font-weight: 700; font-display: swap;
+  src: url('../../ghostie/writing/fonts/bodoni-moda-latin-700-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'GW Bodoni Moda'; font-style: normal; font-weight: 700; font-display: swap;
+  src: url('../../ghostie/writing/fonts/bodoni-moda-latin-ext-700-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: 'GW Inter'; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url('../../ghostie/writing/fonts/inter-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'GW Inter'; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url('../../ghostie/writing/fonts/inter-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+
+.gw {
+  --gw-surface: #100710;
+  --gw-header: #0D070F;
+  --gw-ivory: #FFF4E7;
+  --gw-muted: #D7C9D3;
+  --gw-lilac: #C597F7;
+  --gw-on-lilac: #14091C;
+  --gw-gold: #F3C96F;
+  --gw-line: rgba(215, 201, 211, 0.22);
+  --gw-inset: clamp(1rem, 5.5vw, 1.5rem);
+  min-height: 100dvh;
+  background: var(--gw-surface);
+  color: var(--gw-ivory);
+  font-family: 'GW Inter', system-ui, sans-serif;
+  font-size: 1.125rem;
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+.gw *, .gw *::before, .gw *::after { box-sizing: border-box; }
+.gw :focus-visible { outline: 3px solid var(--gw-lilac); outline-offset: 2px; border-radius: 6px; }
+
+.gw-header {
+  position: sticky; top: 0; z-index: 2;
+  display: flex; align-items: center; gap: 0.5rem;
+  min-height: calc(3.5rem + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) calc(var(--gw-inset) - 0.75rem + env(safe-area-inset-right)) 0 calc(var(--gw-inset) - 0.75rem + env(safe-area-inset-left));
+  background: var(--gw-header);
+  border-bottom: 1px solid var(--gw-line);
+}
+.gw-icon-btn {
+  display: inline-grid; place-items: center; width: 3rem; height: 3rem; flex: none;
+  background: none; border: 0; color: var(--gw-ivory); cursor: pointer; border-radius: 999px;
+}
+.gw-icon-spacer { width: 3rem; flex: none; }
+.gw-brand { flex: 1; display: flex; align-items: center; justify-content: center; gap: 0.625rem; min-width: 0; }
+.gw-mark { width: 36px; height: 36px; flex: none; pointer-events: none; user-select: none; }
+.gw-brand-text { display: flex; flex-direction: column; line-height: 1.1; }
+.gw-brand-name { font-family: 'GW Bodoni Moda', Georgia, serif; font-weight: 700; font-size: 1.125rem; }
+.gw-brand-sub { font-size: 0.8125rem; color: var(--gw-muted); letter-spacing: 0.04em; }
+
+.gw-menu-wrap { position: relative; }
+.gw-menu {
+  position: absolute; right: 0; top: calc(100% + 0.25rem); z-index: 3;
+  width: min(18rem, calc(100vw - 2rem)); padding: 0.5rem;
+  background: #1B0F1E; border: 1px solid var(--gw-line); border-radius: 14px;
+  display: flex; flex-direction: column; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+.gw-menu > button { min-height: 3rem; text-align: left; padding: 0 0.75rem; background: none; border: 0; color: var(--gw-ivory); font: inherit; font-size: 1rem; border-radius: 10px; cursor: pointer; }
+.gw-menu > button:hover { background: rgba(197, 151, 247, 0.12); }
+
+.gw-main { padding-bottom: calc(2rem + env(safe-area-inset-bottom)); }
+
+.gw-banner { margin: 0; padding: 0.75rem var(--gw-inset); font-size: 0.9375rem; color: var(--gw-muted); background: #170C19; border-bottom: 1px solid var(--gw-line); display: flex; gap: 0.75rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.gw-banner--warn { color: var(--gw-gold); }
+.gw-banner--error { color: #FFB4A8; }
+
+/* Scene: full width under the header, 390x195 at 390px, the moth kept in frame.
+   Art never takes pointer events. */
+.gw-scene {
+  display: block; width: 100%;
+  height: min(50vw, 24svh, 300px);
+  object-fit: cover; object-position: 61% 36%;
+  pointer-events: none; user-select: none;
+}
+
+.gw-body { padding: 1.25rem calc(var(--gw-inset) + env(safe-area-inset-right)) 0 calc(var(--gw-inset) + env(safe-area-inset-left)); display: flex; flex-direction: column; gap: 0.75rem; max-width: 40rem; margin: 0 auto; }
+.gw-eyebrow { margin: 0; display: flex; gap: 0.5rem; flex-wrap: wrap; font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gw-muted); }
+.gw-eyebrow-sep { color: var(--gw-lilac); }
+.gw-title { margin: 0; font-family: 'GW Bodoni Moda', Georgia, serif; font-weight: 700; font-size: clamp(2rem, 10.5vw, 2.75rem); line-height: 1.08; overflow-wrap: anywhere; }
+.gw-h2 { margin: 1rem 0 0; font-size: 0.8125rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gw-muted); }
+.gw-prompt, .gw-copy { margin: 0; font-size: 1.125rem; color: var(--gw-ivory); }
+.gw-note { padding: 2rem var(--gw-inset); color: var(--gw-muted); }
+.gw-hint { margin: 0; font-size: 0.875rem; color: var(--gw-muted); }
+.gw-error { margin: 0; color: #FFB4A8; }
+.gw-gold { color: var(--gw-gold); }
+.gw-live { margin: 0; min-height: 1.25rem; font-size: 0.875rem; color: var(--gw-muted); }
+.gw-optional { font-weight: 400; color: var(--gw-muted); font-size: 0.875rem; }
+
+.gw-text-btn, .gw-link-btn {
+  display: inline-flex; align-items: center; gap: 0.5rem; align-self: flex-start;
+  min-height: 3rem; padding: 0 0.25rem; background: none; border: 0;
+  color: var(--gw-lilac); font: inherit; font-size: 1rem; font-weight: 600; cursor: pointer; text-decoration: none;
+}
+.gw-link-btn { min-height: 2.75rem; }
+.gw-center { align-self: center; }
+.gw-small { font-size: 0.875rem; min-height: 2.75rem; }
+.gw-rule { width: 100%; border: 0; border-top: 1px solid var(--gw-line); margin: 0.25rem 0; }
+
+.gw-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: 0.75rem; }
+.gw-mode {
+  min-height: 3.25rem; display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+  border: 1.5px solid rgba(197, 151, 247, 0.55); background: transparent; color: var(--gw-ivory);
+  border-radius: 14px; font: inherit; font-size: 1.0625rem; font-weight: 600; cursor: pointer;
+}
+.gw-mode.is-on { border-color: var(--gw-lilac); background: rgba(197, 151, 247, 0.14); color: var(--gw-ivory); }
+.gw-mode.is-on svg { color: var(--gw-lilac); }
+
+.gw-primary {
+  min-height: 3.5rem; width: 100%; margin-top: 0.5rem;
+  background: var(--gw-lilac); color: var(--gw-on-lilac); border: 0; border-radius: 16px;
+  font: inherit; font-size: 1.125rem; font-weight: 700; cursor: pointer;
+}
+.gw-primary:disabled { opacity: 0.6; cursor: default; }
+.gw-secondary { min-height: 3rem; padding: 0 1rem; background: transparent; color: var(--gw-ivory); border: 1.5px solid rgba(197, 151, 247, 0.55); border-radius: 12px; font: inherit; font-size: 1rem; font-weight: 600; cursor: pointer; }
+.gw-row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; }
+
+.gw-privacy { margin: 0.5rem 0 0; display: flex; align-items: center; justify-content: center; gap: 0.5rem; font-size: 0.9375rem; color: var(--gw-muted); }
+
+.gw-field { display: flex; flex-direction: column; gap: 0.375rem; }
+.gw-field label { font-size: 0.9375rem; font-weight: 600; }
+.gw-field input, .gw-field textarea, .gw-inline-input {
+  min-height: 3rem; padding: 0.625rem 0.75rem; width: 100%;
+  background: #1A0E1C; color: var(--gw-ivory); border: 1px solid var(--gw-line); border-radius: 12px;
+  font: inherit; font-size: 1rem;
+}
+.gw-check { display: flex; gap: 0.75rem; align-items: flex-start; min-height: 3rem; padding: 0.625rem 0.75rem; font-size: 0.9375rem; cursor: pointer; }
+.gw-check input { width: 1.25rem; height: 1.25rem; margin-top: 0.125rem; accent-color: var(--gw-lilac); flex: none; }
+
+.gw-failed { border: 1px solid #FFB4A8; border-radius: 14px; padding: 0.875rem 1rem; display: flex; flex-direction: column; gap: 0.5rem; }
+.gw-failed p { margin: 0; }
+.gw-failed-title { font-weight: 700; color: #FFB4A8; }
+
+/* Receipt */
+.gw-quill { position: relative; width: 94px; height: 94px; margin: 1.5rem auto 0; pointer-events: none; user-select: none; }
+.gw-quill img { display: block; width: 94px; height: 94px; }
+.gw-quill-check { position: absolute; right: -4px; bottom: 2px; }
+.gw-receipt .gw-body { align-items: stretch; }
+.gw-receipt .gw-eyebrow, .gw-receipt .gw-title { text-align: center; justify-content: center; }
+.gw-status { display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.875rem 1rem; border: 1px solid var(--gw-line); border-radius: 14px; }
+.gw-status svg { flex: none; color: var(--gw-muted); margin-top: 0.125rem; }
+.gw-status-local { display: block; font-weight: 600; }
+.gw-status-remote { display: block; font-size: 0.9375rem; color: var(--gw-muted); }
+.gw-status--pending .gw-status-remote { color: var(--gw-gold); }
+.gw-status--warn .gw-status-remote { color: var(--gw-gold); }
+.gw-status--ok .gw-status-remote { color: var(--gw-lilac); }
+
+.gw-rows { margin: 0; display: flex; flex-direction: column; }
+.gw-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.25rem 1rem; min-height: 3.25rem; padding: 0.375rem 0; border-bottom: 1px solid var(--gw-line); }
+.gw-row dt { color: var(--gw-muted); font-size: 1rem; }
+.gw-row dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.25rem 0.5rem; font-weight: 600; text-align: right; flex: 1 1 10rem; }
+.gw-inline-input { max-width: 14rem; text-align: right; }
+.gw-time-edit { display: inline-flex; align-items: center; gap: 0.5rem; }
+.gw-time { width: 6rem; }
+.gw-unit { color: var(--gw-muted); font-weight: 400; }
+.gw-edit { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 3rem; padding: 0 0.25rem; background: none; border: 0; color: var(--gw-ivory); font: inherit; font-weight: 600; cursor: pointer; }
+.gw-edit svg { color: var(--gw-lilac); }
+.gw-row dd .gw-hint { flex-basis: 100%; text-align: right; font-weight: 400; }
+.gw-row dd .gw-hint:empty { display: none; }
+
+.gw-next { display: flex; flex-direction: column; gap: 0.25rem; margin-top: 0.5rem; }
+.gw-next-btn { min-height: 3rem; text-align: left; padding: 0; background: none; border: 0; color: var(--gw-ivory); font-family: 'GW Bodoni Moda', Georgia, serif; font-weight: 700; font-size: 1.375rem; cursor: pointer; }
+
+.gw-panel { border: 1px solid var(--gw-line); border-radius: 14px; padding: 0.875rem 1rem; display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.9375rem; }
+.gw-panel p, .gw-panel ul { margin: 0; }
+.gw-panel--warn { border-color: rgba(243, 201, 111, 0.6); }
+.gw-panel-title { font-weight: 700; color: var(--gw-gold); }
+.gw-compare { margin: 0; display: grid; gap: 0.375rem; }
+.gw-compare dt { color: var(--gw-muted); font-size: 0.8125rem; }
+.gw-compare dd { margin: 0; }
+
+/* Home, programmes, captures */
+.gw-empty { align-items: center; text-align: center; padding-top: 2rem; }
+.gw-sigil { width: 128px; height: 128px; pointer-events: none; user-select: none; }
+.gw-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+.gw-run { width: 100%; min-height: 4rem; display: flex; flex-direction: column; gap: 0.25rem; padding: 0.875rem 1rem; text-align: left; background: #170C19; color: var(--gw-ivory); border: 1px solid var(--gw-line); border-radius: 14px; font: inherit; cursor: pointer; }
+.gw-run:disabled { cursor: default; opacity: 0.8; }
+.gw-run-title { font-family: 'GW Bodoni Moda', Georgia, serif; font-weight: 700; font-size: 1.25rem; }
+.gw-run-meta { font-size: 0.9375rem; color: var(--gw-muted); }
+.gw-progress { display: block; height: 4px; border-radius: 4px; background: var(--gw-line); overflow: hidden; margin-top: 0.25rem; }
+.gw-progress span { display: block; height: 100%; background: var(--gw-lilac); }
+.gw-recent li { font-size: 0.9375rem; color: var(--gw-muted); }
+.gw-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.gw-steps li { display: grid; grid-template-columns: 4.5rem 1fr auto; gap: 0.75rem; padding: 0.625rem 0; border-bottom: 1px solid var(--gw-line); font-size: 1rem; }
+.gw-step-day, .gw-step-min { color: var(--gw-muted); font-size: 0.9375rem; }
+.gw-capture { padding: 0.75rem 1rem; border: 1px solid var(--gw-line); border-radius: 14px; display: flex; flex-direction: column; gap: 0.25rem; }
+.gw-capture-kind { margin: 0; font-size: 0.75rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gw-muted); }
+.gw-capture-text { margin: 0; color: var(--gw-ivory); overflow-wrap: anywhere; }
+
+@media (min-width: 30rem) { .gw-steps li { grid-template-columns: 5.5rem 1fr auto; } }
+@media (prefers-reduced-motion: no-preference) { .gw-primary, .gw-mode, .gw-secondary { transition: background-color 0.15s, border-color 0.15s; } }

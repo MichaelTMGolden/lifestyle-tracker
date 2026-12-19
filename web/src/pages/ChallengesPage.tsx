@@ -17,6 +17,7 @@ import { ChainCard, type DayState } from './challenges/ChainCard'
 import { dayName } from '../challengeChain'
 import '../components/Challenges.css'
 import './challenges/challenges.css'
+import { WritingEntry } from '../ghostie/writing/WritingEntry'
 
 // Celebrate a challenge's finish only once, not on every load.
 const CELEB_KEY = 'pd:challenges-celebrated'
@@ -85,6 +86,7 @@ export default function ChallengesPage() {
       </div>
       <Button size="sm" variant="quiet" icon="plus" onClick={() => setAdding(true)}>New challenge</Button>
     </header>
+    <WritingEntry />
 
     {challenges.error && <p className="ch-error" role="alert">Couldn't load challenges ({message(challenges.error)}). <Button size="sm" variant="quiet" onClick={() => void challenges.refetch()}>Retry</Button></p>}
     {challenges.isPending && <div className="ch-grid"><Skeleton height={220} radius={18} /><Skeleton height={220} radius={18} /></div>}

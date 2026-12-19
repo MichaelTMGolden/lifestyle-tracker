@@ -18,7 +18,9 @@ import './DashboardChat.css'
 
 type Preview = { kind: string; token: string; title: string; details: string[]; confirmLabel: string }
 type ReplyExtras = { action?: Preview; suggestedPromise?: string; personalInbox?: PersonalInbox; reviewReady?: boolean }
-type Message = ReplyExtras & { role: 'user' | 'assistant'; content: string; outcome?: string; requestId?: string }
+type Message = ReplyExtras & { role: 'user' | 'assistant'; content: string; outcome?: string; requestId?: string; writing?: boolean }
+// Writing challenge replies link straight to the current exercise in Ghostie Writing.
+const WRITING_STEP = 'propose_complete_challenge_step'
 function historyText(message: Message) {
   // Keep the private analysis out of subsequent model requests.
   if (message.reviewReady) return 'The chat review is available in Chat audit.'
@@ -180,7 +182,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
       if (appliedKind) reflectChange(appliedKind)
       else if (goalHabitId) void goalDetail.refetch()
       setHistory(previous => [...previous.map(m => m.action && !m.outcome ? { ...m, outcome: 'Superseded.' } : m),
-        message, { role: 'assistant', requestId, content: reply, action, suggestedPromise, personalInbox, reviewReady }])
+        message, { role: 'assistant', requestId, content: reply, action, suggestedPromise, personalInbox, reviewReady, writing: appliedKind === WRITING_STEP || action?.kind === WRITING_STEP }])
       setDraft('')
     } catch (e) {
       if (!request.signal.aborted) setError(e instanceof Error ? e.message : 'Please try again.')
@@ -256,6 +258,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
       </div>}
       {history.map((message, index) => <div key={index} ref={index === history.length - 1 ? latest : undefined}>
         <ChatMessage message={message} sources={detail.data?.sources} onClose={onClose} />
+        {message.writing && <Link className="assistant-writing-link" to="/ghostie/writing?open=card" onClick={onClose}>Open in Ghostie Writing</Link>}
         {message.personalInbox && !message.action && <InboxResults inbox={message.personalInbox} onClose={onClose} />}
         {oweItemKey && detail.isSuccess && message.suggestedPromise &&
           <SuggestedPromise item={detail.data} title={message.suggestedPromise} />}

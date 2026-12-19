@@ -8,7 +8,8 @@
 //    found code missing). No saved shell yet: the network.
 //  - /assets/*: hashed by the build, so cache first. The saved build's files
 //    and the previous build's are kept; older ones are dropped.
-//  - Icons, manifest, fonts: stale-while-revalidate.
+//  - Icons, manifest, fonts and the Ghostie artwork (/art/): stale-while-revalidate.
+//    Ghostie Writing asks for its artwork up front so the prompt opens offline.
 const SHELL = 'pd-shell-v1'
 const ASSETS = 'pd-assets-v1'
 const STATIC = 'pd-static-v1'
@@ -92,7 +93,15 @@ self.addEventListener('install', event => {
 // included), since those were fetched before this worker could see them.
 self.addEventListener('message', event => {
   if (event.data?.type === 'cache-assets' && Array.isArray(event.data.urls)) event.waitUntil(cacheSome(event.data.urls))
+  if (event.data?.type === 'cache-art' && Array.isArray(event.data.urls)) event.waitUntil(cacheArt(event.data.urls))
 })
+
+/** Best effort: only same-origin files under /art/, never API bodies. */
+async function cacheArt(urls) {
+  const cache = await caches.open(STATIC)
+  const art = urls.map(u => new URL(u, self.location.origin)).filter(u => u.origin === self.location.origin && u.pathname.startsWith('/art/'))
+  await Promise.all(art.map(u => cache.match(u.pathname).then(hit => hit ?? cache.add(u.pathname)).catch(() => { /* next visit */ })))
+}
 
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys()
@@ -133,7 +142,7 @@ self.addEventListener('fetch', event => {
   }
 
 
-  const cacheable = sameOrigin ? /\.(png|svg|webmanifest|ico)$/.test(url.pathname)
+  const cacheable = sameOrigin ? (/\.(png|svg|webmanifest|ico)$/.test(url.pathname) || (url.pathname.startsWith('/art/') && url.pathname.endsWith('.webp')))
     : url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com'
   if (cacheable) {
     event.respondWith(caches.open(STATIC).then(async cache => {

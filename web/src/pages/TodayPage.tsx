@@ -27,6 +27,7 @@ import { habitStyle } from '../habitColor'
 import { useChallenges, useChallengeCache, isRunning as isRunningChallenge } from '../challengesData'
 import { CheckIn } from './today/CheckIn'
 import { TodayChains } from './today/TodayChains'
+import { WritingEntry } from '../ghostie/writing/WritingEntry'
 import { AdaptiveFocus, AdaptiveList, PlanCalendar } from './today/AdaptivePlan'
 import { useDayPlan } from './today/useDayPlan'
 import { dublinDay } from './work/briefDates'
@@ -231,6 +232,7 @@ export default function TodayPage() {
     </div>
 
     <Alerts alerts={alerts} onDismiss={id => quick(() => writes.dismissAlert(id))} />
+    <WritingEntry />
     <TodayChains chains={runningChains} today={day} />
     {!forcedCheckIn && checkIn}
     <CarryForwardPanel items={pending} busy={busy} onAction={onAction} />
