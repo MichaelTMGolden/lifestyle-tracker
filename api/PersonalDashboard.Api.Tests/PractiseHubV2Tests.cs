@@ -592,3 +592,33 @@ public class PractiseHubV2LegacyTests
         Assert.Equal(3, await db.PracticeSongRevisions.CountAsync());
     }
 }
+
+public class MusicPracticeGoalTests
+{
+    [Fact]
+    public async Task A_setup_goal_reports_minutes_but_never_completes_or_paces_and_the_week_is_seven_dates()
+    {
+        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options);
+        var voice = new Habit { Name = "Singing", TracksTime = true };
+        var guitar = new Habit { Name = "Guitar", TracksTime = true };
+        db.Habits.AddRange(voice, guitar);
+        await db.SaveChangesAsync();
+        var today = new DateOnly(2026, 12, 11);
+        db.HabitLogs.AddRange(new HabitLog { HabitId = voice.Id, Date = today, Minutes = 30, Completed = true },
+            new HabitLog { HabitId = guitar.Id, Date = today.AddDays(-6), Minutes = 20, Completed = true },
+            new HabitLog { HabitId = guitar.Id, Date = today.AddDays(-7), Minutes = 50, Completed = true });
+        db.Goals.Add(new Goal { Name = "Music practice hours", SetupPending = true, CountAllTime = true,
+            Sources = [new GoalSource { HabitId = voice.Id }, new GoalSource { HabitId = guitar.Id }] });
+        await db.SaveChangesAsync();
+
+        var g = (await PersonalDashboard.Api.Goals.GoalPacingService.ComputeAsync(db, today)).Single();
+        Assert.Equal(("setup", true), (g.State, g.SetupPending));
+        Assert.Null(g.CompletedOn);
+        Assert.Null(g.ProjectedDate);
+        Assert.Null(g.PaceStatus);
+        Assert.Equal(100, g.AccumulatedMinutes);
+        Assert.Equal(50, g.WeeklyMinutes); // today and the six dates before it
+        Assert.Null((await db.Goals.SingleAsync()).CompletedOn);
+    }
+}

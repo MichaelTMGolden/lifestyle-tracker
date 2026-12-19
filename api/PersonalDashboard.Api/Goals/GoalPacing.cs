@@ -19,7 +19,7 @@ public record GoalPacing(
     double? RequiredDailyRateMinutes, string? PaceStatus, double? PaceDeltaMinutesPerDay,
     double? ExpectedFraction, int? ProjectedVsTargetDays, int? PaceGapDays,
     string State, DateOnly? CompletedOn, bool Archived, bool CountAllTime,
-    List<GoalSourceDto> Sources);
+    List<GoalSourceDto> Sources, bool SetupPending = false);
 
 public static class GoalPacingService
 {
@@ -31,7 +31,8 @@ public static class GoalPacingService
     public static async Task<List<GoalPacing>> ComputeAsync(AppDbContext db, DateOnly today)
     {
         var since28 = today.AddDays(-28);
-        var weekAgo = today.AddDays(-7);
+        // Seven local dates including today.
+        var weekAgo = today.AddDays(-6);
 
         var goals = await db.Goals
             .Include(g => g.Sources).ThenInclude(s => s.Habit)
@@ -95,7 +96,8 @@ public static class GoalPacingService
             double? requiredDaily = null, paceDelta = null, expectedFraction = null;
             string? paceStatus = null;
             int? projectedVsTarget = null, paceGapDays = null;
-            if (g.TargetDate is DateOnly target)
+            if (g.SetupPending) projectedDate = null;
+            if (g.TargetDate is DateOnly target && !g.SetupPending)
             {
                 var daysUntil = Math.Max(1, target.DayNumber - today.DayNumber);
                 requiredDaily = remaining / (double)daysUntil;
@@ -114,10 +116,12 @@ public static class GoalPacingService
 
             // Stamp the completion date the first time the target is reached, so the
             // achievement (and how long it took) is preserved even as feeders keep logging.
-            if (remaining == 0 && g.CompletedOn is null) { g.CompletedOn = today; newlyCompleted = true; }
+            if (g.SetupPending) { /* no target yet: never complete, never pace */ }
+            else if (remaining == 0 && g.CompletedOn is null) { g.CompletedOn = today; newlyCompleted = true; }
             else if (remaining > 0 && g.CompletedOn is not null && !g.Archived) { g.CompletedOn = null; newlyCompleted = true; }
 
-            var state = g.CompletedOn is not null ? "complete"
+            var state = g.SetupPending ? "setup"
+                : g.CompletedOn is not null ? "complete"
                 : g.TargetDate is DateOnly t && t < today ? "overdue"
                 : dailyRate == 0 ? "stalled"
                 : "active";
@@ -130,7 +134,7 @@ public static class GoalPacingService
                 requiredDaily is double rd ? Math.Round(rd, 2) : null, paceStatus,
                 paceDelta is double pdm ? Math.Round(pdm, 2) : null,
                 expectedFraction is double ef ? Math.Round(ef, 4) : null, projectedVsTarget, paceGapDays,
-                state, g.CompletedOn, g.Archived, g.CountAllTime, sources));
+                state, g.CompletedOn, g.Archived, g.CountAllTime, sources, g.SetupPending));
         }
         if (newlyCompleted) await db.SaveChangesAsync();
         return result;

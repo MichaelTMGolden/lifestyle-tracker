@@ -16,7 +16,8 @@ using PersonalDashboard.Api.Schedule;
 
 namespace PersonalDashboard.Api.Endpoints;
 
-public record GoalInput(string Name, int TargetHours, string? ColorHex, DateOnly? StartDate, List<int>? SourceHabitIds, DateOnly? TargetDate = null, bool CountAllTime = false);
+public record GoalInput(string Name, int TargetHours, string? ColorHex, DateOnly? StartDate, List<int>? SourceHabitIds, DateOnly? TargetDate = null, bool CountAllTime = false,
+    bool SetupPending = false);
 
 // Hour goals fed by habits.
 public static partial class ApiEndpoints
@@ -29,13 +30,17 @@ public static partial class ApiEndpoints
 
         api.MapPost("/goals", async (GoalInput input, AppDbContext db, HttpRequest req) =>
         {
+            // A setup goal (the combined Music practice hours goal) keeps target, period and
+            // start date unset until the owner chooses them; nothing is defaulted.
+            var setup = input.SetupPending;
             var goal = new Goal
             {
                 Name = input.Name,
-                TargetMinutes = Math.Max(0, input.TargetHours) * 60,
+                TargetMinutes = setup ? 0 : Math.Max(0, input.TargetHours) * 60,
                 ColorHex = input.ColorHex,
-                StartDate = input.StartDate ?? ClientClock.From(req).Today,  // default: created-on date
-                TargetDate = input.TargetDate,
+                StartDate = setup ? null : input.StartDate ?? ClientClock.From(req).Today,  // default: created-on date
+                TargetDate = setup ? null : input.TargetDate,
+                SetupPending = setup,
                 CountAllTime = input.CountAllTime,
                 Sources = (input.SourceHabitIds ?? new())
                     .Distinct().Select(hid => new GoalSource { HabitId = hid }).ToList(),
@@ -56,6 +61,8 @@ public static partial class ApiEndpoints
             goal.StartDate = input.StartDate;
             goal.TargetDate = input.TargetDate;
             goal.CountAllTime = input.CountAllTime;
+            // Setup ends only once the owner has chosen both a target and a start date.
+            if (goal.SetupPending && goal.TargetMinutes > 0 && goal.StartDate is not null) goal.SetupPending = false;
 
             db.GoalSources.RemoveRange(goal.Sources);
             goal.Sources = (input.SourceHabitIds ?? new())
