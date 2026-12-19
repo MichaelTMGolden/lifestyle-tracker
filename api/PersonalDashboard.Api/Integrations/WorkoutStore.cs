@@ -148,7 +148,12 @@ public static class WorkoutStore
         var day = dayOf(w.StartedAt);
         if (!HabitWrites.InRange(day, today)) return;
         if (habit.TracksTime && w.DurationMinutes > 0)
+        {
+            // A Practise Hub v2 session that already credited this day gives way to the watch (no double count).
+            await PractiseHubV2.PracticeCommands.AbsorbWorkoutAsync(db, source.Kind, w.ExternalId, id, day, w.DurationMinutes,
+                w.StartedAt.ToUniversalTime(), (w.EndedAt ?? w.StartedAt.AddMinutes(w.DurationMinutes)).ToUniversalTime(), DateTimeOffset.UtcNow);
             await HabitWrites.AddMinutesAsync(db, id, day, w.DurationMinutes, RequestId(source.Kind, w.ExternalId), today);
+        }
         else
             await HabitWrites.SetDoneAsync(db, id, day, true, today);
     }

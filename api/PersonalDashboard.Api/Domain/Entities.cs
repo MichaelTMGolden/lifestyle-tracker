@@ -317,6 +317,11 @@ public class Goal
     public DateOnly? CompletedOn { get; set; }
     /// <summary>Retired: hidden from the active grid, kept in the Completed section.</summary>
     public bool Archived { get; set; }
+    /// <summary>
+    /// Created by a setup screen with target, period and start date deliberately left unset
+    /// (the combined Music practice hours goal). No pace or completion until the owner sets them.
+    /// </summary>
+    public bool SetupPending { get; set; }
 
     public List<GoalSource> Sources { get; set; } = new();
 }
@@ -662,6 +667,13 @@ public class SongProject
     public DateTimeOffset? ShippedAt { get; set; }
     /// <summary>The Practise Hub desktop app's own id for a song it created, so a resent create maps to this row.</summary>
     public string? ClientId { get; set; }
+    /// <summary>Opaque shared id (Practise Hub v2); set when the song is first shared.</summary>
+    public Guid? Uid { get; set; }
+    /// <summary>Accepted revision, checked by both editors (expected-revision). 0 = never shared or edited since.</summary>
+    public int Revision { get; set; }
+    /// <summary>The typed Hub dossier, revisioned separately from the lyric and human notes.</summary>
+    public string? DossierJson { get; set; }
+    public int DossierRevision { get; set; }
 }
 
 /// <summary>A stable, user-defined assessment rubric for a tracked skill.</summary>

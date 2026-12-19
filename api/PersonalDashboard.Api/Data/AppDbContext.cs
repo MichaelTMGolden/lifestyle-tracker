@@ -57,6 +57,29 @@ public class AppDbContext : DbContext
     public DbSet<QuestionSyncCursor> QuestionSyncCursors => Set<QuestionSyncCursor>();
     public DbSet<WhatsAppBufferedMessage> WhatsAppBufferedMessages => Set<WhatsAppBufferedMessage>();
     public DbSet<OpenQuestionFeedback> OpenQuestionFeedbacks => Set<OpenQuestionFeedback>();
+    // Practise Hub protocol v2 (owner-scoped practice service).
+    public DbSet<PractiseHubV2.PracticeOperation> PracticeOperations => Set<PractiseHubV2.PracticeOperation>();
+    public DbSet<PractiseHubV2.PracticeChange> PracticeChanges => Set<PractiseHubV2.PracticeChange>();
+    public DbSet<PractiseHubV2.PracticePreview> PracticePreviews => Set<PractiseHubV2.PracticePreview>();
+    public DbSet<PractiseHubV2.PracticeRun> PracticeRuns => Set<PractiseHubV2.PracticeRun>();
+    public DbSet<PractiseHubV2.PracticeStepSnapshot> PracticeStepSnapshots => Set<PractiseHubV2.PracticeStepSnapshot>();
+    public DbSet<PractiseHubV2.PracticeResponse> PracticeResponses => Set<PractiseHubV2.PracticeResponse>();
+    public DbSet<PractiseHubV2.PracticeCompletion> PracticeCompletions => Set<PractiseHubV2.PracticeCompletion>();
+    public DbSet<PractiseHubV2.PracticeSessionRecord> PracticeSessionRecords => Set<PractiseHubV2.PracticeSessionRecord>();
+    public DbSet<PractiseHubV2.PracticeSegment> PracticeSegments => Set<PractiseHubV2.PracticeSegment>();
+    public DbSet<PractiseHubV2.PracticeSessionRevision> PracticeSessionRevisions => Set<PractiseHubV2.PracticeSessionRevision>();
+    public DbSet<PractiseHubV2.PracticeAllocation> PracticeAllocations => Set<PractiseHubV2.PracticeAllocation>();
+    public DbSet<PractiseHubV2.PracticeReview> PracticeReviews => Set<PractiseHubV2.PracticeReview>();
+    public DbSet<PractiseHubV2.PracticePlan> PracticePlans => Set<PractiseHubV2.PracticePlan>();
+    public DbSet<PractiseHubV2.PracticePark> PracticeParks => Set<PractiseHubV2.PracticePark>();
+    public DbSet<PractiseHubV2.PracticePreference> PracticePreferences => Set<PractiseHubV2.PracticePreference>();
+    public DbSet<PractiseHubV2.PracticeCommitment> PracticeCommitments => Set<PractiseHubV2.PracticeCommitment>();
+    public DbSet<PractiseHubV2.PracticeReminderDelivery> PracticeReminderDeliveries => Set<PractiseHubV2.PracticeReminderDelivery>();
+    public DbSet<PractiseHubV2.PracticeCandidate> PracticeCandidates => Set<PractiseHubV2.PracticeCandidate>();
+    public DbSet<PractiseHubV2.PracticeBookCheckpoint> PracticeBookCheckpoints => Set<PractiseHubV2.PracticeBookCheckpoint>();
+    public DbSet<PractiseHubV2.PracticeEvidence> PracticeEvidence => Set<PractiseHubV2.PracticeEvidence>();
+    public DbSet<PractiseHubV2.PracticeSongRevision> PracticeSongRevisions => Set<PractiseHubV2.PracticeSongRevision>();
+    public DbSet<PractiseHubV2.PracticePairing> PracticePairings => Set<PractiseHubV2.PracticePairing>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -236,6 +259,7 @@ public class AppDbContext : DbContext
         b.Entity<SongProject>().HasIndex(x => new { x.InAnvil, x.Stage });
         b.Entity<SongProject>().Property(x => x.ClientId).HasMaxLength(80);
         b.Entity<SongProject>().HasIndex(x => x.ClientId).IsUnique(); // Postgres lets many rows share NULL
+        b.Entity<SongProject>().HasIndex(x => x.Uid).IsUnique();
 
         b.Entity<OpenQuestion>().HasIndex(x => x.QuestionKey).IsUnique();
         b.Entity<OpenQuestion>().HasIndex(x => new { x.Status, x.AskedAt });
@@ -287,5 +311,7 @@ public class AppDbContext : DbContext
         b.Entity<OpenQuestionFeedback>().Property(x => x.OriginalTitle).HasMaxLength(240);
         b.Entity<OpenQuestionFeedback>().Property(x => x.PatternSummary).HasMaxLength(400);
         b.Entity<OpenQuestionFeedback>().Property(x => x.ResolutionChannel).HasMaxLength(40);
+
+        PractiseHubV2.PracticeModel.Configure(b);
     }
 }

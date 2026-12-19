@@ -25,4 +25,8 @@
     </None>
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="PersonalDashboard.Api.Tests" />
+  </ItemGroup>
+
 </Project>

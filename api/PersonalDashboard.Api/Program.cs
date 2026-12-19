@@ -217,6 +217,8 @@ app.Use(async (ctx, next) =>
         && !string.Equals(path, PersonalDashboard.Api.Endpoints.WorkoutEndpoints.IngestPath, StringComparison.OrdinalIgnoreCase)
         // Practise Hub's session upload checks its own key too (exact path only).
         && !string.Equals(path, PersonalDashboard.Api.Endpoints.PractiseHubEndpoints.IngestPath, StringComparison.OrdinalIgnoreCase)
+        // The paired Practise Hub v2 exchange checks its own scoped pairing credential (exact method and path).
+        && !PersonalDashboard.Api.PractiseHubV2.PractiseHubV2Gate.IsExchange(ctx.Request.Method, path)
         && !(HttpMethods.IsPost(ctx.Request.Method) && string.Equals(path, OpenQuestionEndpoints.WhatsAppIngestPath, StringComparison.OrdinalIgnoreCase))
         && !(HttpMethods.IsPost(ctx.Request.Method) && string.Equals(path, AgentLogStore.IngestPath, StringComparison.Ordinal))
         && !(HttpMethods.IsGet(ctx.Request.Method) && string.Equals(path, AgentLogStore.TodayPath, StringComparison.Ordinal)))
@@ -227,6 +229,18 @@ app.Use(async (ctx, next) =>
             await ctx.Response.WriteAsJsonAsync(new { error = "unauthorized" });
             return;
         }
+    }
+    switch (PersonalDashboard.Api.PractiseHubV2.PractiseHubV2Gate.Decide(ctx.Request.Method, path, !string.IsNullOrEmpty(appPassword),
+        ctx.Request.Headers["X-Dashboard-Action"].FirstOrDefault()))
+    {
+        case PersonalDashboard.Api.PractiseHubV2.PractiseHubV2Gate.Decision.NeedsSignIn:
+            ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            await ctx.Response.WriteAsJsonAsync(new { error = "Configure dashboard sign-in to manage pairings." });
+            return;
+        case PersonalDashboard.Api.PractiseHubV2.PractiseHubV2Gate.Decision.NeedsDashboardAction:
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await ctx.Response.WriteAsJsonAsync(new { error = "Open the dashboard to perform this action." });
+            return;
     }
     if ((workBrief || assistantChat) && !HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method)
         && ctx.Request.Headers[workBrief ? "X-Work-Brief" : "X-Dashboard-Action"] != "1")
@@ -264,6 +278,7 @@ app.MapGet("/healthz", () => Results.Ok(new { status = "ok", service = "personal
 app.MapApiEndpoints();
 PersonalDashboard.Api.Endpoints.WorkoutEndpoints.MapIngest(app);
 PersonalDashboard.Api.Endpoints.PractiseHubEndpoints.MapIngest(app);
+PersonalDashboard.Api.PractiseHubV2.PractiseHubV2Endpoints.Map(app);
 AgentLogStore.MapIngest(app);
 app.MapWhatsAppIngest();
 app.MapGroup("/api").MapTodayBundleEndpoints();
