@@ -47,11 +47,12 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
     const string Todo = "propose_add_todo", Log = "propose_log_minutes", Lighten = "propose_lighten_today";
     const string Remember = "propose_remember_feedback";
     readonly IDataProtector tokens = protection.CreateProtector("dashboard-assistant.action-preview.v1");
-    public static bool Supports(string name) => name is Todo or Log or Lighten or Remember or AgentActivity or ChatOpenQuestions.TriageActionName;
+    public static bool Supports(string name) => name is Todo or Log or Lighten or Remember or AgentActivity or ChatOpenQuestions.TriageActionName or ChallengeStep;
 
     public static readonly object[] ToolDefinitions = [
         AgentActivityDefinition,
         ChatOpenQuestions.TriageActionDefinition,
+        ChallengeStepDefinition,
         Tool(Todo, "Preview adding one general life/admin to-do to the unscheduled Plan Inbox.", new {
             title = new { type = "string", description = "The to-do title requested by the user." }
         }, "title"),
@@ -74,7 +75,7 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
     sealed record Proposal(Guid Id, string Tool, DateOnly Day, DateTime CreatedUtc, string? Title = null,
         int HabitId = 0, int Minutes = 0, int? GoalId = null, TaskChoice[]? Tasks = null, BlockChoice[]? Blocks = null,
         AgentChange? AgentChange = null, LightWindow? LightWindow = null, ArchivePlan? Archive = null,
-        Guid? ConversationId = null, QuestionTriagePlan? QuestionTriage = null);
+        Guid? ConversationId = null, QuestionTriagePlan? QuestionTriage = null, ChallengeStepChoice? Challenge = null);
 
     public async Task<ChatActionPreview> ProposeAsync(string tool, JsonElement input, ClientClock clock, CancellationToken ct,
         Guid? requestId = null, Guid? conversationId = null)
@@ -88,6 +89,8 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
                 return await ProposeAgentChangeAsync(proposal, input, ct);
             case ChatOpenQuestions.TriageActionName:
                 return await ProposeQuestionTriageAsync(proposal, input, clock, ct);
+            case ChallengeStep:
+                return await ProposeChallengeStepAsync(proposal, input, ct);
             case Todo:
                 var title = ReadText(input, "title", 300);
                 return Preview(proposal with { Title = title }, "Add to Plan inbox", [title], "Add to-do");
@@ -165,6 +168,7 @@ public sealed partial class ChatActions(AppDbContext db, IDataProtectionProvider
         if (await db.AppliedRequests.AnyAsync(r => r.Id == p.Id, ct)) return Saved(p.Tool);
         if (clock.Today != p.Day || clock.UtcNow - p.CreatedUtc > TimeSpan.FromMinutes(15))
             throw new ChatException("This preview has expired. Ask for a fresh one.", 409);
+        if (p.Tool == ChallengeStep) return await ConfirmChallengeStepAsync(p, clock, ct);
         if (p.Tool == Log)
         {
             var result = await FocusPractice.LogAsync(db, p.HabitId, new(p.Minutes, p.Id, p.GoalId),
