@@ -339,6 +339,17 @@ public static partial class PracticeCommands
             // Reverse its own time once; the rest of the session stays.
             segment.Withdrawn = true;
             var record = await c.Db.PracticeSessionRecords.FirstAsync(s => s.Id == segment.SessionId, c.Ct);
+            var allSegments = await SegmentsAsync(c.Db, record.Id, c.Ct);
+            if (allSegments.All(s => s.Withdrawn))
+            {
+                record.EditedTotalSeconds = null;
+                record.State = "void";
+            }
+            else if (record.EditedTotalSeconds is int edited && segment.Seconds is int segSecs)
+            {
+                record.EditedTotalSeconds = Math.Max(0, edited - segSecs);
+            }
+            record.Revision++;
             (session, credit) = await RecomputeAsync(c, record, "undo");
         }
         await EmitRunAsync(c, run);

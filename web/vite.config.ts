@@ -18,6 +18,8 @@ const assetList = (): Plugin => ({
   },
 })
 
+const apiTarget = process.env.PD_API_URL || 'http://localhost:5080'
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), assetList()],
@@ -25,7 +27,12 @@ export default defineConfig({
     // Proxy API calls to the C# backend so the frontend can use relative
     // "/api/..." URLs in dev with no CORS fuss.
     proxy: {
-      '/api': 'http://localhost:5080',
+      '/api': apiTarget,
+    },
+  },
+  preview: {
+    proxy: {
+      '/api': apiTarget,
     },
   },
 })

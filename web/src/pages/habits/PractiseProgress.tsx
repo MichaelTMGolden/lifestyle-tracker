@@ -6,11 +6,14 @@ import { api, type PractiseInstrument, type PractiseProgress as Progress, type P
 import { fmtHours, LOCALE } from '../../lib'
 import { Bars, Progress as Bar, Spark, Stat } from '../../ui'
 import './practise.css'
+import { Link } from 'react-router-dom'
 import { WritingEntry } from '../../ghostie/writing/WritingEntry'
 
 const AREA_LABELS: Record<string, string> = {
   pitch_ear: 'Pitch & ear', breath_efficiency: 'Breath & support', range_register: 'Range', distortion_extreme: 'Grit & extreme vocals',
   technique_speed: 'Technique & speed', fretboard_harmony: 'Fretboard & chords', ear_fluency: 'Ear', rhythm_groove: 'Rhythm & timing',
+  observation_ideas: 'Observation & ideas', imagery_wordcraft: 'Imagery & wordcraft', hooks_central_line: 'Hooks & central line',
+  rhythm_prosody: 'Rhythm & prosody', structure_arc: 'Structure & arc', revision_finishing: 'Revision & finishing',
 }
 const areaLabel = (a: string) => AREA_LABELS[a] ?? a.replace(/_/g, ' ')
 const shortDate = (k: string) => new Date(`${k}T12:00:00`).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' })
@@ -34,9 +37,20 @@ function delta(now: number, before: number, unit: string) {
 export function PractiseProgressSection({ habitId }: { habitId: number }) {
   const status = useQuery({ queryKey: ['practise-hub-status'], queryFn: api.practiseHubStatus })
   const habits = status.data?.habits
-  const instruments = (['voice', 'guitar'] as const).filter(i => habits?.[i] === habitId)
+  const isWriting = habits?.writing === habitId
+  const instruments = (['voice', 'guitar', 'writing'] as const).filter(i => habits?.[i] === habitId)
+  const writingHist = useQuery({ queryKey: ['writing-history'], queryFn: api.writingHistory, enabled: isWriting })
   return <>
-    {habits?.writing === habitId && <WritingEntry />}
+    {isWriting && <WritingEntry />}
+    {isWriting && writingHist.data && <section className="pp" aria-label="Writing history summary">
+      <div className="hb-card__goal-line">
+        <span><b>{writingHist.data.summary.headline}</b></span>
+        <Link to="/ghostie/writing?view=history">Writing history</Link>
+      </div>
+      {writingHist.data.summary.creditedMinutes !== writingHist.data.summary.reportedMinutes && (
+        <p className="pp-note">{writingHist.data.summary.creditedMinutes} min credited to this habit · {writingHist.data.summary.reportedMinutes} min reported.</p>
+      )}
+    </section>}
     {instruments.map(i => <InstrumentProgress key={i} instrument={i} />)}
   </>
 }
@@ -59,7 +73,7 @@ function Section({ p }: { p: Progress }) {
 
   const titleId = `pp-title-${p.instrument}`
   return <section className="pp" aria-labelledby={titleId}>
-    <h3 id={titleId} className="hb-sheet__label">Practise Hub · {p.instrument === 'voice' ? 'voice' : 'guitar'} skills</h3>
+    <h3 id={titleId} className="hb-sheet__label">Practise Hub · {p.instrument === 'voice' ? 'voice' : p.instrument === 'writing' ? 'writing' : 'guitar'} skills</h3>
 
     <div className="hb-sheet__stats">
       <Stat label="Last 7 days" value={p.thisWeek.minutes} unit="min" sub={week.text} tone={week.tone} />

@@ -31,7 +31,7 @@ export type PracticeWeekDay = { date: string; recordedSeconds: number; unknownSe
 export type PracticeWeek = { from: string; to: string; recordedSeconds: number; creditedMinutes: number; days: PracticeWeekDay[] }
 const dashboardAction = { headers: { 'X-Dashboard-Action': '1' } }
 export type PractiseHubStatus = { hasKey: boolean; lastReceivedAt: string | null; sessions: number; path: string; habits: PractiseHabits; ghostEnabled: boolean; ghostReceivedAt: string | null }
-export type PractiseInstrument = 'voice' | 'guitar'
+export type PractiseInstrument = 'voice' | 'guitar' | 'writing'
 export type PractiseCompare = { minutes: number; sessions: number; days: number }
 export type PractisePoint = { date: string; value: number; display: string | null }
 export type PractiseSkill = {
@@ -736,6 +736,7 @@ export const api = {
   commitmentReminders: () => get<CommitmentReminderSettings>('/api/practise-hub/v2/reminders', { cache: 'no-store' }),
   setCommitmentReminders: (body: CommitmentReminderSettings) => send<CommitmentReminderSettings>('PUT', '/api/practise-hub/v2/reminders', body, dashboardAction),
   practiceWeek: () => get<PracticeWeek>('/api/practise-hub/v2/week', { cache: 'no-store' }),
+  writingHistory: () => get<import('./ghostie/writing/types').WritingHistoryResponse>('/api/practise-hub/v2/writing/history', { cache: 'no-store' }),
   practiseProgress: (instrument: PractiseInstrument) => get<PractiseProgress>(`/api/practise-hub/progress?instrument=${instrument}`),
   workoutHabits: () => get<WorkoutHabits>('/api/connections/workouts/habits'),
   setWorkoutHabits: (h: WorkoutHabits) => send<void>('PUT', '/api/connections/workouts/habits', h),

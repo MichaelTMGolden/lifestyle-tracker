@@ -39,7 +39,17 @@ export type CommandEnvelope = {
 export type FieldError = { field: string; rule: string; message: string }
 export type CompletionReceipt = { completionId: string; runId: string; stepId: string; stepRevision: number; generation: number; state: string; responseId: string | null }
 export type SessionReceipt = { sessionId: string; revision: number; state: string; primaryInstrument: string; tags: string[]; localDate: string; recordedSeconds: number | null; estimated: boolean }
-export type CreditReceipt = { sessionId: string; sessionRevision: number; recordedSeconds: number | null; recordedUnknown: boolean; creditedMinutes: number; reasons: string[] }
+export type AllocationReceipt = { habitId: number; localDate: string; creditedMinutes: number; deltaMinutes: number; state: string; reason: string | null }
+export type CreditReceipt = {
+  sessionId: string
+  sessionRevision: number
+  recordedSeconds: number | null
+  recordedUnknown: boolean
+  creditedMinutes: number
+  allocations?: AllocationReceipt[]
+  reasons: string[]
+  reviewId?: string | null
+}
 export type ConflictReceipt = { reason: string; currentRevision: number | null; current: unknown; submitted: unknown }
 
 export type ReceiptStatus = 'applied' | 'duplicate' | 'conflict' | 'rejected'
@@ -91,7 +101,126 @@ export type RunView = {
   steps: RunStep[]
 }
 
-export type CandidateView = { id: string; revision: number; state: string; [k: string]: unknown }
+export type CandidateView = {
+  id: string
+  revision: number
+  ideaId?: string
+  intendedEffect?: string
+  sourceRunId?: string | null
+  sourceStepId?: string | null
+  targetSongId?: string | null
+  targetSongRevision?: number | null
+  section?: string | null
+  state: string
+  decisionNote?: string | null
+  updatedAt?: string
+}
 
-/** The phone's writing modes on U6 (the server also accepts typed and listening). */
-export type WorkMode = 'paper' | 'obsidian'
+export type PreferenceView = {
+  id: string
+  revision: number
+  kind: 'preference' | 'statement' | 'teacher_instruction' | 'observation' | 'hypothesis'
+  key: string
+  value: string | null
+  consented: boolean
+  state: 'active' | 'forgotten'
+  updatedAt: string
+}
+
+export type BookCheckpointView = {
+  id: string
+  revision: number
+  bookId: string
+  unit: string
+  stage: string
+  field: string
+  remainingSeconds: number
+  source: string
+  updatedAt: string
+}
+
+/** The phone's writing modes on U6 (Paper and Obsidian primary, plus optional Write here and Listening). */
+export type WorkMode = 'paper' | 'obsidian' | 'typed' | 'listening'
+
+// ---- Unified Writing History & Review response (/api/practise-hub/v2/writing/history) ----
+
+export type WritingTimelineEntry = {
+  id: string
+  kind: string
+  date: string
+  occurredAt: string
+  title: string
+  programmeId: string | null
+  runId: string | null
+  purpose: string | null
+  purposeGroup: 'Restart' | 'Sharpen' | 'Explore' | string
+  day: number | null
+  totalDays: number | null
+  area: string
+  medium: 'paper' | 'obsidian' | 'in-app' | 'listening' | 'unknown' | string
+  sessionId: string | null
+  sessionRevision: number | null
+  recordedSeconds: number | null
+  creditedMinutes: number
+  untimed: boolean
+  estimated: boolean
+  state: string
+  source: string
+  songId: string | null
+  songTitle: string | null
+  reasons: string[]
+  legacyGap: string | null
+  overlapReview: { reviewId: string; workoutRef: string } | null
+  candidateState: string | null
+  decisionNote: string | null
+}
+
+export type WritingPurposeReview = {
+  purpose: 'Restart' | 'Sharpen' | 'Explore' | string
+  completedAttempts: number
+  reportedMinutes: number
+  untimedSessions: number
+  candidatesTried: number
+  candidatesKeptOrAdapted: number
+  listenerNotes: string[]
+  corrections: string[]
+  evidenceIds: string[]
+  observation: string
+}
+
+export type WritingHistoryResponse = {
+  writingHabit: { habitId: number | null; name: string | null; mappedExplicitly: boolean }
+  summary: {
+    completedSteps: number
+    reportedMinutes: number
+    creditedMinutes: number
+    untimedSessions: number
+    totalEntries: number
+    legacyGaps: number
+    headline: string
+  }
+  entries: WritingTimelineEntry[]
+  preferences: { id: string; revision: number; kind: string; key: string; value: string | null; consented: boolean; updatedAt: string }[]
+  bookCheckpoints: BookCheckpointView[]
+  candidates: {
+    id: string
+    revision: number
+    ideaId: string
+    intendedEffect: string
+    sourceRunId: string | null
+    sourceStepId: string | null
+    targetSongId: string | null
+    targetSongTitle: string | null
+    targetSongRevision: number | null
+    section: string | null
+    state: string
+    decisionNote: string | null
+    updatedAt: string
+  }[]
+  songs: { uid: string; id: number; title: string; stage: string; revision: number; archived: boolean }[]
+  review: {
+    evidenceBasis: string
+    byPurpose: WritingPurposeReview[]
+    nextTest: { title: string; programmeId: string; reason: string; evidenceIds: string[] }
+  }
+}

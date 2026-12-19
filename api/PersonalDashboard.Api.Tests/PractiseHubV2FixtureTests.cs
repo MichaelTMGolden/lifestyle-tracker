@@ -52,6 +52,11 @@ public class PractiseHubV2FixtureTests
         var json = File.ReadAllText(Path.Combine(Dir, file));
         var value = JsonSerializer.Deserialize(json, TypeFor(file), Strict);
         Assert.NotNull(value);
+        if (value is CapabilitiesResponse caps)
+        {
+            Assert.Equal(V2Protocol.Version, caps.ProtocolVersion);
+            Assert.Equal(PersonalDashboard.Api.PractiseHubV2.WritingCatalogue.Version, caps.CatalogueVersion);
+        }
         if (value is CommandEnvelope env)
         {
             Assert.Equal(V2Protocol.Version, env.ProtocolVersion);

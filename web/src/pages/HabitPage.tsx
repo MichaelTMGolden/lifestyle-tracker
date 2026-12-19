@@ -192,6 +192,9 @@ function HabitLevel({ habit: h }: { habit: Habit }) {
 
 function Insights({ habit: h, byDate, today, goal, allIds }: { habit: Habit; byDate: Map<string, number>; today: string; goal?: Goal; allIds: number[] }) {
   const { seasons: all, current } = useSeasons()
+  const hubStatus = useQuery({ queryKey: ['practise-hub-status'], queryFn: api.practiseHubStatus })
+  const mappedWritingId = hubStatus.data?.habits?.writing ?? null
+  const isWritingHabit = mappedWritingId != null ? mappedWritingId === h.id : /writing|song/i.test(h.name)
   const seasons = liveSeasons(all, allIds.length ? allIds : [h.id], today)
   const color = habitColor(h)
   // Days it was out of focus aren't counted as missed.
@@ -210,7 +213,7 @@ function Insights({ habit: h, byDate, today, goal, allIds }: { habit: Habit; byD
     <SeasonLine habit={h} current={current && seasons.includes(current) ? current : null} />
     <HabitLevel habit={h} />
     <PractiseProgressSection habitId={h.id} />
-    {/writing|song/i.test(h.name) && <SongAnvil />}
+    {isWritingHabit && <SongAnvil />}
     <GoalsSection habit={h} />
     {goal && <section className="hb-sheet__section" aria-labelledby="hb-goal">
       <h3 id="hb-goal" className="hb-sheet__label">Goal · {goal.name}</h3>

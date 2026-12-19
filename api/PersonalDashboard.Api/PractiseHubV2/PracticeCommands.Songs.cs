@@ -112,9 +112,30 @@ public static partial class PracticeCommands
             return Outcome.Conflicted(archive ? "already_archived" : "not_archived", song.Revision, SongView(song), c.Env.Payload);
         // Restore returns a song to the Vault: its stage before archiving is not recorded.
         song.Stage = archive ? "archived" : "vault";
+        if (archive) song.InAnvil = false;
         song.Revision++;
         song.UpdatedAt = c.Now;
         RecordSong(c.Db, c.Owner, song, "v2", c.Env.OperationId, c.Now);
+        if (archive && song.Uid is Guid archivedUid)
+            await HoldPendingCandidatesForArchivedSongAsync(c.Db, c.Owner, archivedUid, c.Now, c.Ct);
         return Outcome.Applied(song.Revision, c.Id);
+    }
+
+    /// <summary>
+    /// Archiving a song never drops pending candidate ideas: any candidate still awaiting audition
+    /// moves into needs_review so Studio and the phone keep it recoverable.
+    /// </summary>
+    public static async Task HoldPendingCandidatesForArchivedSongAsync(AppDbContext db, Guid owner, Guid songUid, DateTimeOffset now, CancellationToken ct = default)
+    {
+        var waiting = await db.PracticeCandidates
+            .Where(x => x.OwnerId == owner && x.TargetSongId == songUid && x.State == "awaiting_audition")
+            .ToListAsync(ct);
+        foreach (var cand in waiting)
+        {
+            cand.State = "needs_review";
+            cand.Revision++;
+            cand.UpdatedAt = now;
+            PracticeChangeFeed.Emit(db, owner, "candidates", "candidate", cand.Id, cand.Revision, CandidateView(cand), now);
+        }
     }
 }

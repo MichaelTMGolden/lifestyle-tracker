@@ -128,3 +128,65 @@
 .anvil-vault-row:last-child {
   border-bottom: 0;
 }
+
+.anvil-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--rite-muted);
+}
+
+.anvil-notes-field {
+  width: 100%;
+  min-height: 58px;
+  resize: vertical;
+  background: var(--rite-surface-2, var(--rite-bg));
+  color: var(--rite-text);
+  border: 1px solid var(--rite-border);
+  border-radius: var(--rite-radius-sm);
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.anvil-conflict-box {
+  background: rgba(243, 201, 111, 0.08);
+  border: 1px solid rgba(243, 201, 111, 0.45);
+  border-radius: var(--rite-radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.anvil-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.anvil-compare-pane {
+  background: var(--rite-bg);
+  border: 1px solid var(--rite-hair);
+  border-radius: 6px;
+  padding: 8px;
+  white-space: pre-wrap;
+  max-height: 150px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.anvil-critique-gate {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--rite-muted);
+  padding-top: 4px;
+}
+

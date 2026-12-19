@@ -6,7 +6,10 @@
 // The interface is small so the node tests can run the same client against an
 // in-memory store (with injectable failures).
 
-export const STORES = ['runs', 'local', 'drafts', 'outbox', 'cursors', 'captures', 'meta'] as const
+export const STORES = [
+  'runs', 'local', 'drafts', 'outbox', 'cursors', 'captures', 'meta',
+  'preferences', 'responses', 'books', 'drills',
+] as const
 export type StoreName = typeof STORES[number]
 export type Op = { store: StoreName; key: string; value?: unknown } // value undefined = delete
 
@@ -44,7 +47,7 @@ const req = <T>(r: IDBRequest<T>) => new Promise<T>((resolve, reject) => { r.ons
 
 export async function openIndexedDb(name: string): Promise<LocalDb> {
   if (typeof indexedDB === 'undefined') throw new Error('IndexedDB unavailable')
-  const open = indexedDB.open(name, 1)
+  const open = indexedDB.open(name, 2)
   open.onupgradeneeded = () => { for (const s of STORES) if (!open.result.objectStoreNames.contains(s)) open.result.createObjectStore(s) }
   const db = await req(open)
   // Another tab upgrading or the owner deleting site data: let go rather than block it.

@@ -42,7 +42,7 @@ public static class PractiseHubV2Endpoints
 
     static IResult FromCommand(CommandResult r) => r.Receipt is { } receipt ? Results.Json(receipt, statusCode: r.HttpStatus) : Error(r.HttpStatus, r.Error!);
 
-    static async Task<CapabilitiesResponse> CapabilitiesAsync(AppDbContext db, PracticeAccess access, IConfiguration config, DateTimeOffset now, CancellationToken ct)
+    internal static async Task<CapabilitiesResponse> CapabilitiesAsync(AppDbContext db, PracticeAccess access, IConfiguration? config, DateTimeOffset now, CancellationToken ct = default)
     {
         var head = await db.PracticeChanges.Where(c => c.OwnerId == access.OwnerId).MaxAsync(c => (long?)c.Seq, ct) ?? 0;
         return new CapabilitiesResponse(V2Protocol.Version, access.OwnerId, access.DestinationId, access.GrantVersion, now,
@@ -72,6 +72,10 @@ public static class PractiseHubV2Endpoints
         // Seven local dates including today: recorded vs credited, with reasons.
         owner.MapGet("/week", async (HttpRequest req, AppDbContext db, CancellationToken ct) =>
             Results.Ok(await PracticeWeek.BuildAsync(db, (await PracticeOwner.OwnerAccessAsync(db, ct)).OwnerId, ClientClock.From(req).Today, ct)));
+
+        // Unified owner-scoped Writing timeline, summary counts and purpose-grouped review (progress-safe: zero response text or private lyrics).
+        owner.MapGet("/writing/history", async (HttpRequest req, AppDbContext db, CancellationToken ct) =>
+            Results.Ok(await PracticeWritingHistory.BuildAsync(db, (await PracticeOwner.OwnerAccessAsync(db, ct)).OwnerId, ClientClock.From(req).Today, ct)));
 
         // Commitment reminder settings: all unset until the owner chooses them in the app.
         owner.MapGet("/reminders", async (AppDbContext db, CancellationToken ct) => Results.Ok(await CommitmentReminders.SettingsAsync(db, ct)));

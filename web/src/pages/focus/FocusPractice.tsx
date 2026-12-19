@@ -8,6 +8,7 @@ import { useTimer } from '../../timer/useTimer'
 import { Button } from '../../ui'
 import { GoalCard, GoalReached, type Reached } from '../habits/SkillGoals'
 import { SKILL_GOALS_KEY } from '../habits/useSkillGoals'
+import { WritingEntry } from '../../ghostie/writing/WritingEntry'
 
 type Props = {
   habit: Habit; active?: SkillGoal; goal?: SkillGoal; goalId: number | null
@@ -90,24 +91,29 @@ export function FocusPractice({ habit, active, goal, goalId, snapshotTitle, runn
 const AREA_LABELS: Record<string, string> = {
   pitch_ear: 'Pitch & ear', breath_efficiency: 'Breath & support', range_register: 'Range', distortion_extreme: 'Grit & extreme vocals',
   technique_speed: 'Technique & speed', fretboard_harmony: 'Fretboard & chords', ear_fluency: 'Ear', rhythm_groove: 'Rhythm & timing',
+  observation_ideas: 'Observation & ideas', imagery_wordcraft: 'Imagery & wordcraft', hooks_central_line: 'Hooks & central line',
+  rhythm_prosody: 'Rhythm & prosody', structure_arc: 'Structure & arc', revision_finishing: 'Revision & finishing',
 }
 
 function PractiseFocusCue({ habitId }: { habitId: number }) {
   const status = useQuery({ queryKey: ['practise-hub-status'], queryFn: api.practiseHubStatus })
+  const isWriting = status.data?.habits?.writing === habitId
   const instrument: PractiseInstrument | null = status.data?.habits?.voice === habitId ? 'voice'
-    : status.data?.habits?.guitar === habitId ? 'guitar' : null
+    : status.data?.habits?.guitar === habitId ? 'guitar'
+    : isWriting ? 'writing' : null
   const progress = useQuery({
     queryKey: ['practise-progress', instrument],
     queryFn: () => api.practiseProgress(instrument!),
     enabled: instrument != null,
   })
   const p = progress.data
-  if (!p?.hasData) return null
-  const quiet = p.quietAreas.map(a => AREA_LABELS[a] ?? a.replace(/_/g, ' '))
-  const best = p.recentBests[0]
-  if (!quiet.length && !best) return null
-  return <p className="fx__muted" style={{ marginTop: 8 }}>
-    {quiet.length > 0 && <>Quiet lately: <b>{quiet.slice(0, 2).join(', ')}</b>{best ? ' · ' : ''}</>}
-    {best && <>Recent PB: <b>{best.name} {best.display}</b></>}
-  </p>
+  const quiet = p?.hasData ? p.quietAreas.map(a => AREA_LABELS[a] ?? a.replace(/_/g, ' ')) : []
+  const best = p?.hasData ? p.recentBests[0] : undefined
+  return <>
+    {isWriting && <div style={{ marginTop: 8 }}><WritingEntry /></div>}
+    {(quiet.length > 0 || best) && <p className="fx__muted" style={{ marginTop: 8 }}>
+      {quiet.length > 0 && <>Quiet lately: <b>{quiet.slice(0, 2).join(', ')}</b>{best ? ' · ' : ''}</>}
+      {best && <>Recent PB: <b>{best.name} {best.display}</b></>}
+    </p>}
+  </>
 }

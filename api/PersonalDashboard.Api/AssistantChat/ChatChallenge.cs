@@ -18,8 +18,8 @@ public sealed partial class ChatActions
     // Properties, not fields: ToolDefinitions in another partial file reads them during static init.
     static string[] ChallengeModes => ["typed", "paper", "obsidian", "listening"];
 
-    internal sealed record ChallengeIntent(string? Mode, int? Minutes);
-    sealed record ChallengeTarget(Guid RunId, Guid StepId, int StepRevision, int Generation, int Position, int Total, string Area, int StepMinutes);
+    internal sealed record ChallengeIntent(string? Mode, int? Minutes, int? RequestedDay = null);
+    sealed record ChallengeTarget(Guid RunId, string Purpose, string ProgrammeId, string RunKind, Guid StepId, int StepRevision, int Generation, int Position, int Total, string Area, int StepMinutes, string PromptRef);
 
     internal static object ChallengeStepDefinition => Tool(ChallengeStep,
         "Preview completing the current step of the owner's active writing challenge. Use only when the owner explicitly says they finished or did today's challenge, prompt or step; " +
@@ -40,7 +40,7 @@ public sealed partial class ChatActions
         text = Regex.Replace(text.TrimEnd('.', '!').Trim(), @"\A(?:please,? )|,? please\z", "", Options);
         if (Regex.IsMatch(text, @"\b(?:if|unless|maybe|yesterday|tomorrow|later|not|didn['’]t|haven['’]t|undo|start|new|next|skip|pause|archive)\b", Options))
             return null;
-        const string subject = @"(?:(?:today['’]s|my|the|this) )?(?:(?:writing|songwriting|lyric) )?(?:challenge(?: (?:day|step|prompt)(?: [0-9]{1,2})?)?|challenge|prompt for today|today['’]s prompt)";
+        const string subject = @"(?:(?:today['’]s|my|the|this) )?(?:(?:writing|songwriting|lyric) )?(?:challenge(?: (?:day|step|prompt)(?: (?<day>[0-9]{1,2}))?)?|challenge|prompt for today|today['’]s prompt)";
         const string how = @"(?: (?:on paper|in obsidian|typed(?: it)?(?: up)?|by typing|as a listening day|by listening))?";
         const string spent = @"(?: (?:in|for) " + Amount + ")?";
         var m = Full(text, @"I (?:just )?(?:finished|completed|did|done) " + subject + how + spent + how + @"(?: today)?");
@@ -55,18 +55,64 @@ public sealed partial class ChatActions
             : Regex.IsMatch(text, @"\b(?:listening day|by listening)\b", Options) ? "listening" : null;
         int? minutes = m.Groups["minutes"].Success ? Minutes(m.Groups["minutes"].Value) : null;
         if (minutes is < 1 or > 1440) return null;
-        return new(mode, minutes);
+        int? requestedDay = m.Groups["day"].Success && int.TryParse(m.Groups["day"].Value, out var d) ? d : null;
+        return new(mode, minutes, requestedDay);
     }
 
-    async Task<ChallengeTarget?> CurrentChallengeStepAsync(Guid owner, CancellationToken ct)
+    internal static bool IsWritingProgressQuestion(string text)
     {
-        var runs = await db.PracticeRuns.AsNoTracking().Where(r => r.OwnerId == owner && r.State == "active").ToListAsync(ct);
-        // The primary programme first; a lone one-off counts only when nothing else is active.
-        var run = runs.FirstOrDefault(r => r.RunKind == "programme") ?? (runs.Count == 1 ? runs[0] : null);
-        if (run is null) return null;
-        var steps = await db.PracticeStepSnapshots.AsNoTracking().Where(s => s.RunId == run.Id && s.State != "superseded").ToListAsync(ct);
-        var step = steps.Where(s => s.State == "open").OrderBy(s => s.Position).FirstOrDefault();
-        return step is null ? null : new(run.Id, step.StepId, step.Revision, step.Generation, step.Position, steps.Count, step.Area, step.Minutes);
+        text = Regex.Replace(text.Trim(), @"\s+", " ");
+        if (text.Length is 0 or > 200 || text.Any(char.IsControl)) return false;
+        return Regex.IsMatch(text,
+            @"\A(?:please )?(?:where am i up to (?:in|with|on) (?:my )?(?:ghostie )?(?:writing|songwriting)(?: challenge)?|show (?:me )?(?:my )?(?:ghostie )?writing (?:challenge|progress)|what(?:['’]s| is) my (?:current |next )?(?:ghostie )?writing (?:challenge|step|prompt)(?: today)?)[.!?]?\z",
+            Options);
+    }
+
+    async Task<List<ChallengeTarget>> CandidateChallengeStepsAsync(Guid owner, CancellationToken ct)
+    {
+        var runs = await db.PracticeRuns.AsNoTracking()
+            .Where(r => r.OwnerId == owner && r.State == "active")
+            .OrderBy(r => r.RunKind != "programme").ThenBy(r => r.CreatedAt)
+            .ToListAsync(ct);
+        if (runs.Count == 0) return [];
+        var runIds = runs.Select(r => r.Id).ToList();
+        var allSteps = await db.PracticeStepSnapshots.AsNoTracking()
+            .Where(s => runIds.Contains(s.RunId) && s.State != "superseded")
+            .ToListAsync(ct);
+        var targets = new List<ChallengeTarget>();
+        foreach (var run in runs)
+        {
+            var steps = allSteps.Where(s => s.RunId == run.Id).ToList();
+            var step = steps.Where(s => s.State == "open").OrderBy(s => s.Position).FirstOrDefault();
+            if (step is not null)
+                targets.Add(new(run.Id, run.Purpose, run.ProgrammeId, run.RunKind, step.StepId, step.Revision, step.Generation, step.Position, steps.Count, step.Area, step.Minutes, step.PromptRef));
+        }
+        return targets;
+    }
+
+    internal async Task<ChatReply> ReadWritingStatusAsync(ClientClock clock, CancellationToken ct)
+    {
+        var owner = (await PracticeOwner.OwnerAccessAsync(db, ct)).OwnerId;
+        var runs = await db.PracticeRuns.AsNoTracking()
+            .Where(r => r.OwnerId == owner && r.State == "active")
+            .OrderBy(r => r.RunKind != "programme").ThenBy(r => r.CreatedAt)
+            .ToListAsync(ct);
+        var history = await PracticeWritingHistory.BuildAsync(db, owner, clock.Today, ct);
+        if (runs.Count == 0)
+            return new($"No writing challenge is active right now. History: {history.Summary.Headline}.");
+
+        var primary = runs[0];
+        var steps = await db.PracticeStepSnapshots.AsNoTracking()
+            .Where(s => s.RunId == primary.Id && s.State != "superseded")
+            .OrderBy(s => s.Position)
+            .ToListAsync(ct);
+        var done = steps.Count(s => s.State == "completed");
+        var next = steps.FirstOrDefault(s => s.State == "open");
+        var nextTitle = next is null ? null : (WritingCatalogue.FindStep(next.PromptRef)?.Title ?? next.PromptRef);
+        var stepLine = next is null
+            ? $"All {steps.Count} steps in {primary.Purpose} are complete."
+            : $"You’ve finished {done} of {steps.Count} days in {primary.Purpose}. Day {next.Position + 1} of {steps.Count} is next: {nextTitle} ({next.Minutes} min).";
+        return new($"{stepLine} Record: {history.Summary.Headline} ({history.Summary.CreditedMinutes} min credited).");
     }
 
     static Guid Derived(Guid operation, byte n)
@@ -111,8 +157,17 @@ public sealed partial class ChatActions
     internal async Task<ChatReply> CompleteChallengeAsync(ChallengeIntent intent, Guid requestId, ClientClock clock, CancellationToken ct)
     {
         var owner = (await PracticeOwner.OwnerAccessAsync(db, ct)).OwnerId;
-        if (await CurrentChallengeStepAsync(owner, ct) is not { } target)
+        var candidates = await CandidateChallengeStepsAsync(owner, ct);
+        if (candidates.Count == 0)
             return new("There’s no active writing challenge step to mark done. To log general writing time, say “log 10 minutes of writing”.");
+        if (candidates.Count > 1)
+        {
+            var options = string.Join("; ", candidates.Select((c, i) => $"{i + 1}) {c.Purpose} — step {c.Position + 1} of {c.Total} ({WritingCatalogue.FindStep(c.PromptRef)?.Title ?? c.PromptRef}, {c.StepMinutes} min)"));
+            return new($"More than one writing exercise is open, so nothing was changed: {options}. Open Ghostie Writing to complete the exact step.");
+        }
+        var target = candidates[0];
+        if (intent.RequestedDay is int d && d != target.Position + 1)
+            return new($"Step {target.Position + 1} of {target.Total} is the current open step in {target.Purpose} (you named day {d}), so nothing was changed. Open Ghostie Writing or confirm step {target.Position + 1}.");
         if (intent.Mode is null)
             return new($"Step {target.Position + 1} of {target.Total} is next. How did you do it: typed, on paper, in Obsidian, or as a listening day? Say, for example, “I finished today’s challenge on paper”.");
         var result = await CompleteStepAsync(requestId, target, intent.Mode, intent.Minutes, clock, ct);
@@ -131,7 +186,14 @@ public sealed partial class ChatActions
             minutes = m;
         }
         var owner = (await PracticeOwner.OwnerAccessAsync(db, ct)).OwnerId;
-        var t = await CurrentChallengeStepAsync(owner, ct) ?? throw new ChatException("There’s no active writing challenge step to mark done.", 422);
+        var candidates = await CandidateChallengeStepsAsync(owner, ct);
+        if (candidates.Count == 0) throw new ChatException("There’s no active writing challenge step to mark done.", 422);
+        if (candidates.Count > 1)
+        {
+            var options = string.Join("; ", candidates.Select(c => $"{c.Purpose} (step {c.Position + 1} of {c.Total})"));
+            throw new ChatException($"More than one writing exercise is open ({options}). Open Ghostie Writing to choose which step to complete.", 409);
+        }
+        var t = candidates[0];
         var step = new ChallengeStepChoice(t.RunId, t.StepId, t.StepRevision, t.Generation, t.Position, t.Total, t.Area, t.StepMinutes, mode, minutes);
         return Preview(proposal with { Challenge = step }, $"Mark challenge step {t.Position + 1} of {t.Total} done",
             [$"{mode} · {(minutes is int mm ? $"{mm} min reported" : "no time reported")}"], "Mark done");
@@ -143,7 +205,7 @@ public sealed partial class ChatActions
     async Task<IResult> ConfirmChallengeStepAsync(Proposal p, ClientClock clock, CancellationToken ct)
     {
         var c = p.Challenge ?? throw new ChatException("This preview is no longer valid. Ask for a new one.", 409);
-        var target = new ChallengeTarget(c.RunId, c.StepId, c.StepRevision, c.Generation, c.Position, c.Total, c.Area, c.StepMinutes);
+        var target = new ChallengeTarget(c.RunId, "", "", "programme", c.StepId, c.StepRevision, c.Generation, c.Position, c.Total, c.Area, c.StepMinutes, "");
         var result = await CompleteStepAsync(p.Id, target, c.Mode, c.Minutes, clock, ct);
         return result.Receipt?.Status is V2Protocol.Status.Applied or V2Protocol.Status.Duplicate
             ? Results.Ok(new { message = Describe(result, target) })

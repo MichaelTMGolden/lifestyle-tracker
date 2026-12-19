@@ -4,6 +4,7 @@
   "destinationId": "0d000000-0000-4000-8000-000000000001",
   "grantVersion": 1,
   "serverTime": "2026-12-11T18:00:00+00:00",
+  "catalogueVersion": "writing-catalogue.v1",
   "supportedCommands": [
     "run.start",
     "run.pivot",

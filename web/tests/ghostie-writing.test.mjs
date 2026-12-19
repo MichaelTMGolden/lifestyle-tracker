@@ -2,10 +2,41 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
-  activeRun, classify, completionLabel, copyText, currentStep, makePreview, obsidianHref, parseMinutes, previewValid, receiptView,
+  activeRun,
+  BOOK_CURRICULA,
+  buildContinuationDraft,
+  buildOneOffDraft,
+  buildPivotDraft,
+  classify,
+  completionLabel,
+  copyText,
+  copyworkPromptView,
+  CRAFT_DRILLS,
+  currentStep,
+  explainPreferenceInfluence,
+  filterHistoryEntries,
+  FIVE_ANGLES_FIELDS,
+  formatHonestSummary,
+  isCritiqueHidden,
+  makePreview,
+  obsidianHref,
+  parseMinutes,
+  PREF_KEYS,
+  previewValid,
+  rankNextExercise,
+  readBriefing,
+  receiptView,
 } from '../src/ghostie/writing/model.ts'
 import { MemoryDb } from '../src/ghostie/writing/store.ts'
-import { WritingSync, completionKey, nextStepFor } from '../src/ghostie/writing/sync.ts'
+import { WritingSync, completionKey, draftKey, nextStepFor } from '../src/ghostie/writing/sync.ts'
+import {
+  canCritiqueSong,
+  createBuffer,
+  editSongBuffer,
+  reconcileSongBuffers,
+  setCritiqueApproval,
+  undoSongBuffer,
+} from '../src/pages/writing/songBuffers.ts'
 
 const OWNER = { ownerId: 'owner-a', destinationId: 'dest-1' }
 const fixture = name => JSON.parse(readFileSync(new URL(`../../api/PersonalDashboard.Api/Contracts/PractiseHubV2/fixtures/v2/${name}`, import.meta.url), 'utf8'))
@@ -420,4 +451,336 @@ test('envelopes have exactly the fixture fields', async () => {
   assert.deepEqual(Object.keys(item.envelope.payload).sort(), Object.keys(f.payload).sort())
   assert.deepEqual(Object.keys(item.envelope.payload.session).sort(), Object.keys(f.payload.session).sort())
   assert.equal(completionKey('a', 'b'), 'a:b')
+})
+
+// ------------------------------------------------------------ M02–M20 & Song Anvil proofs
+
+test('capabilities.json carries catalogueVersion matching writing-catalogue.v1.json', () => {
+  const caps = fixture('capabilities.json')
+  const cat = JSON.parse(readFileSync(new URL('../src/ghostie/writing/writing-catalogue.v1.json', import.meta.url), 'utf8'))
+  assert.equal(caps.catalogueVersion, 'writing-catalogue.v1')
+  assert.equal(caps.catalogueVersion, cat.catalogueVersion)
+})
+
+test('all four modes update the single completion button label cleanly', () => {
+  assert.equal(completionLabel('paper'), 'Done on paper')
+  assert.equal(completionLabel('obsidian'), 'Done in Obsidian')
+  assert.equal(completionLabel('typed'), 'Done writing')
+  assert.equal(completionLabel('listening'), 'Done listening')
+})
+
+test('M02: Writing history filters by date, programme, skill, song and medium with honest counts', () => {
+  const entries = [
+    { id: '1', kind: 'challenge_step', date: '2026-12-17', occurredAt: '', title: 'A', programmeId: 'restart-7', runId: 'r1', purpose: 'Restart', purposeGroup: 'Restart', day: 1, totalDays: 7, area: 'observation_ideas', medium: 'paper', sessionId: 's1', sessionRevision: 1, recordedSeconds: 480, creditedMinutes: 8, untimed: false, estimated: true, state: 'active', source: 'phone', songId: null, songTitle: null, reasons: [], legacyGap: null, overlapReview: null, candidateState: null, decisionNote: null },
+    { id: '2', kind: 'challenge_step', date: '2026-12-18', occurredAt: '', title: 'B', programmeId: 'restart-7', runId: 'r1', purpose: 'Restart', purposeGroup: 'Restart', day: 2, totalDays: 7, area: 'imagery_wordcraft', medium: 'obsidian', sessionId: 's2', sessionRevision: 1, recordedSeconds: null, creditedMinutes: 0, untimed: true, estimated: true, state: 'active', source: 'phone', songId: null, songTitle: null, reasons: ['duration_unknown'], legacyGap: null, overlapReview: null, candidateState: null, decisionNote: null },
+    { id: '3', kind: 'challenge_step', date: '2026-12-19', occurredAt: '', title: 'C', programmeId: 'hooks-7', runId: 'r2', purpose: 'Hooks', purposeGroup: 'Sharpen', day: 1, totalDays: 7, area: 'hooks_central_line', medium: 'listening', sessionId: 's3', sessionRevision: 1, recordedSeconds: null, creditedMinutes: 0, untimed: true, estimated: true, state: 'active', source: 'phone', songId: 'song-1', songTitle: 'Harbour', reasons: ['duration_unknown'], legacyGap: null, overlapReview: null, candidateState: null, decisionNote: null },
+  ]
+  assert.equal(formatHonestSummary(3, 8, 2), '3 days done · 8 minutes reported · 2 sessions untimed')
+  assert.equal(filterHistoryEntries(entries, { medium: 'paper' }).length, 1)
+  assert.equal(filterHistoryEntries(entries, { programmeId: 'restart-7' }).length, 2)
+  assert.equal(filterHistoryEntries(entries, { area: 'hooks_central_line' })[0].id, '3')
+  assert.equal(filterHistoryEntries(entries, { songId: 'song-1' })[0].id, '3')
+  assert.equal(filterHistoryEntries(entries, { dateFrom: '2026-12-18', dateTo: '2026-12-18' })[0].id, '2')
+})
+
+test('M03: suggestLyrics defaults off; forgetting a preference leaves completed challenge days intact', async () => {
+  const t = fakeTransport(env => applied(env, { revision: env.expectedRevision + 1 }))
+  const s = client(t)
+  const r = run([step(0), step(1)])
+  await s.complete(r, r.steps[0], 'paper', null, 10)
+  await s.flush()
+
+  assert.equal(readBriefing(await s.preferences()).suggestLyrics, false)
+  const pref = await s.setPreference(PREF_KEYS.focus, 'hooks')
+  await s.flush()
+  assert.equal(readBriefing(await s.preferences()).focus, 'hooks')
+  assert.ok(explainPreferenceInfluence(await s.preferences()).some(x => x.includes('hooks')))
+
+  await s.forgetPreference(pref.id)
+  await s.flush()
+  assert.equal(readBriefing(await s.preferences()).focus, null)
+  assert.equal((await s.locals())[0].state, 'done', 'completed challenge days stay intact after forgetting preference')
+})
+
+test('M04: one-off creation and Creative Ignition continuation (2 manual untimed days + 5 lyric days)', async () => {
+  const cat = JSON.parse(readFileSync(new URL('../src/ghostie/writing/writing-catalogue.v1.json', import.meta.url), 'utf8'))
+  const oneOff = buildOneOffDraft({ kind: 'catalogue', step: cat.programmes[1].steps[0] })
+  assert.equal(oneOff.runKind, 'one_off')
+  assert.equal(oneOff.steps.length, 1)
+  assert.equal(oneOff.steps[0].minutes, 12)
+
+  const ignition = buildContinuationDraft({
+    title: 'Creative Ignition',
+    completedDays: 2,
+    totalDays: 7,
+    focus: 'hooks',
+    priorRangeLabel: '10–15 min',
+    reviewRule: 'Day 7 review',
+    catalogue: cat,
+  })
+  assert.equal(ignition.steps.length, 7)
+  assert.equal(ignition.steps[0].promptText, null, 'never fabricates missing past prompts')
+  assert.equal(ignition.steps[2].promptRef, 'hooks.0')
+
+  const t = fakeTransport(env => applied(env))
+  t.down = true
+  const s = client(t)
+  const started = await s.startContinuationRun(ignition, 'prev-ignition', cat.catalogueVersion)
+  const next = nextStepFor(started, await s.locals())
+  assert.equal(next.position, 2, 'opens directly on Day 3 after retaining Days 1–2')
+  const locals = await s.locals()
+  assert.ok(locals.every(l => l.minutes === null), 'never fabricates minutes for manual checkpoints')
+})
+
+test('M05 & M07: 5-min budget with 12-min step open chooses a short drill without closing the 12-min step; rest suggests silent work', () => {
+  const cat = JSON.parse(readFileSync(new URL('../src/ghostie/writing/writing-catalogue.v1.json', import.meta.url), 'utf8'))
+  const r = run([step(0, { promptRef: 'hooks.0', minutes: 12, reviewGate: 'Day 7 review' }), step(1)])
+
+  const fiveMin = rankNextExercise({ run: r, locals: [], time: '5m', catalogue: cat })
+  assert.equal(fiveMin.kind, 'short_drill')
+  assert.equal(fiveMin.completesChallengeStep, false)
+
+  const rest = rankNextExercise({ run: r, locals: [], time: '8_12m', restState: true, catalogue: cat })
+  assert.equal(rest.kind, 'silent_prep')
+  assert.equal(rest.completesChallengeStep, false)
+
+  assert.equal(isCritiqueHidden(r, r.steps[0], []), true, 'delayed-review challenge hides critique during generation')
+})
+
+test('M20.1: 7-day 10-min -> 2 done -> pivot remaining 5 -> offline Day 3 on paper (8m) -> reconnect twice -> edit 8 to 6 -> reopen -> undo -> untimed repeat', async () => {
+  const cat = JSON.parse(readFileSync(new URL('../src/ghostie/writing/writing-catalogue.v1.json', import.meta.url), 'utf8'))
+  const restart = cat.programmes.find(p => p.programmeId === 'restart-7')
+  const db = new MemoryDb('ghostie-writing:owner-a:dest-1')
+  let serverRunRevision = 0
+  let serverSessionRevision = 0
+  let serverCompRevision = 0
+
+  const t = fakeTransport(env => {
+    if (env.kind === 'run.start' || env.kind === 'run.pivot') {
+      serverRunRevision++
+      return applied(env, { revision: serverRunRevision })
+    }
+    if (env.kind === 'step.complete') {
+      serverCompRevision = 1
+      serverSessionRevision = 1
+      return applied(env, {
+        revision: 1,
+        completion: { completionId: env.entityId, runId: env.payload.runId, stepId: env.payload.stepId, stepRevision: env.payload.stepRevision, generation: env.payload.generation, state: 'active', responseId: null },
+        session: env.payload.session ? { sessionId: env.payload.session.sessionId, revision: 1, state: 'active', primaryInstrument: 'writing', tags: ['writing'], localDate: '2026-12-19', recordedSeconds: env.payload.session.seconds, estimated: true } : null,
+      })
+    }
+    if (env.kind === 'session.correct') {
+      serverSessionRevision++
+      return applied(env, { revision: serverSessionRevision })
+    }
+    if (env.kind === 'step.undo') {
+      serverCompRevision++
+      return applied(env, { revision: serverCompRevision })
+    }
+    return applied(env)
+  })
+
+  const s = new WritingSync({ db, cache: db, transport: t, owner: OWNER, deviceId: 'phone-test', clock, newId })
+  const started = await s.startRun(restart, 'preview-start', cat.catalogueVersion)
+  await s.flush()
+
+  // Complete Days 1 and 2.
+  const r1 = (await s.runs())[0]
+  await s.complete(r1, nextStepFor(r1, await s.locals()), 'paper', null, 10)
+  await s.complete(r1, nextStepFor(r1, await s.locals()), 'paper', null, 10)
+  await s.flush()
+
+  // Pivot remaining 5 days to lyric hooks, keeping Days 1–2 intact.
+  const pivotPlan = buildPivotDraft(r1, (await s.locals()).map(l => ({ runId: l.runId, stepId: l.stepId, state: l.state })), 'hooks', cat)
+  assert.equal(pivotPlan.keptSteps.length, 2)
+  assert.equal(pivotPlan.replacementSteps.length, 5)
+  const pivoted = await s.pivotRun({ ...r1, revision: serverRunRevision }, 'preview-pivot', pivotPlan.replacementSteps, 'Focus on lyrics', cat.catalogueVersion)
+  await s.flush()
+
+  // Offline Day 3 on paper with 8 minutes -> reconnect twice.
+  t.down = true
+  const day3Step = nextStepFor(pivoted, await s.locals())
+  assert.equal(day3Step.position, 2)
+  assert.equal(day3Step.revision, 2)
+  const day3Local = await s.complete(pivoted, day3Step, 'paper', 'Notebook p. 7', 8)
+  await s.flush() // offline attempt 1
+  assert.equal(await s.remoteState(day3Local.key), 'pending')
+
+  t.down = false
+  for (const it of await s.outbox()) await db.write([{ store: 'outbox', key: it.operationId, value: { ...it, nextAt: 0 } }])
+  await s.flush()
+  await s.flush() // reconnect twice: no second completion sent!
+  assert.equal(await s.remoteState(day3Local.key), 'synced')
+  assert.equal(nextStepFor(pivoted, await s.locals()).position, 3, 'Day 4 is next')
+
+  // Edit 8 minutes to 6 minutes.
+  await s.setMinutes(day3Local.key, 6)
+  await s.flush()
+  const corr = t.sent.find(e => e.kind === 'session.correct')
+  assert.equal(corr.payload.editedTotalSeconds, 360)
+
+  // Reopen a brand-new client instance on the same storage (simulating clear chat / app restart) and undo once.
+  const reopened = new WritingSync({ db, cache: db, transport: t, owner: OWNER, deviceId: 'phone-test', clock, newId })
+  await reopened.load()
+  assert.equal(await reopened.undo(day3Local.key), 'queued')
+  await reopened.flush()
+  assert.equal(t.sent.filter(e => e.kind === 'step.undo').length, 1)
+  assert.equal(nextStepFor(pivoted, await reopened.locals()).position, 2, 'Day 3 reopened after undo')
+
+  // Repeat untimed: blank duration stays null/unknown, never zero.
+  const untimedLocal = await reopened.complete(pivoted, { ...day3Step, generation: 1 }, 'paper', null, null)
+  await reopened.flush()
+  const lastComplete = t.sent.filter(e => e.kind === 'step.complete').at(-1)
+  assert.equal(lastComplete.payload.session.seconds, null)
+  assert.equal(untimedLocal.minutes, null)
+})
+
+test('M20.3: Five Angles 12-min offline partial lock/reopen -> 5 angles + favourite -> candidate double-send -> Studio kept decision', async () => {
+  const cat = JSON.parse(readFileSync(new URL('../src/ghostie/writing/writing-catalogue.v1.json', import.meta.url), 'utf8'))
+  const hooks = cat.programmes.find(p => p.programmeId === 'hooks-7')
+  const db = new MemoryDb('ghostie-writing:owner-a:dest-1')
+  const t = fakeTransport(env => applied(env))
+  t.down = true
+
+  const s1 = new WritingSync({ db, cache: db, transport: t, owner: OWNER, deviceId: 'phone-test', clock, newId })
+  const r = await s1.startRun(hooks, 'prev-hooks', cat.catalogueVersion)
+  const step1 = r.steps[0]
+  assert.equal(step1.minutes, 12)
+  assert.equal(FIVE_ANGLES_FIELDS.length, 5)
+
+  // Write 2 angles offline, lock/close phone, reopen fresh client and verify partial draft survived.
+  const dKey = draftKey(r.id, step1.stepId, step1.revision)
+  await s1.saveDraft(dKey, 'typed', '', { angles: { direct: 'We stayed too late', image: 'Salt on the speaker grille' } })
+
+  const s2 = new WritingSync({ db, cache: db, transport: t, owner: OWNER, deviceId: 'phone-test', clock, newId })
+  const restored = await s2.draft(dKey)
+  assert.equal(restored.angles.image, 'Salt on the speaker grille')
+
+  // Complete remaining 3 angles, star 'crowd', save responses and complete Day 1.
+  const fullAngles = {
+    ...restored.angles,
+    symbol: 'The last ferry bell',
+    crowd: 'Hold the harbour line',
+    natural: 'I wasn’t ready to leave yet',
+  }
+  let favResp = null
+  for (const f of FIVE_ANGLES_FIELDS) {
+    const sr = await s2.saveFieldResponse(r, step1, f.id, 'typed', fullAngles[f.id], f.id === 'crowd')
+    if (f.id === 'crowd') favResp = sr
+  }
+  await s2.complete(r, step1, 'typed', null, 12, favResp.id)
+
+  // Send favourite line twice while offline -> single candidate.send operation.
+  const cap = await s2.capture('line', fullAngles.crowd, r.id, step1.stepId)
+  await s2.sendToStudio(cap.id, 'Chorus lift')
+  await s2.sendToStudio(cap.id, 'Chorus lift')
+  assert.equal((await s2.outbox()).filter(i => i.envelope.kind === 'candidate.send').length, 1)
+
+  // Reconnect and sync -> awaiting_audition; then Studio publishes 'kept' decision -> visible on phone!
+  t.down = false
+  for (const it of await s2.outbox()) await db.write([{ store: 'outbox', key: it.operationId, value: { ...it, nextAt: 0 } }])
+  await s2.flush()
+  const sentCap = (await s2.captures())[0]
+  assert.equal(sentCap.candidateState, 'awaiting_audition')
+
+  t.pages.candidates = () => ({
+    status: 200,
+    body: {
+      scope: 'candidates',
+      items: [{
+        phase: 'change',
+        entityKind: 'candidate',
+        entityId: sentCap.sent.candidateId,
+        revision: 2,
+        op: 'upsert',
+        data: { id: sentCap.sent.candidateId, revision: 2, ideaId: sentCap.id, state: 'kept', decisionNote: 'Won blind A/B chorus check' },
+      }],
+      nextCursor: 'cand-2',
+      hasMore: false,
+    },
+  })
+  await s2.pull('candidates')
+  const decidedCap = (await s2.captures())[0]
+  assert.equal(decidedCap.candidateState, 'kept')
+  assert.equal(decidedCap.decisionNote, 'Won blind A/B chorus check')
+})
+
+test('M17 & M18: book checkpoints award unit once; delayed Copywork never leaks source early; short drill leaves open challenge day open', async () => {
+  let now = new Date('2026-12-19T20:00:00Z')
+  const tickClock = { now: () => now, localDate: () => '2026-12-19', timeZone: () => 'Europe/Dublin' }
+  const t = fakeTransport(env => applied(env))
+  const s = new WritingSync({ db: new MemoryDb('d'), cache: new MemoryDb('c'), transport: t, owner: OWNER, deviceId: 'phone-test', clock: tickClock, newId })
+
+  const r = run([step(0, { minutes: 12 }), step(1)])
+  await s.cache.write([{ store: 'runs', key: r.id, value: r }])
+
+  // Book checkpoint: pause 10-min stage at 90s, then complete -> unit session awarded once even if saved again.
+  const unit = BOOK_CURRICULA[0]
+  const stage2 = unit.stages[1]
+  assert.equal(unit.stages[2].audioRequired, true, 'audio stage is reserved for desktop')
+  const paused = await s.saveBookCheckpoint({ bookId: unit.bookId, unitId: unit.unitId, stageId: stage2.stageId, fieldId: stage2.fieldId, remainingSeconds: 90, text: 'Box 1' })
+  assert.equal(paused.remainingSeconds, 90)
+  await s.saveBookCheckpoint({ bookId: unit.bookId, unitId: unit.unitId, stageId: stage2.stageId, fieldId: stage2.fieldId, remainingSeconds: 0, text: 'Boxes 1-3', awardMinutesOnComplete: 17 })
+  await s.saveBookCheckpoint({ bookId: unit.bookId, unitId: unit.unitId, stageId: stage2.stageId, fieldId: stage2.fieldId, remainingSeconds: 0, text: 'Boxes 1-3', awardMinutesOnComplete: 17 })
+  await s.flush()
+  assert.equal(t.sent.filter(e => e.kind === 'session.save' && e.payload.source === 'ghostie_book').length, 1, 'unit + warm-up awarded once')
+
+  // Delayed Copywork: source stays hidden during cooling AND when due until reconstruction is submitted!
+  const cwDrill = CRAFT_DRILLS.find(d => d.id === 'delayed-copywork')
+  const card = await s.createCopyworkCard('Study Verse', 'THE-SECRET-SOURCE-STANZA', '4 lines, ABAB, harbour turn', 60)
+  const coolingView = copyworkPromptView(card, now.getTime())
+  assert.equal(coolingView.status, 'cooling')
+  assert.equal(coolingView.revealedSource, null)
+  await assert.rejects(() => s.submitCopyworkReconstruction(card.id, 'Too early', cwDrill, 5), /still cooling/)
+
+  now = new Date('2026-12-19T21:05:00Z')
+  const dueView = copyworkPromptView(card, now.getTime())
+  assert.equal(dueView.status, 'due')
+  assert.equal(dueView.revealedSource, null, 'still hidden while reconstructing')
+
+  const completedCard = await s.submitCopyworkReconstruction(card.id, 'My reconstructed stanza', cwDrill, 5)
+  const afterView = copyworkPromptView(completedCard, now.getTime())
+  assert.equal(afterView.status, 'completed')
+  assert.equal(afterView.revealedSource, 'THE-SECRET-SOURCE-STANZA')
+
+  // Short drill saved its own record and NEVER completed the open challenge day!
+  assert.equal((await s.locals()).length, 0)
+  assert.equal(nextStepFor(r, await s.locals()).stepId, 'step-0')
+})
+
+test('M14 & M15 / M20.4: Song Anvil keeps independent dirty buffers across saves, undo, concurrent conflict and critique gate', () => {
+  const songA = { id: 1, revision: 1, stage: 'anvil', title: 'Song A', centralLine: 'Hook A', currentLyricsText: 'Verse A1', notes: 'Note A', humanNotes: 'Note A' }
+  const songB = { id: 2, revision: 1, stage: 'anvil', title: 'Song B', centralLine: 'Hook B', currentLyricsText: 'Verse B1', notes: 'Note B', humanNotes: 'Note B' }
+
+  let buffers = reconcileSongBuffers({}, [songA, songB])
+  // Edit both Song A and Song B independently.
+  buffers = editSongBuffer(buffers, songA, { lyrics: 'Verse A2 (edited)' })
+  buffers = editSongBuffer(buffers, songB, { lyrics: 'Verse B2 (unsaved work in progress)' })
+  assert.equal(buffers[1].dirty, true)
+  assert.equal(buffers[2].dirty, true)
+
+  // Save Song A -> server returns fresh overview with Song A at Rev 2 and Song B still at Rev 1.
+  const songASaved = { ...songA, revision: 2, currentLyricsText: 'Verse A2 (edited)' }
+  buffers = reconcileSongBuffers(buffers, [songASaved, songB], 1)
+  assert.equal(buffers[1].saveState, 'saved')
+  assert.equal(buffers[1].baseRevision, 2)
+  assert.equal(buffers[2].dirty, true, 'Song B dirty flag preserved across Song A save & refresh')
+  assert.equal(buffers[2].fields.lyrics, 'Verse B2 (unsaved work in progress)', 'Song B unsaved lyrics survived refresh!')
+
+  // Critique requires exact saved draft + explicit approval for that revision.
+  assert.equal(canCritiqueSong(buffers[2], songB).ok, false, 'dirty buffer cannot run critique')
+  assert.equal(canCritiqueSong(buffers[1], songASaved).ok, false, 'saved buffer still needs explicit approval')
+  buffers = setCritiqueApproval(buffers, songASaved, true)
+  assert.equal(canCritiqueSong(buffers[1], songASaved).ok, true)
+  buffers = editSongBuffer(buffers, songASaved, { lyrics: 'Verse A3' })
+  assert.equal(canCritiqueSong(buffers[1], songASaved).ok, false, 'newer edit invalidates critique approval')
+  buffers = undoSongBuffer(buffers, 1)
+  assert.equal(buffers[1].fields.lyrics, 'Verse A2 (edited)', 'undo restores previous snapshot')
+
+  // Concurrent edit from desktop advances Song B to Rev 2 while Song B is still dirty locally -> conflict with both versions preserved!
+  const songBRemote = { ...songB, revision: 2, currentLyricsText: 'Desktop competing Verse B' }
+  buffers = reconcileSongBuffers(buffers, [songASaved, songBRemote])
+  assert.equal(buffers[2].saveState, 'conflict')
+  assert.equal(buffers[2].fields.lyrics, 'Verse B2 (unsaved work in progress)')
+  assert.equal(buffers[2].conflictServer.currentLyricsText, 'Desktop competing Verse B')
 })

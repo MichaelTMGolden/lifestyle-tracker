@@ -122,6 +122,11 @@ public static class PractiseHubEndpoints
                     RecordedOn = s.RecordedOn, RecordedAt = s.RecordedAt, ReceivedAt = s.ReceivedAt, HabitId = s.HabitId,
                 })
                 .ToListAsync();
+            if (instrument == "writing")
+            {
+                var (owner, _) = await PersonalDashboard.Api.PractiseHubV2.PracticeOwner.ResolveAsync(db);
+                rows.AddRange(await PersonalDashboard.Api.PractiseHubV2.PracticeWritingHistory.V2SessionsForProgressAsync(db, owner, req.HttpContext.RequestAborted));
+            }
             return Results.Ok(PractiseProgress.Build(instrument, rows, ClientClock.From(req).Today));
         });
 

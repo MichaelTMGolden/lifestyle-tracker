@@ -1,10 +1,35 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Button, Card, Pill } from '../../ui'
-import { songsApi, type SongProject, type SongsOverview } from '../../songsApi'
+import { songsApi, type SongApiError, type SongProject, type SongsOverview } from '../../songsApi'
+import {
+  canCritiqueSong,
+  createBuffer,
+  editSongBuffer,
+  loadPersistedBuffers,
+  markBufferConflict,
+  markBufferFailed,
+  markBufferPending,
+  persistBuffers,
+  reconcileSongBuffers,
+  recordSongBackup,
+  setCritiqueApproval,
+  undoSongBuffer,
+  type SongBuffer,
+  type SongFields,
+} from './songBuffers'
 import './anvil.css'
 
 export interface SongAnvilProps {
   onScoreChanged?: () => void
+}
+
+const SAVE_STATE_LABEL: Record<SongBuffer['saveState'], { text: string; tone?: 'accent' | 'good' | 'warn' }> = {
+  clean: { text: 'Saved' },
+  dirty: { text: 'Unsaved draft', tone: 'warn' },
+  pending: { text: 'Saving…', tone: 'warn' },
+  saved: { text: 'Saved', tone: 'good' },
+  conflict: { text: 'Conflict · Needs review', tone: 'warn' },
+  failed: { text: 'Save failed', tone: 'warn' },
 }
 
 export function SongAnvil({ onScoreChanged }: SongAnvilProps) {
@@ -15,28 +40,27 @@ export function SongAnvil({ onScoreChanged }: SongAnvilProps) {
   const [newCentral, setNewCentral] = useState('')
   const [putInAnvil, setPutInAnvil] = useState(false)
   const [busyId, setBusyId] = useState<number | null>(null)
-  const [drafts, setDrafts] = useState<Record<number, { title: string; centralLine: string; lyrics: string; notes: string }>>({})
+  const [buffers, setBuffers] = useState<Record<number, SongBuffer>>(() => loadPersistedBuffers())
   const [expandedVaultId, setExpandedVaultId] = useState<number | null>(null)
 
-  const applyOverview = useCallback((res: SongsOverview) => {
-    setData(res)
-    const nextDrafts: Record<number, { title: string; centralLine: string; lyrics: string; notes: string }> = {}
-    for (const s of res.songs) {
-      nextDrafts[s.id] = {
-        title: s.title,
-        centralLine: s.centralLine ?? '',
-        lyrics: s.currentLyricsText,
-        notes: s.notes ?? '',
-      }
-    }
-    setDrafts(nextDrafts)
-    setErr(null)
-    setLoading(false)
+  const updateBuffers = useCallback((fn: (prev: Record<number, SongBuffer>) => Record<number, SongBuffer>) => {
+    setBuffers((prev) => {
+      const next = fn(prev)
+      persistBuffers(next)
+      return next
+    })
   }, [])
 
-  const load = useCallback(async () => {
+  const applyOverview = useCallback((res: SongsOverview, justSavedSongId: number | null = null) => {
+    setData(res)
+    updateBuffers((prev) => reconcileSongBuffers(prev, res.songs, justSavedSongId))
+    setErr(null)
+    setLoading(false)
+  }, [updateBuffers])
+
+  const load = useCallback(async (justSavedSongId: number | null = null) => {
     try {
-      applyOverview(await songsApi.songs())
+      applyOverview(await songsApi.songs(), justSavedSongId)
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Could not load songs')
       setLoading(false)
@@ -77,36 +101,88 @@ export function SongAnvil({ onScoreChanged }: SongAnvilProps) {
     }
   }
 
-  async function saveSong(song: SongProject, overrides?: Partial<SongProject>) {
-    const d = drafts[song.id]
+  function editField(song: SongProject, patch: Partial<SongFields>) {
+    updateBuffers((prev) => editSongBuffer(prev, song, patch))
+  }
+
+  function undoField(songId: number) {
+    updateBuffers((prev) => undoSongBuffer(prev, songId))
+  }
+
+  async function saveSong(
+    song: SongProject,
+    overrides?: Partial<SongProject> & { resolveLegacy?: boolean; forceRevision?: number },
+  ) {
+    const buf = buffers[song.id] ?? createBuffer(song)
+    const d = buf.fields
     setBusyId(song.id)
     setErr(null)
+    updateBuffers((prev) => markBufferPending(prev, song))
     try {
+      const notesChanged = d.humanNotes !== buf.serverFields.humanNotes
       await songsApi.updateSong(song.id, {
-        title: overrides?.title ?? d?.title ?? song.title,
-        centralLine: overrides?.centralLine !== undefined ? overrides.centralLine : d?.centralLine ?? song.centralLine,
-        currentLyricsText: d?.lyrics ?? song.currentLyricsText,
-        notes: d?.notes ?? song.notes,
+        title: overrides?.title ?? d.title,
+        centralLine: overrides?.centralLine !== undefined ? overrides.centralLine : d.centralLine,
+        currentLyricsText: overrides?.currentLyricsText !== undefined ? overrides.currentLyricsText : d.lyrics,
+        notes: overrides?.notes !== undefined ? overrides.notes : (notesChanged || overrides?.resolveLegacy ? d.humanNotes : undefined),
         inAnvil: overrides?.inAnvil,
         inCampaign: overrides?.inCampaign,
         bandLocked: overrides?.bandLocked,
         stage: overrides?.stage,
-        revision: song.revision,
+        revision: overrides?.forceRevision ?? buf.baseRevision ?? song.revision,
+        resolveLegacy: overrides?.resolveLegacy,
       })
-      await load()
+      await load(song.id)
       onScoreChanged?.()
     } catch (ex) {
-      setErr(ex instanceof Error ? ex.message : 'Could not save song')
+      const apiErr = ex as SongApiError
+      if (apiErr?.status === 409 && apiErr.conflict) {
+        updateBuffers((prev) =>
+          markBufferConflict(
+            prev,
+            song,
+            apiErr.conflict?.error ?? 'conflict',
+            apiErr.conflict?.message ?? apiErr.message,
+            apiErr.conflict?.current ?? null,
+          ),
+        )
+      } else {
+        const msg = ex instanceof Error ? ex.message : 'Could not save song'
+        updateBuffers((prev) => markBufferFailed(prev, song, msg))
+        setErr(msg)
+      }
     } finally {
       setBusyId(null)
     }
   }
 
+  function keepServerVersion(song: SongProject) {
+    const buf = buffers[song.id]
+    if (buf?.dirty) {
+      recordSongBackup({
+        songId: song.id,
+        baseRevision: buf.baseRevision,
+        fields: buf.fields,
+        reason: 'conflict_discarded_for_service',
+        savedAt: new Date().toISOString(),
+      })
+    }
+    const target = (buf?.conflictServer as SongProject | null) ?? song
+    updateBuffers((prev) => ({ ...prev, [song.id]: createBuffer(target) }))
+    void load()
+  }
+
   async function runCritique(song: SongProject) {
+    const buf = buffers[song.id] ?? createBuffer(song)
+    const gate = canCritiqueSong(buf, song)
+    if (!gate.ok) {
+      setErr(gate.reason)
+      return
+    }
     setBusyId(song.id)
     setErr(null)
     try {
-      await songsApi.critiqueSong(song.id)
+      await songsApi.critiqueSong(song.id, { expectedRevision: song.revision ?? 1, approved: true })
       await load()
       onScoreChanged?.()
     } catch (ex) {
@@ -116,11 +192,54 @@ export function SongAnvil({ onScoreChanged }: SongAnvilProps) {
     }
   }
 
-  async function removeSong(id: number) {
-    setBusyId(id)
+  async function archiveSong(song: SongProject) {
+    const buf = buffers[song.id]
+    if (buf?.dirty) {
+      recordSongBackup({
+        songId: song.id,
+        baseRevision: buf.baseRevision,
+        fields: buf.fields,
+        reason: 'archived_with_unsaved_draft',
+        savedAt: new Date().toISOString(),
+      })
+    }
+    await saveSong(song, { inAnvil: false, stage: 'archived' })
+  }
+
+  async function restoreArchivedSong(song: SongProject) {
+    setBusyId(song.id)
     setErr(null)
     try {
-      await songsApi.deleteSong(id)
+      await songsApi.updateSong(song.id, { stage: 'vault', inAnvil: false, revision: song.revision })
+      await load(song.id)
+      onScoreChanged?.()
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : 'Could not restore song')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function removeSong(song: SongProject) {
+    const buf = buffers[song.id]
+    if (buf?.dirty) {
+      recordSongBackup({
+        songId: song.id,
+        baseRevision: buf.baseRevision,
+        fields: buf.fields,
+        reason: 'local_delete_backup',
+        savedAt: new Date().toISOString(),
+      })
+    }
+    setBusyId(song.id)
+    setErr(null)
+    try {
+      await songsApi.deleteSong(song.id)
+      updateBuffers((prev) => {
+        const next = { ...prev }
+        delete next[song.id]
+        return next
+      })
       await load()
       onScoreChanged?.()
     } catch (ex) {
@@ -134,7 +253,91 @@ export function SongAnvil({ onScoreChanged }: SongAnvilProps) {
   if (!data) return <Card>{err ?? 'Writing Anvil unavailable'}</Card>
 
   const anvilSongs = data.songs.filter((s) => s.inAnvil && s.stage !== 'shipped' && s.stage !== 'archived')
-  const otherSongs = data.songs.filter((s) => !s.inAnvil || s.stage === 'shipped')
+  const otherSongs = data.songs.filter((s) => (!s.inAnvil || s.stage === 'shipped') && s.stage !== 'archived')
+  const archivedSongs = data.songs.filter((s) => s.stage === 'archived')
+
+  const renderConflictAndLegacy = (s: SongProject, buf: SongBuffer) => (
+    <>
+      {s.legacyDisagreement && (
+        <div className="anvil-conflict-box" role="alert">
+          <strong>Legacy lyric snapshot disagrees with shared lyric</strong>
+          <span>Both versions and your human notes were kept. Choose which lyric becomes authoritative:</span>
+          <div className="anvil-compare-grid">
+            <div>
+              <div className="anvil__meta">Shared lyric (Rev {s.revision ?? 1})</div>
+              <div className="anvil-compare-pane">{s.legacyDisagreement.sharedLyrics || '(blank)'}</div>
+            </div>
+            <div>
+              <div className="anvil__meta">Legacy embedded snapshot</div>
+              <div className="anvil-compare-pane">{s.legacyDisagreement.embeddedLyrics || '(blank)'}</div>
+            </div>
+          </div>
+          <div className="anvil__actions">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={busyId === s.id}
+              onClick={() => void saveSong(s, { currentLyricsText: s.currentLyricsText, resolveLegacy: true })}
+            >
+              Keep shared lyric
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busyId === s.id}
+              onClick={() => {
+                const chosen = s.legacyDisagreement?.embeddedLyrics ?? ''
+                editField(s, { lyrics: chosen })
+                void saveSong(s, { currentLyricsText: chosen, resolveLegacy: true })
+              }}
+            >
+              Use legacy snapshot
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {buf.saveState === 'conflict' && (
+        <div className="anvil-conflict-box" role="alert">
+          <strong>
+            {buf.conflictReason === 'archived'
+              ? 'Archived song conflict · Pending edit held for review'
+              : `Revision conflict · Your base Rev ${buf.baseRevision} vs service Rev ${buf.conflictServer?.revision ?? s.revision ?? '?'}`}
+          </strong>
+          <span>{buf.error ?? 'Both versions are preserved. Compare them before deciding.'}</span>
+          <div className="anvil-compare-grid">
+            <div>
+              <div className="anvil__meta">Your unsaved draft on this device</div>
+              <div className="anvil-compare-pane">{buf.fields.lyrics || '(blank)'}</div>
+            </div>
+            <div>
+              <div className="anvil__meta">Service version (Rev {buf.conflictServer?.revision ?? s.revision ?? 1})</div>
+              <div className="anvil-compare-pane">{buf.conflictServer?.currentLyricsText ?? s.currentLyricsText ?? '(blank)'}</div>
+            </div>
+          </div>
+          <div className="anvil__actions">
+            {buf.conflictReason !== 'archived' && (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busyId === s.id}
+                onClick={() => void saveSong(s, { forceRevision: buf.conflictServer?.revision ?? s.revision })}
+              >
+                Save my draft as next revision
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" disabled={busyId === s.id} onClick={() => keepServerVersion(s)}>
+              Keep service version (backup local draft)
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {buf.saveState === 'failed' && buf.error && (
+        <p role="alert" className="anvil__error">Save failed: {buf.error} (your draft is still held locally).</p>
+      )}
+    </>
+  )
 
   return (
     <section className="hb-sheet__section anvil" aria-labelledby="hb-anvil">
@@ -194,16 +397,34 @@ export function SongAnvil({ onScoreChanged }: SongAnvilProps) {
           </Card>
         )}
         {anvilSongs.map((s) => {
-          const d = drafts[s.id] ?? { title: s.title, centralLine: s.centralLine ?? '', lyrics: s.currentLyricsText, notes: s.notes ?? '' }
+          const buf = buffers[s.id] ?? createBuffer(s)
+          const d = buf.fields
           const a = s.analysis
           const busy = busyId === s.id
+          const stateBadge = SAVE_STATE_LABEL[buf.saveState]
+          const critiqueGate = canCritiqueSong(buf, s)
           return (
             <Card key={s.id} className="anvil-song">
+              <div className="anvil-status-row">
+                <span>
+                  Rev {s.revision ?? 1}
+                  {(s.dossierRevision ?? 0) > 0 ? ` · Hub dossier v${s.dossierRevision}` : ''}
+                  {(s.pendingCandidates ?? 0) > 0 ? ` · ${s.pendingCandidates} candidate${s.pendingCandidates === 1 ? '' : 's'} pending` : ''}
+                </span>
+                <div className="anvil__actions">
+                  <Pill tone={stateBadge.tone}>{stateBadge.text}</Pill>
+                  {buf.history.length > 0 && (
+                    <Button size="sm" variant="quiet" disabled={busy} onClick={() => undoField(s.id)}>
+                      Undo edit
+                    </Button>
+                  )}
+                </div>
+              </div>
               <div className="anvil__head">
                 <input
                   className="hb-input"
                   value={d.title}
-                  onChange={(e) => setDrafts((m) => ({ ...m, [s.id]: { ...d, title: e.target.value } }))}
+                  onChange={(e) => editField(s, { title: e.target.value })}
                   aria-label="Song title"
                 />
                 <Pill tone="good">Base {s.deterministicScore.toFixed(1)}/8.5</Pill>
@@ -212,15 +433,26 @@ export function SongAnvil({ onScoreChanged }: SongAnvilProps) {
                 className="hb-input"
                 placeholder="Central thesis line / chorus hook…"
                 value={d.centralLine}
-                onChange={(e) => setDrafts((m) => ({ ...m, [s.id]: { ...d, centralLine: e.target.value } }))}
+                onChange={(e) => editField(s, { centralLine: e.target.value })}
                 aria-label="Central line"
               />
               <textarea
                 className="anvil-song__textarea"
                 placeholder="Write verse / chorus / bridge stanzas separated by blank lines…"
                 value={d.lyrics}
-                onChange={(e) => setDrafts((m) => ({ ...m, [s.id]: { ...d, lyrics: e.target.value } }))}
+                onChange={(e) => editField(s, { lyrics: e.target.value })}
+                aria-label={`Lyrics for ${s.title}`}
               />
+              <textarea
+                className="anvil-notes-field"
+                placeholder="Human notes (kept separate from lyrics and Hub dossier)…"
+                value={d.humanNotes}
+                onChange={(e) => editField(s, { humanNotes: e.target.value })}
+                aria-label={`Notes for ${s.title}`}
+              />
+
+              {renderConflictAndLegacy(s, buf)}
+
               <div className="anvil-song__metrics">
                 <span className="anvil-metric-badge">Words <strong>{a.wordCount}</strong></span>
                 <span className="anvil-metric-badge">MATTR <strong>{(a.mattr * 100).toFixed(0)}%</strong></span>
@@ -261,11 +493,6 @@ export function SongAnvil({ onScoreChanged }: SongAnvilProps) {
                 >
                   {s.inCampaign ? 'In 6-Campaign ✓' : '+ 6-Campaign'}
                 </Button>
-                {data.criticEnabled && (
-                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => void runCritique(s)}>
-                    AI Critique
-                  </Button>
-                )}
                 <Button
                   size="sm"
                   variant="quiet"
@@ -282,7 +509,33 @@ export function SongAnvil({ onScoreChanged }: SongAnvilProps) {
                 >
                   Ship Song
                 </Button>
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  disabled={busy}
+                  onClick={() => void archiveSong(s)}
+                >
+                  Archive
+                </Button>
               </div>
+
+              {data.criticEnabled && (
+                <div className="anvil-critique-gate">
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="checkbox"
+                      checked={buf.critiqueApprovedForRevision === (s.revision ?? 1) && !buf.dirty}
+                      disabled={buf.dirty || buf.saveState === 'conflict'}
+                      onChange={(e) => updateBuffers((prev) => setCritiqueApproval(prev, s, e.target.checked))}
+                    />
+                    Approve sending saved Rev {s.revision ?? 1} for external critique
+                  </label>
+                  <Button size="sm" variant="ghost" disabled={busy || !critiqueGate.ok} onClick={() => void runCritique(s)}>
+                    AI Critique
+                  </Button>
+                  {buf.dirty && <span>Save changes first</span>}
+                </div>
+              )}
             </Card>
           )
         })}
@@ -291,66 +544,122 @@ export function SongAnvil({ onScoreChanged }: SongAnvilProps) {
       {otherSongs.length > 0 && (
         <Card>
           <h4 style={{ margin: '0 0 8px' }}>Song Vault &amp; Shipped Catalogue</h4>
-          {otherSongs.map((s) => (
-            <div key={s.id}>
-              <div className="anvil-vault-row">
-                <div>
-                  <strong>{s.title}</strong>{' '}
-                  <span className="anvil__meta">
-                    · {s.stage} · {s.analysis.wordCount}w · Score {s.deterministicScore.toFixed(1)}/8.5
-                    {s.inCampaign ? ' · Campaign' : ''}
-                    {s.bandLocked ? ' · Band Locked' : ''}
-                  </span>
-                </div>
-                <div className="anvil__actions">
-                  {s.stage !== 'shipped' && (
+          {otherSongs.map((s) => {
+            const buf = buffers[s.id] ?? createBuffer(s)
+            const stateBadge = SAVE_STATE_LABEL[buf.saveState]
+            return (
+              <div key={s.id}>
+                <div className="anvil-vault-row">
+                  <div>
+                    <strong>{s.title}</strong>{' '}
+                    <span className="anvil__meta">
+                      · {s.stage} · Rev {s.revision ?? 1} · {s.analysis.wordCount}w · Score {s.deterministicScore.toFixed(1)}/8.5
+                      {s.inCampaign ? ' · Campaign' : ''}
+                      {s.bandLocked ? ' · Band Locked' : ''}
+                      {buf.dirty ? ` · ${stateBadge.text}` : ''}
+                    </span>
+                  </div>
+                  <div className="anvil__actions">
+                    {s.stage !== 'shipped' && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busyId === s.id || data.anvilCount >= data.anvilMax}
+                        onClick={() => void saveSong(s, { inAnvil: true, stage: 'anvil' })}
+                      >
+                        Move to Anvil
+                      </Button>
+                    )}
                     <Button
                       size="sm"
-                      variant="ghost"
-                      disabled={busyId === s.id || data.anvilCount >= data.anvilMax}
-                      onClick={() => void saveSong(s, { inAnvil: true, stage: 'anvil' })}
+                      variant="quiet"
+                      onClick={() => setExpandedVaultId((id) => (id === s.id ? null : s.id))}
                     >
-                      Move to Anvil
+                      {expandedVaultId === s.id ? 'Close' : 'Edit'}
                     </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="quiet"
-                    onClick={() => setExpandedVaultId((id) => (id === s.id ? null : s.id))}
-                  >
-                    {expandedVaultId === s.id ? 'Close' : 'Edit'}
-                  </Button>
-                  <Button size="sm" variant="quiet" disabled={busyId === s.id} onClick={() => void removeSong(s.id)}>
-                    Delete
-                  </Button>
-                </div>
-              </div>
-              {expandedVaultId === s.id && drafts[s.id] && (
-                <div style={{ padding: '8px 0 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <input
-                    className="hb-input"
-                    value={drafts[s.id].centralLine}
-                    placeholder="Central line…"
-                    onChange={(e) =>
-                      setDrafts((m) => ({ ...m, [s.id]: { ...drafts[s.id], centralLine: e.target.value } }))
-                    }
-                  />
-                  <textarea
-                    className="anvil-song__textarea"
-                    value={drafts[s.id].lyrics}
-                    onChange={(e) =>
-                      setDrafts((m) => ({ ...m, [s.id]: { ...drafts[s.id], lyrics: e.target.value } }))
-                    }
-                  />
-                  <div className="anvil__actions">
-                    <Button size="sm" variant="primary" onClick={() => void saveSong(s)}>
-                      Save Draft
+                    <Button size="sm" variant="quiet" disabled={busyId === s.id} onClick={() => void archiveSong(s)}>
+                      Archive
+                    </Button>
+                    <Button size="sm" variant="quiet" disabled={busyId === s.id} onClick={() => void removeSong(s)}>
+                      Delete
                     </Button>
                   </div>
                 </div>
-              )}
+                {(expandedVaultId === s.id || buf.saveState === 'conflict') && (
+                  <div style={{ padding: '8px 0 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="anvil-status-row">
+                      <span>Rev {s.revision ?? 1}</span>
+                      <div className="anvil__actions">
+                        <Pill tone={stateBadge.tone}>{stateBadge.text}</Pill>
+                        {buf.history.length > 0 && (
+                          <Button size="sm" variant="quiet" onClick={() => undoField(s.id)}>
+                            Undo edit
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    <input
+                      className="hb-input"
+                      value={buf.fields.centralLine}
+                      placeholder="Central line…"
+                      onChange={(e) => editField(s, { centralLine: e.target.value })}
+                    />
+                    <textarea
+                      className="anvil-song__textarea"
+                      value={buf.fields.lyrics}
+                      onChange={(e) => editField(s, { lyrics: e.target.value })}
+                    />
+                    <textarea
+                      className="anvil-notes-field"
+                      placeholder="Human notes…"
+                      value={buf.fields.humanNotes}
+                      onChange={(e) => editField(s, { humanNotes: e.target.value })}
+                    />
+                    {renderConflictAndLegacy(s, buf)}
+                    <div className="anvil__actions">
+                      <Button size="sm" variant="primary" disabled={busyId === s.id} onClick={() => void saveSong(s)}>
+                        Save Draft
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </Card>
+      )}
+
+      {archivedSongs.length > 0 && (
+        <Card>
+          <details>
+            <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+              Archived Songs ({archivedSongs.length})
+            </summary>
+            <div style={{ marginTop: 8 }}>
+              {archivedSongs.map((s) => {
+                const buf = buffers[s.id] ?? createBuffer(s)
+                return (
+                  <div key={s.id} className="anvil-vault-row">
+                    <div>
+                      <strong>{s.title}</strong>{' '}
+                      <span className="anvil__meta">
+                        · archived · Rev {s.revision ?? 1}
+                        {(s.pendingCandidates ?? 0) > 0
+                          ? ` · ${s.pendingCandidates} candidate${s.pendingCandidates === 1 ? '' : 's'} held for review`
+                          : ''}
+                      </span>
+                      {buf.saveState === 'conflict' && renderConflictAndLegacy(s, buf)}
+                    </div>
+                    <div className="anvil__actions">
+                      <Button size="sm" variant="ghost" disabled={busyId === s.id} onClick={() => void restoreArchivedSong(s)}>
+                        Restore to Vault
+                      </Button>
+                    </div>
+                  </div>
+                )
+              })}
             </div>
-          ))}
+          </details>
         </Card>
       )}
     </section>

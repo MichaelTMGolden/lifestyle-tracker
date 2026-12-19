@@ -3,9 +3,21 @@
 // every 30 s while visible). Signing in as someone else switches to that owner's
 // own database; the earlier owner's work stays where it was and is never sent.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { CopyworkCard } from './model.ts'
 import { MemoryDb, dbName, lastOwner, openIndexedDb, rememberOwner, type LocalDb, type OwnerRef } from './store.ts'
-import { WritingSync, type Capture, type LocalCompletion, type OutboxItem, type Reply, type SyncStatus, type Transport } from './sync.ts'
-import type { Capabilities, CommandEnvelope, RunView } from './types.ts'
+import {
+  WritingSync,
+  type Capture,
+  type Draft,
+  type LocalBookState,
+  type LocalCompletion,
+  type LocalDrillRecord,
+  type OutboxItem,
+  type Reply,
+  type SyncStatus,
+  type Transport,
+} from './sync.ts'
+import type { Capabilities, CommandEnvelope, PreferenceView, RunView, WritingHistoryResponse } from './types.ts'
 
 const BASE = '/api/practise-hub/v2'
 
@@ -14,6 +26,11 @@ async function reply(res: Response): Promise<Reply> {
   try { body = await res.json() } catch { /* empty or not JSON */ }
   return { status: res.status, body, retryAfter: res.headers.get('Retry-After') }
 }
+
+const tzHeaders = () => ({
+  'X-Tz-Offset': String(new Date().getTimezoneOffset()),
+  'X-Tz-Zone': Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+})
 
 export const fetchTransport: Transport = {
   capabilities: () => fetch(`${BASE}/capabilities`, { credentials: 'include', cache: 'no-store' }).then(reply),
@@ -24,9 +41,23 @@ export const fetchTransport: Transport = {
   },
   command: (env: CommandEnvelope) => fetch(`${BASE}/commands`, {
     method: 'POST', credentials: 'include', cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', 'X-Dashboard-Action': '1' },
+    headers: { 'Content-Type': 'application/json', 'X-Dashboard-Action': '1', ...tzHeaders() },
     body: JSON.stringify(env),
   }).then(reply),
+}
+
+export async function fetchWritingHistory(): Promise<WritingHistoryResponse | null> {
+  try {
+    const res = await fetch(`${BASE}/writing/history`, {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: tzHeaders(),
+    })
+    if (!res.ok) return null
+    return (await res.json()) as WritingHistoryResponse
+  } catch {
+    return null
+  }
 }
 
 export function newUuid(): string {
@@ -54,7 +85,19 @@ export const browserClock = {
   localDate: () => new Intl.DateTimeFormat('en-CA', { timeZone: zone(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()),
 }
 
-export type Snapshot = { runs: (RunView & { pendingOp?: string })[]; locals: LocalCompletion[]; captures: Capture[]; outbox: OutboxItem[]; status: SyncStatus }
+export type Snapshot = {
+  runs: (RunView & { pendingOp?: string })[]
+  locals: LocalCompletion[]
+  captures: Capture[]
+  outbox: OutboxItem[]
+  drafts: Draft[]
+  preferences: PreferenceView[]
+  books: LocalBookState[]
+  drills: LocalDrillRecord[]
+  copywork: CopyworkCard[]
+  history: WritingHistoryResponse | null
+  status: SyncStatus
+}
 
 export type Writing =
   | { phase: 'loading' }
@@ -72,17 +115,42 @@ async function openOwner(owner: OwnerRef): Promise<{ db: LocalDb; durable: boole
 
 export function useWriting(): Writing & { setOfflineCopy: (on: boolean) => Promise<void>; syncNow: () => Promise<void> } {
   const [state, setState] = useState<Writing>({ phase: 'loading' })
-  const ref = useRef<{ sync: WritingSync; db: LocalDb; durable: boolean; offlineCopy: boolean } | null>(null)
+  const ref = useRef<{ sync: WritingSync; db: LocalDb; durable: boolean; offlineCopy: boolean; history: WritingHistoryResponse | null } | null>(null)
   const [generation, setGeneration] = useState(0)
 
   const publish = useCallback(async () => {
     const cur = ref.current
     if (!cur) return
     const s = cur.sync
-    const [runs, locals, captures, outbox] = await Promise.all([s.runs(), s.locals(), s.captures(), s.outbox()])
+    const [runs, locals, captures, outbox, drafts, preferences, books, drills, copywork] = await Promise.all([
+      s.runs(), s.locals(), s.captures(), s.outbox(), s.drafts(), s.preferences(), s.books(), s.drills(), s.copyworkCards(),
+    ])
     if (ref.current !== cur) return
-    setState({ phase: 'ready', sync: s, durable: cur.durable, offlineCopy: cur.offlineCopy, snap: { runs, locals, captures, outbox, status: s.status } })
+    setState({
+      phase: 'ready',
+      sync: s,
+      durable: cur.durable,
+      offlineCopy: cur.offlineCopy,
+      snap: {
+        runs, locals, captures, outbox, drafts, preferences, books, drills, copywork,
+        history: cur.history,
+        status: s.status,
+      },
+    })
   }, [])
+
+  const refreshHistory = useCallback(async () => {
+    const cur = ref.current
+    if (!cur) return
+    const hist = await fetchWritingHistory()
+    if (hist && ref.current === cur) {
+      cur.history = hist
+      if (cur.offlineCopy && cur.durable) {
+        await cur.db.write([{ store: 'meta', key: 'cachedHistory', value: hist }]).catch(() => {})
+      }
+      await publish()
+    }
+  }, [publish])
 
   // Open the signed-in owner's storage (or, offline, the last owner seen on this phone).
   useEffect(() => {
@@ -102,25 +170,34 @@ export function useWriting(): Writing & { setOfflineCopy: (on: boolean) => Promi
       const { db, durable } = await openOwner(owner)
       if (cancelled) { db.close(); return }
       const offlineCopy = durable && (await db.get<boolean>('meta', 'offline')) === true
+      const cachedHistory = durable ? ((await db.get<WritingHistoryResponse>('meta', 'cachedHistory')) ?? null) : null
       const sync = new WritingSync({ db, cache: offlineCopy ? db : new MemoryDb('runs'), transport: fetchTransport, owner, deviceId: deviceId(), clock: browserClock, newId: newUuid })
       await sync.load()
-      if (caps) { sync.grantVersion = caps.grantVersion; sync.catalogueVersion = caps.catalogueVersion }
-      ref.current = { sync, db, durable, offlineCopy }
+      if (caps) { sync.grantVersion = caps.grantVersion; sync.catalogueVersion = caps.catalogueVersion; sync.grantedScopes = caps.scopes }
+      ref.current = { sync, db, durable, offlineCopy, history: cachedHistory }
       unsubscribe = sync.subscribe(() => void publish())
       await publish()
-      if (caps) { await sync.flush(); await sync.pullAll() }
+      if (caps) {
+        await sync.flush()
+        await sync.pullAll()
+        await refreshHistory()
+      }
     })()
     return () => { cancelled = true; unsubscribe(); ref.current?.db.close(); ref.current = null }
-  }, [generation, publish])
+  }, [generation, publish, refreshHistory])
 
   const syncNow = useCallback(async () => {
     const cur = ref.current
     if (!cur) return
     const r = await cur.sync.refreshCapabilities()
     if (r === 'owner_changed') { setState({ phase: 'loading' }); setGeneration(g => g + 1); return }
-    if (r === 'ok') { await cur.sync.flush(); await cur.sync.pullAll() }
+    if (r === 'ok') {
+      await cur.sync.flush()
+      await cur.sync.pullAll()
+      await refreshHistory()
+    }
     await publish()
-  }, [publish])
+  }, [publish, refreshHistory])
 
   // Foreground, reconnect and every 30 s while visible.
   useEffect(() => {
@@ -144,7 +221,8 @@ export function useWriting(): Writing & { setOfflineCopy: (on: boolean) => Promi
       const pending = new Set((await cur.sync.outbox()).map(i => i.operationId))
       await cur.db.write([
         ...kept.filter(r => !(r.pendingOp && pending.has(r.pendingOp))).map(r => ({ store: 'runs' as const, key: r.id })),
-        ...['prompts', 'candidates'].map(s => ({ store: 'cursors' as const, key: s })),
+        { store: 'meta', key: 'cachedHistory' },
+        ...['prompts', 'candidates', 'writing_progress', 'coaching_summaries'].map(s => ({ store: 'cursors' as const, key: s })),
       ])
     }
     cur.offlineCopy = on

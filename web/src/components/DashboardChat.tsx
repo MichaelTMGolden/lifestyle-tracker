@@ -182,7 +182,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
       if (appliedKind) reflectChange(appliedKind)
       else if (goalHabitId) void goalDetail.refetch()
       setHistory(previous => [...previous.map(m => m.action && !m.outcome ? { ...m, outcome: 'Superseded.' } : m),
-        message, { role: 'assistant', requestId, content: reply, action, suggestedPromise, personalInbox, reviewReady, writing: appliedKind === WRITING_STEP || action?.kind === WRITING_STEP }])
+        message, { role: 'assistant', requestId, content: reply, action, suggestedPromise, personalInbox, reviewReady, writing: appliedKind === WRITING_STEP || action?.kind === WRITING_STEP || /writing challenge|ghostie writing/i.test(reply) }])
       setDraft('')
     } catch (e) {
       if (!request.signal.aborted) setError(e instanceof Error ? e.message : 'Please try again.')

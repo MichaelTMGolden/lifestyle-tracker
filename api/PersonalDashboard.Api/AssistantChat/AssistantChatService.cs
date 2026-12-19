@@ -51,6 +51,8 @@ public sealed partial class AssistantChatService(IHttpClientFactory clients, ICo
         if (input.RequestId is Guid challengeRequest && !ChatActions.IsPracticeReportInDiscussion(messages) &&
             ChatActions.ParseChallenge(messages[^1].Content) is { } challenge)
             return await actions.CompleteChallengeAsync(challenge, challengeRequest, clock, ct);
+        if (ChatActions.IsWritingProgressQuestion(messages[^1].Content))
+            return await actions.ReadWritingStatusAsync(clock, ct);
         if (ChatActions.ParsePracticeEdit(messages[^1].Content) is { } edit)
             return await actions.EditPracticeAsync(input, edit, clock, ct);
         // A report requires an explicit request on this turn. Never expose the audit as a model tool.

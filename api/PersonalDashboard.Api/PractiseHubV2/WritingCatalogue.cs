@@ -31,11 +31,17 @@ public static class WritingCatalogue
     /// <summary>Null when the steps match the catalogue; otherwise the first field to repair.</summary>
     public static (string Field, string Message)? Check(string? programmeId, IReadOnlyList<Contracts.PractiseHubV2.StepSnapshot> steps)
     {
-        if (programmeId is not null && Programmes.All(p => p.ProgrammeId != programmeId))
+        var allowCustomStep = programmeId is null or "one-off" || programmeId.StartsWith("custom-", StringComparison.Ordinal)
+            || programmeId.StartsWith("continue-", StringComparison.Ordinal);
+        if (programmeId is not null && !allowCustomStep && Programmes.All(p => p.ProgrammeId != programmeId))
             return ("programmeId", "That programme is not in the writing catalogue.");
+        if (programmeId == "one-off" && steps.Count != 1)
+            return ("steps", "A one-off run has exactly one step.");
         for (var i = 0; i < steps.Count; i++)
         {
             var s = steps[i];
+            if (allowCustomStep && (s.PromptRef.StartsWith("custom.", StringComparison.Ordinal) || s.PromptRef.StartsWith("manual.", StringComparison.Ordinal)))
+                continue;
             if (FindStep(s.PromptRef) is not { } entry) return ($"steps[{i}].promptRef", "That prompt is not in the writing catalogue.");
             if (entry.Minutes != s.Minutes || entry.PromptText != s.PromptText || entry.Area != s.Area || entry.StoppingRule != s.StoppingRule)
                 return ($"steps[{i}]", "The step differs from its catalogue entry.");

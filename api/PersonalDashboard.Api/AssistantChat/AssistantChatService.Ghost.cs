@@ -74,7 +74,7 @@ public sealed partial class AssistantChatService
     // Include shared data on one relevant read per turn, after tool selection, with actions disabled.
     private static bool UsesGhostPractice(ToolCall call, string question)
     {
-        bool music = Regex.IsMatch(question, @"\b(?:practi[cs](?:e|ing)|guitar|voice|vocals?|singing|music)\b", GhostOptions);
+        bool music = Regex.IsMatch(question, @"\b(?:practi[cs](?:e|ing)|guitar|voice|vocals?|singing|music|writing|songwriting|lyrics?)\b", GhostOptions);
         if (call.Function.Name is DayTool or NextActivityTool)
         {
             if (music) return true;
@@ -87,7 +87,7 @@ public sealed partial class AssistantChatService
         var args = ParseArguments(call);
         if (!args.TryGetProperty("area", out var area) || area.ValueKind != JsonValueKind.String) return false;
         return area.GetString() switch {
-            "practise_hub" or "practise_progress" => true,
+            "practise_hub" or "practise_progress" or "writing" => true,
             "goal_steps" or "focus" => music,
             "goals" => music || !args.TryGetProperty("query", out var query) || query.ValueKind == JsonValueKind.Null
                 || query.ValueKind == JsonValueKind.String && query.GetString() is "" or "focus" or "focused",
