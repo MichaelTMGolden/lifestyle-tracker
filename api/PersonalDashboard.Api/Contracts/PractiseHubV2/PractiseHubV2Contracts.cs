@@ -180,9 +180,10 @@ public sealed record RunStartPayload(
     string RunKind,
     Guid PreviewId,
     IReadOnlyList<StepSnapshot> Steps,
-    Guid? ReplacesRunId = null);
+    Guid? ReplacesRunId = null,
+    string? CatalogueVersion = null);
 
-public sealed record RunPivotPayload(Guid PreviewId, IReadOnlyList<StepSnapshot> Steps, string Reason);
+public sealed record RunPivotPayload(Guid PreviewId, IReadOnlyList<StepSnapshot> Steps, string Reason, string? CatalogueVersion = null);
 
 public sealed record RunArchivePayload(string? Reason);
 

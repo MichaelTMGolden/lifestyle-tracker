@@ -46,7 +46,7 @@ public static class PractiseHubV2Endpoints
     {
         var head = await db.PracticeChanges.Where(c => c.OwnerId == access.OwnerId).MaxAsync(c => (long?)c.Seq, ct) ?? 0;
         return new CapabilitiesResponse(V2Protocol.Version, access.OwnerId, access.DestinationId, access.GrantVersion, now,
-            config["PractiseHub:CatalogueVersion"], V2Protocol.CommandKinds, V2Protocol.Scopes.Where(access.Allows).ToList(), access.Choices,
+            WritingCatalogue.Version, V2Protocol.CommandKinds, V2Protocol.Scopes.Where(access.Allows).ToList(), access.Choices,
             access.SongIds?.ToList(), head.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 

@@ -32,6 +32,18 @@ public static partial class PracticeCommands
         return checks.Result();
     }
 
+    /// <summary>
+    /// A client that names its catalogue version must be on the server's: otherwise it refreshes
+    /// rather than mis-running a prompt. Matching versions also check every step against its entry.
+    /// </summary>
+    static Outcome? CheckCatalogue(Cmd c, string? version, string? programmeId, IReadOnlyList<StepSnapshot> steps)
+    {
+        if (version is null) return null;
+        if (version != WritingCatalogue.Version)
+            return Outcome.Conflicted("catalogue_refresh_required", null, new { catalogueVersion = WritingCatalogue.Version }, c.Env.Payload);
+        return WritingCatalogue.Check(programmeId, steps) is { } bad ? Outcome.Reject(bad.Field, "catalogue", bad.Message) : null;
+    }
+
     static PracticeStepSnapshot Snapshot(Cmd c, Guid runId, Guid previewId, StepSnapshot s) => new()
     {
         OwnerId = c.Owner, RunId = runId, StepId = s.StepId, Revision = s.Revision, Position = s.Position, Area = s.Area,
@@ -69,6 +81,7 @@ public static partial class PracticeCommands
             .Rule(p.PreviewId != Guid.Empty, "previewId", "required", "Start from an approved preview.");
         if (CheckSteps(p.Steps, checks) is { } bad) return bad;
         if (p.Steps.Any(s => s.Revision != 1)) return Outcome.Reject("steps", "revision", "New steps start at revision 1.");
+        if (CheckCatalogue(c, p.CatalogueVersion, p.ProgrammeId, p.Steps) is { } stale) return stale;
 
         var existing = await c.Db.PracticeRuns.FirstOrDefaultAsync(r => r.Id == c.Id && r.OwnerId == c.Owner, c.Ct);
         if (c.CheckRevision(existing?.Revision) is { } pre) return pre;
@@ -112,6 +125,8 @@ public static partial class PracticeCommands
         var checks = new Checks().Text("reason", p.Reason, 400)
             .Rule(p.PreviewId != Guid.Empty, "previewId", "required", "Pivot from an approved preview.");
         if (CheckSteps(p.Steps, checks) is { } bad) return bad;
+
+        if (CheckCatalogue(c, p.CatalogueVersion, null, p.Steps) is { } stale) return stale;
 
         var run = await c.Db.PracticeRuns.FirstOrDefaultAsync(r => r.Id == c.Id && r.OwnerId == c.Owner, c.Ct);
         if (run is null) return Outcome.Reject("entityId", "not_found", "No such run.");

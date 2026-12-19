@@ -320,6 +320,45 @@ public class PractiseHubV2Tests
     static StepSnapshot Step(Guid id, int revision = 1, int position = 0) =>
         new(id, revision, position, "rhythm_prosody", 10, "Stop after ten lines", null, null, "prompt.ref." + position, "Write ten lines.");
 
+    // ---- Writing catalogue (versioned contract file) ----
+
+    static StepSnapshot FromCatalogue(WritingCatalogue.Step s, int position) =>
+        new(Guid.NewGuid(), 1, position, s.Area, s.Minutes, s.StoppingRule, null, [], s.PromptRef, s.PromptText);
+
+    [Fact]
+    public async Task A_catalogue_run_starts_and_a_stale_catalogue_version_must_refresh()
+    {
+        var w = await Setup();
+        var programme = WritingCatalogue.Programmes.Single(p => p.ProgrammeId == "hooks-7");
+        Assert.Equal(7, programme.Steps.Count);
+        Assert.Equal(12, programme.Steps[0].Minutes); // Five Angles stays twelve minutes
+        var steps = programme.Steps.Select((s, i) => FromCatalogue(s, i)).ToList();
+
+        var stale = await Run(w, Env("run.start", Guid.NewGuid(), 0,
+            new RunStartPayload(programme.ProgrammeId, "1", "Restart", "programme", Guid.NewGuid(), steps, null, "writing-catalogue.v0")));
+        Assert.Equal(409, stale.HttpStatus);
+        Assert.Equal("catalogue_refresh_required", stale.Receipt!.Conflict!.Reason);
+
+        var edited = steps.Select((s, i) => i == 2 ? s with { Minutes = 99 } : s).ToList();
+        var mismatch = await Run(w, Env("run.start", Guid.NewGuid(), 0,
+            new RunStartPayload(programme.ProgrammeId, "1", "Restart", "programme", Guid.NewGuid(), edited, null, WritingCatalogue.Version)));
+        Assert.Equal(422, mismatch.HttpStatus);
+        Assert.Equal("steps[2]", mismatch.Receipt!.Errors![0].Field);
+
+        var ok = await Run(w, Env("run.start", Guid.NewGuid(), 0,
+            new RunStartPayload(programme.ProgrammeId, "1", "Restart", "programme", Guid.NewGuid(), steps, null, WritingCatalogue.Version)));
+        Assert.Equal(200, ok.HttpStatus);
+        Assert.Equal(7, await w.Db.PracticeStepSnapshots.CountAsync());
+    }
+
+    [Fact]
+    public async Task Capabilities_report_the_shipped_catalogue_version()
+    {
+        Assert.Equal("writing-catalogue.v1", WritingCatalogue.Version);
+        Assert.All(WritingCatalogue.Programmes.SelectMany(p => p.Steps), s => Assert.Equal("unknown", s.Area));
+        await Task.CompletedTask;
+    }
+
     static async Task<(Guid run, Guid step)> StartRun(World w)
     {
         var run = Guid.NewGuid();
