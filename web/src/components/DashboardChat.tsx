@@ -41,6 +41,7 @@ export function AssistantLauncher({ onOpen }: { onOpen: () => void }) {
 }
 
 import { GhostMark } from '../contrast/icons'
+import { ghostieDraftScope, readGhostieDraft, suggestionChoice, writeGhostieDraft } from './ghostieDraft'
 
 export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedbackSaved, onOpenFeedback, inline }: {
   inline?: boolean
@@ -51,7 +52,8 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
   const { notifyChange } = useTimer()
   const [history, setHistory] = useState<Message[]>([])
   const conversation = useRef<string | null>(null)
-  const [draft, setDraft] = useState('')
+  const draftScopeKey = ghostieDraftScope(oweItemKey, goalHabitId)
+  const [draft, setDraft] = useState(() => readGhostieDraft(draftScopeKey))
   const [pending, setPending] = useState<Message | null>(null)
   const [error, setError] = useState('')
   const [savingAction, setSavingAction] = useState(false)
@@ -84,6 +86,7 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
   const canSend = canCompose && content.length > 0
 
   useEffect(() => () => activeRequest.current?.abort(), [])
+  useEffect(() => { writeGhostieDraft(draftScopeKey, draft) }, [draft, draftScopeKey])
   useEffect(() => {
     function clearMail() {
       inboxRevision.current++
@@ -141,10 +144,12 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
     if (goalHabitId && ['step_done', 'backlog_add', 'switch_focus', 'focus_goal'].includes(kind)) void refreshFocusGoals(queryClient, goalHabitId, true)
   }
 
-  async function submit() {
-    if (!canSend || activeRequest.current || actionInFlight.current) return
-    const message: Message = { role: 'user', content }
-    const suggestion = oweItemKey && detail.isSuccess && acceptsSuggestedPromise(content) ? history.at(-1)?.suggestedPromise : null
+  async function submit(asked?: string) {
+    const text = (asked ?? draft).trim()
+    if (!canChat || changingGoal || text.length > userLimit || chatFull || !!pending || savingAction || !text || activeRequest.current || actionInFlight.current) return
+    if (asked != null) setDraft(asked)
+    const message: Message = { role: 'user', content: text }
+    const suggestion = oweItemKey && detail.isSuccess && acceptsSuggestedPromise(text) ? history.at(-1)?.suggestedPromise : null
     const saved = suggestion && detail.data ? trackedSuggestion(suggestion, detail.data.promises) : null
     if (saved) {
       const state = saved.completedAt ? 'complete' : 'tracked'
@@ -156,15 +161,15 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
     const inboxAtStart = inboxRevision.current
     activeRequest.current = request
     const messages = [...history.map(m => ({ role: m.role, content: historyText(m) })),
-      { role: message.role, content: suggestion ? 'Track my promise to ' + suggestion : content }]
+      { role: message.role, content: suggestion ? 'Track my promise to ' + suggestion : text }]
     setPending(message)
     setError('')
     setActionError('')
     try {
-      if (submitted.current?.content !== content) {
+      if (submitted.current?.content !== text) {
         // Never skip over a local reply to reach an older action. Retries keep the same target.
         const last = history.at(-1)
-        submitted.current = { content, id: crypto.randomUUID(),
+        submitted.current = { content: text, id: crypto.randomUUID(),
           previousRequestId: last?.role === 'assistant' ? last.requestId : undefined,
           focusGoal: draftScope.current ?? (goalDetail.data ? focusGoalScope(goalDetail.data) : undefined) }
       }
@@ -256,7 +261,10 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
             'Check for new open questions now',
             'What should I do next?',
           ].map(chip => (
-            <Button key={chip} size="sm" variant="quiet" onClick={() => { setDraft(chip); input.current?.focus() }}>
+            <Button key={chip} size="sm" variant="quiet" onClick={() => {
+              if (suggestionChoice(draft, !!pending || !!activeRequest.current) === 'keep') { input.current?.focus(); return }
+              setDraft(chip); input.current?.focus()
+            }}>
               {chip}
             </Button>
           ))}
@@ -336,7 +344,12 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
     {body}
     {!history.length && !pending && <div className="stack sep">
       {["What’s next?", "How are my pinned goals going?", "Who needs a reply?", `How much ${practice?.toLocaleLowerCase() || 'practice'} today?`].map(chip =>
-        <button key={chip} className="outline left" disabled={!canChat} onClick={() => { setDraft(chip); input.current?.focus() }}>{chip}</button>)}
+        <button key={chip} className="outline left" disabled={!canChat} onClick={() => {
+          const choice = suggestionChoice(draft, !!pending || !!activeRequest.current)
+          if (choice === 'ignore') return
+          if (choice === 'keep') { input.current?.focus(); return }
+          void submit(chip)
+        }}>{chip}</button>)}
     </div>}
     {(!!content || !!history.length || pending) && <Link className="quiet sep" to="/settings/chat-audit">Chat audit · Requests and replies kept privately for 7 days</Link>}
   </div>

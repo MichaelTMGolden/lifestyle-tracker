@@ -24,18 +24,6 @@
   padding:0;
 }
 #contrast-shell .settings-view .warn .link { margin-inline-start:6px; }
-#contrast-shell .settings-view .audit-tools > summary::after {
-  content: '';
-  display:inline-block;
-  vertical-align:middle;
-  margin:-3px 4px 0 8px;
-  width:5px;
-  height:5px;
-  border:solid currentColor;
-  border-width:0 1px 1px 0;
-  transform:rotate(45deg);
-}
-#contrast-shell .settings-view .audit-tools[open] > summary::after { transform: rotate(225deg); margin-top:1px; }
 #contrast-shell .settings-view .audit-detail .entry { margin-block: 0 12px; }
 #contrast-shell .settings-view .audit-detail p { white-space: pre-wrap; }
 @container(min-width:651px) {
@@ -46,22 +34,32 @@
 #contrast-shell .settings-view .settings-advanced summary { padding-block: 5px; font-size: 13px; font-weight: 575; }
 #contrast-shell .settings-view .settings-advanced > .stack { margin-top: 10px; }
 #contrast-shell .settings-view .settings-advanced h3 { margin-top: 12px; font-size: 18px; }
-#contrast-shell .settings-view .feedback-options { display:flex; align-items:center; gap:8px; justify-content:space-between; }
+#contrast-shell .settings-view .feedback-options {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  justify-content:space-between;
+  min-height:1.45em;
+  line-height:1.45;
+}
 #contrast-shell .settings-view .feedback-options select {
   display:block;
   min-width:0;
   width:auto;
   padding:0;
   color:var(--quiet);
-  background:var(--bg);
+  background:transparent;
   border:none;
-  font-size:inherit;
+  font:inherit;
+  line-height:1.45;
   min-height:0;
   height:auto;
 }
 #contrast-shell .settings-view .feedback-options button.link {
   min-height:0;
+  padding:0;
   font:inherit;
+  line-height:1.45;
   flex-shrink:0;
 }
 #contrast-shell .settings-view .wb-saved { margin-top:14px; }
@@ -99,7 +97,7 @@
 #contrast-shell .settings-view .provider-body :is(.cn-muted,.cn-hint,.wb-hint,.cn-others__text),
 #contrast-shell .settings-view .audit-meta { color:var(--quiet); }
 @media (max-width:650px) {
-  #contrast-shell .settings-view .feedback-options { min-height:1lh; }
-  #contrast-shell .settings-view .feedback-options select { font-size:16px; }
-  #contrast-shell .settings-view .feedback-options :is(select,button.link) { min-height:36px; margin-block:-10px; }
+  #contrast-shell .settings-view .feedback-options { min-height:1.45em; }
+  #contrast-shell .settings-view .feedback-options select { font-size:12px; }
+  #contrast-shell .settings-view .feedback-options :is(select,button.link) { min-height:1.45em; margin-block:0; }
 }
