@@ -180,7 +180,7 @@ function QuickLog({ onClose, inline }: { onClose: () => void; inline?: boolean }
     <div className="heading"><h1>Quick log</h1></div>
     <div className="stack sep">
       {!editing && <div className="pair">
-        <button className="outline" disabled={busy} onClick={() => switchMode('custom')}><Ico name="pen" />Custom entry</button>
+        <button className="outline" disabled={busy} onClick={() => switchMode('custom')}><Ico name="pen" size={14} />Custom entry</button>
         <button className="primary" disabled={busy} onClick={() => switchMode('todo')}><Ico name="plus" />To-do</button>
       </div>}
       {editing && <div className="wrap">
@@ -208,7 +208,7 @@ function QuickLog({ onClose, inline }: { onClose: () => void; inline?: boolean }
           {h.tracksTime && <div className="wrap tight">
             {quickMinutes.map(minutes => <button key={minutes} className="subtle"
               disabled={busy || active || h.minutesToday + extra + minutes > dayLimit}
-              onClick={() => addTap({ id:h.id, minutes })}>+{minutes}</button>)}
+              onClick={() => addTap({ id:h.id, minutes })}>{'+' + minutes}</button>)}
             <button disabled={busy || active || editing} onClick={() => switchMode('custom', h.name + ' ')} className="link">Other</button>
           </div>}
         </div>

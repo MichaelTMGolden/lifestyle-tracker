@@ -432,13 +432,13 @@ html[data-ui=contrast] #root { max-width: none; padding: 0; margin: 0 }
 #contrast-shell a:is(.link,.quick) { color:var(--lav) }
 #contrast-shell a.primary { color:var(--on) }
 #contrast-shell a.quiet { color:var(--quiet) }
-#contrast-shell .homeTop{display:grid;grid-template-columns:fit-content(75%) auto;gap:0 9px;margin:0}
-#contrast-shell .homeTop>div{min-width:0;overflow-wrap:anywhere}
-#contrast-shell .homeTop .primary{grid-row:1/3;grid-column:2}
-#contrast-shell .homeTop .calendar{grid-column:1;flex-wrap:wrap;row-gap:0}
+#contrast-shell .homeTop{margin:0;flex-wrap:nowrap}
+#contrast-shell .homeTop .dayIntro{min-width:0;overflow-wrap:anywhere}
+#contrast-shell .homeTop .primary{flex-shrink:0;grid-column:2}
+#contrast-shell .homeTop .calendar{flex-wrap:wrap;row-gap:0}
 #contrast-shell .board .task.dailyTask{padding:0;border-bottom:0;margin:0;font-size:14px;line-height:1.4}
-#contrast-shell .board .dailyTask .grow.text{border-radius:8px;gap:6px}
-#contrast-shell .badge{border:0}
+#contrast-shell .board .dailyTask .grow.text{border-radius:8px;gap:6px;align-content:center}
+#contrast-shell .badge{border:0;font-family:var(--f)}
 #contrast-shell .phone-brand.brand{min-height:0}
 #contrast-shell .board .text{line-height:1.32}
 #contrast-shell .board .goalline{line-height:1.32;font-weight:575}
@@ -461,14 +461,14 @@ html[data-ui=contrast] #root { max-width: none; padding: 0; margin: 0 }
 #contrast-shell [data-page=quick] .stack{gap:0}
 #contrast-shell [data-page=quick] .stack>.wrap{padding-top:12px}
 #contrast-shell [data-page=quick] .stack>.pair{gap:10px}
-#contrast-shell :is([data-page=quick],[data-page=ghost],[data-page=focus],[data-page=focus-detail]){max-width:calc(620px - 2 * clamp(14px,2.4cqw,30px));margin-inline:auto}
+#contrast-shell main:has(> :is([data-page=quick],[data-page=ghost]),> div:not([hidden]) > :is([data-page=focus],[data-page=focus-detail])){max-width:620px;width:100%;margin-inline:auto}
 #contrast-shell [data-page=ghost] .assistant-log:empty{display:none}
 #contrast-shell [data-page=ghost] .assistant-log{max-height:46dvh;overflow-y:auto;min-height:0}
 #contrast-shell [data-page=ghost] .assistant-compose{display:grid;gap:var(--g);margin-top:calc(12px + var(--g));padding:0;border:0;background:transparent}
-#contrast-shell [data-page=ghost] .assistant-compose textarea{min-height:39px}
+#contrast-shell [data-page=ghost] .assistant-compose textarea{min-height:39px;padding-block:9px 7px}
 #contrast-shell [data-page=ghost] .assistant-compose + .stack{margin-top:var(--g)}
 @container(max-width:650px){
- #contrast-shell [data-page=ghost] .assistant-compose textarea{min-height:44px}
+ #contrast-shell [data-page=ghost] .assistant-compose textarea{min-height:44px;padding-block:10px 6px}
 }
 #contrast-shell [data-page=checkin] .entry{padding:18px}
 #contrast-shell [data-page=checkin] .pick{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
@@ -493,10 +493,12 @@ html[data-ui=contrast] #root { max-width: none; padding: 0; margin: 0 }
  #contrast-shell [data-page=checkin] .entry{padding:14px}
  #contrast-shell [data-page=quick] .pair{grid-template-columns:1fr}
  #contrast-shell #contrast-scroll{display:flex;flex-direction:column;height:100%;min-height:0}
- #contrast-shell main{flex:1;min-height:0;overflow:auto;scrollbar-width:none;scroll-padding-block:12px;overflow-anchor:none}
+ #contrast-shell #contrast-pane{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;scroll-padding-block:12px;overflow-anchor:none}
  #contrast-shell .phone-brand{display:inline;color:var(--ink);font:400 25px/1 DeskPirata,Georgia,serif}
  #contrast-shell .desktop-crumb{display:none}
+ #contrast-shell .back .ico{color:inherit}
  #contrast-shell .directory,#contrast-shell .board,#contrast-shell .paneGrid,#contrast-shell .goalColumns,#contrast-shell .tiles,#contrast-shell .cols,#contrast-shell .editor{grid-template-columns:minmax(0,1fr)}
+ #contrast-shell .homeTop .dayIntro{display:contents}
  #contrast-shell .homeTop .primary{grid-row:1}
  #contrast-shell .homeTop {margin-bottom:5px}
  #contrast-shell #contrast-head {flex-shrink:0; margin-top:env(safe-area-inset-top)}

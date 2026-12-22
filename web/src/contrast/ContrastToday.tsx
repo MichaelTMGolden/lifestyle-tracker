@@ -105,24 +105,26 @@ export default function ContrastToday() {
 
   return <div data-page="today">
     <div className="space topline homeTop">
-      <div>
-        <div className="label">{dayHeading()}</div>
-        <h1>Today</h1>
+      <div className="dayIntro">
+        <div>
+          <div className="label">{dayHeading()}</div>
+          <h1>Today</h1>
+        </div>
+        {meeting && <div className="calendar"><Ico name="cal" size={15} /><b>{clock(meeting.startsAt)}</b>{` ${meeting.title} · until ${clock(meeting.endsAt)}`}</div>}
       </div>
       <Link className="primary" to="/tasks?new=1"><Ico name="plus" size={16} />Add task</Link>
-      {meeting && <div className="calendar"><Ico name="cal" size={15} /><b>{clock(meeting.startsAt)}</b> {meeting.title} · until {clock(meeting.endsAt)}</div>}
     </div>
     {(bundle.isPending && !bundle.data) || (goals.isPending && !goals.data) ? <p role="status">Loading your dashboard…</p> : null}
     {bundle.isError && <p role="alert">Couldn't load today. <button type="button" className="link" onClick={() => void bundle.refetch()}>Retry</button></p>}
     {goals.isError && <p role="alert">Couldn't load goals. Tasks are still here. <button type="button" className="link" onClick={() => void goals.refetch()}>Retry</button></p>}
     <div className="board">
       <section data-zone="plan" aria-label="My tasks">
-        <div className="heading"><div className="line"><h2><Ico name="list" size={20} />My tasks</h2><span className="ms">{done.length} of {tasks.length}</span></div><Link className="link" to="/tasks">Plan <Ico name="arrow" size={14} /></Link></div>
+        <div className="heading"><div className="line"><h2><Ico name="list" size={20} />My tasks</h2><span className="ms">{`${done.length} of ${tasks.length}`}</span></div><Link className="link" to="/tasks">Plan <Ico name="arrow" size={14} /></Link></div>
         {taskError && <p className="warn" role="alert">{taskError}</p>}
         {visible.length === 0 && <div className="meta">{tasks.length === 0 ? 'All clear for today.' : 'Open tasks are done.'}</div>}
         {visible.map(task => <TaskRow key={task.kind + task.id} task={task} onComplete={next => void complete(task.kind, task.id, next)} />)}
         <div className="space rule">
-          {done.length ? <button type="button" className="quiet" onClick={() => setShowDone(value => !value)}><Ico name={showDone ? 'moreUp' : 'down'} size={14} />{done.length} completed</button> : <div className="meta">No completed tasks</div>}
+          {done.length ? <button type="button" className="quiet" onClick={() => setShowDone(value => !value)}><Ico name={showDone ? 'moreUp' : 'down'} size={14} />{`${done.length} completed`}</button> : <div className="meta">No completed tasks</div>}
           <Link className="link" to="/tasks?view=day-plan">Flexible plan</Link>
         </div>
       </section>
@@ -136,7 +138,7 @@ export default function ContrastToday() {
           for (const key of ['open-questions-bundle', 'today-bundle', 'day-plan', 'todos', 'work-brief', 'daily-pending']) void qc.invalidateQueries({ queryKey: [key] })
         }} />)}
         {followUps.length === 0 && <div className="meta">{questions.isError ? "Couldn't load follow-ups." : 'No open replies.'}</div>}
-        <div className="calendar sep"><Ico name="clock" size={13} />Slack &amp; Gmail{checked ? ' · Checked at ' + clock(checked) : ''}</div>
+        <div className="calendar sep"><Ico name="clock" size={13} />{checked ? `Slack & Gmail · Checked at ${clock(checked)}` : 'Slack & Gmail'}</div>
       </section>
       <section data-zone="habits" aria-label="Habits">
         <div className="heading"><h2><Ico name="habit" size={20} />Habits</h2><Link className="link" to="/habits">All habits <Ico name="arrow" size={14} /></Link></div>
@@ -193,7 +195,7 @@ function FollowUpRow({ item, onPromoted }: { item: OpenQuestionItem; onPromoted:
     {item.sourceUrl && /^https:\/\//i.test(item.sourceUrl) ?
       <a href={item.sourceUrl} target="_blank" rel="noopener noreferrer" aria-label={'Open source in ' + channel}>{mark === 'gmail' ? <GmailMark /> : <SlackMark />}</a>
       : mark === 'gmail' ? <GmailMark /> : <SlackMark />}
-    <Link className="grow text" to={'/brief?question=' + item.id}>{item.title}<small>{item.senderName} · {channel} · {when} <Ico name="right" size={11} /></small></Link>
+    <Link className="grow text" to={'/brief?question=' + item.id}>{item.title}<small>{`${item.senderName} · ${channel} · ${when} `}<Ico name="right" size={11} /></small></Link>
     <button type="button" className="link" aria-label={'Add to today · ' + item.title} disabled={busy} onClick={() => void promote()}><Ico name="plus" size={14} />Today</button>
     {error &&     <span className="warn" role="alert">{error}</span>}
   </div>

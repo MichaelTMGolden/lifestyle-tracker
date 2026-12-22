@@ -114,7 +114,7 @@ export function ChainCard({ c, today, linkedGoals, onSet, onDelete, compact = fa
     <div className="heading">
       <h2><button className="pd-heading-btn" aria-expanded={expanded}
         onClick={() => { setExpanded(!expanded); setSelected(null); setSlipping(false) }}>{c.name}</button></h2>
-      <b className="pd-counter">{value} / {c.target}</b>
+      <b className="pd-counter">{`${value} / ${c.target}`}</b>
     </div>
     <Meter label={c.name} value={value} max={c.target} />
     <div className="days">

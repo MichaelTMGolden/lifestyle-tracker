@@ -101,7 +101,7 @@ public static class GoalPreview
         }).OrderByDescending(s => s.Minutes).ToList();
         var total = sources.Sum(s => s.Minutes);
         var recent = ids.Sum(id => GoalMinuteFilter.SumOnOrAfter(
-            (byHabit.GetValueOrDefault(id) ?? []).Where(l => l.Date >= countFrom), weekAgo));
+            (byHabit.GetValueOrDefault(id) ?? []).Where(l => l.Date >= countFrom && l.Date <= today), weekAgo));
         var target = Math.Max(0, input.TargetMinutes);
         var remaining = Math.Max(0, target - total);
         var progress = target > 0 ? Math.Min(1.0, total / (double)target) : 0;

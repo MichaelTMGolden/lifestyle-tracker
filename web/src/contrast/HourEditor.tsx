@@ -102,8 +102,8 @@ function HourForm({ initial, habits }: { initial?: Goal; habits: Habit[] }) {
             <span className="label">Hours counted</span>
             <div aria-live="polite">
               {ready && total != null ? <>
-                <div className="space"><span className="numValue">{formatMinutes(total)} {targetMinutes > 0 && <small>/ {formatMinutes(targetMinutes)}</small>}</span>
-                  {targetMinutes > 0 && <b>{formatPercent(total, targetMinutes)}%</b>}</div>
+                <div className="space"><span className="numValue">{formatMinutes(total) + ' '}{targetMinutes > 0 && <small>{'/ ' + formatMinutes(targetMinutes)}</small>}</span>
+                  {targetMinutes > 0 && <b>{formatPercent(total, targetMinutes) + '%'}</b>}</div>
                 <div className="sep"><Rail value={total} max={targetMinutes} label="Hours counted" /></div>
               </> : !ready ? 'Awaiting setup' : !preview.isError && 'Calculating…'}
               {preview.isPlaceholderData && ready && <small>Updating the previous preview…</small>}

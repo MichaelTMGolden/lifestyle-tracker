@@ -68,6 +68,13 @@ test('a linked conversation stays out of the actionable preview when status chan
   assert.deepEqual(eligibleFollowUps(rows, '2026-12-21').map(q => q.id), [1,3])
 })
 
+test('pinned targets use the labelled seven dates, including a zero, independently of the older weekly total', () => {
+  const goal = { id: 8, name: 'Practice', targetMinutes: 30000, accumulatedMinutes: 7470,
+    weeklyMinutes: 180, remainingMinutes: 22530, pinned: true, archived: false, state: 'active' }
+  assert.equal(hourPin({ ...goal, sevenDayMinutes: 130 }).context, '+2h 10m in 7 days')
+  assert.equal(hourPin({ ...goal, sevenDayMinutes: 0 }).context, '375h 30m remaining')
+})
+
 test('skill and hour targets with the same ID lead to distinct details', () => {
   const time = hourPin({ id: 8, name: 'Practice', targetMinutes: 30_000, accumulatedMinutes: 7470,
     weeklyMinutes: 130, remainingMinutes: 22530, pinned: true, archived: false, state:'active' })

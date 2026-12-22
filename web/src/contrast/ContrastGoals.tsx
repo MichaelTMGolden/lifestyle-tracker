@@ -33,7 +33,7 @@ export default function ContrastGoals() {
   const ready = hours.data && skills.loaded && !skills.error
   return <div data-page="goals">
     <div className="space topline goalsTop">
-      <div className="overview"><h1>Goals</h1>{ready && <div className="meta">{count} pinned · {upNext} up next</div>}</div>
+      <div className="overview"><h1>Goals</h1>{ready && <div className="meta">{count + ' pinned · ' + upNext + ' up next'}</div>}</div>
       <div className="group">
         <button className="outline" onClick={() => navigate('/goals/hours/new')}><Ico name="clock" size={15} />New hour target</button>
         <button className="primary" onClick={() => navigate('/goals?new=1')}><Ico name="plus" size={15} />New skill goal</button>
@@ -146,7 +146,10 @@ function HourCard({ goal, habits }: { goal: Goal; habits: Habit[] }) {
       <button className="link" onClick={() => navigate(path + '/edit')} aria-label={'Edit ' + goal.name}><Ico name="pen" size={14} />{goal.setupPending ? 'Finish setup' : 'Edit'}</button>
     </div>
     {goal.setupPending ? <div className="meta">{formatMinutes(goal.accumulatedMinutes)} recorded from these habits.</div> : <>
-      <div className="space"><span className="numValue">{formatMinutes(goal.accumulatedMinutes)} <small>/ {formatMinutes(goal.targetMinutes)}</small></span><b className="accent">{formatPercent(goal.accumulatedMinutes, goal.targetMinutes)}%</b></div>
+      <div className="space">
+        <span className="numValue">{formatMinutes(goal.accumulatedMinutes) + ' '}<small>{'/ ' + formatMinutes(goal.targetMinutes)}</small></span>
+        <b className="accent">{formatPercent(goal.accumulatedMinutes, goal.targetMinutes) + '%'}</b>
+      </div>
       <Rail value={goal.accumulatedMinutes} max={goal.targetMinutes} label={goal.name} />
     </>}
     <div>{goal.sources.map(source => <div className="line rule rowItem" key={source.habitId}>
@@ -199,11 +202,11 @@ export function ContrastHourDetail() {
       <section className="stack" data-zone="goals" aria-label={goal.name}>
         {goal.setupPending ? <p>{amount} recorded. Choose a target, period and start date to track progress.</p> : <>
           <div className="entry stack">
-            <div className="space"><div className="big">{amount} <small>/ {formatMinutes(goal.targetMinutes)}</small></div>
-              <b className="accent">{formatPercent(goal.accumulatedMinutes, goal.targetMinutes)}%</b></div>
+            <div className="space"><div className="big">{amount + ' '}<small>{'/ ' + formatMinutes(goal.targetMinutes)}</small></div>
+              <b className="accent">{formatPercent(goal.accumulatedMinutes, goal.targetMinutes) + '%'}</b></div>
             <Rail value={goal.accumulatedMinutes} max={goal.targetMinutes} label={goal.name} />
             <div className="space"><div className="meta">{goal.remainingMinutes ? formatMinutes(goal.remainingMinutes) + ' remaining' : 'Target reached'}</div>
-              <span className="accent meta">+{formatMinutes(goal.weeklyMinutes)} in 7 days</span></div>
+              <span className="accent meta">{'+' + formatMinutes(goal.sevenDayMinutes ?? goal.weeklyMinutes) + ' in 7 days'}</span></div>
           </div>
           <div>
             <Info label="Time counted" value={periodLabel(goal)} />

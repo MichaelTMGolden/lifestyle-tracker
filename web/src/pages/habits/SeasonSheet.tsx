@@ -81,7 +81,7 @@ export function SeasonForm({ habits, current, onDone, compact = false }: { habit
         <p className="deskHelp">{habits.length ? 'You can still log all your other habits.' : 'Add a habit before starting a season.'}</p>
       </fieldset>
       <div className="entry stack">
-        <div className="label"><Ico name="cal" size={15} />Starts today · {new Date().toLocaleDateString('en-IE', { day: 'numeric', month: 'long' })}</div>
+        <div className="label"><Ico name="cal" size={15} />{`Starts today · ${new Date().toLocaleDateString('en-IE', { day: 'numeric', month: 'long' })}`}</div>
         <label>Name (optional)<input maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="Winter practice" /></label>
         <label>How long?<select value={length} onChange={e => setLength(e.target.value as Length)}>
           {lengths.map(l => <option key={l.value} value={l.value}>{l.label.replace(' mo', l.value === '1' ? ' month' : ' months')}</option>)}

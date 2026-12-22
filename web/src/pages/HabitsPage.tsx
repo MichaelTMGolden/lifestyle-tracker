@@ -176,7 +176,7 @@ export default function HabitsPage() {
         </div>
       </PageTitle>
       <div className="space sep">
-        <Expand label="Week, level and habit progress" summary={<div className="meta">{focus.filter(h => h.doneToday).length} of {focus.length} done today</div>}>
+        <Expand label="Week, level and habit progress" summary={<div className="meta">{`${focus.filter(h => h.doneToday).length} of ${focus.length} done today`}</div>}>
           <div className="meta">This week <b>{weekDone} of {weekTarget}</b>{longest > 0 && <> · longest run <b>{longest} {longest === 1 ? 'day' : 'days'}</b></>}</div>
           <div className="wrap"><Link className="link" to="/goals">Goals</Link><Link className="link" to="/stats">Stats</Link></div>
           <LevelCard level={levels.player} link />

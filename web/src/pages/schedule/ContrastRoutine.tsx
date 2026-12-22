@@ -90,7 +90,7 @@ export default function ContrastRoutine(p: Props) {
         {days.map(day => <button key={day.name} className="dest" aria-pressed={p.day === day.name} onClick={() => p.setDay(day.name)}>
           {p.day === day.name && <Ico name="cal" size={19} />}
           <span className="grow">{day.label}<small>{day.blocks.length ? day.blocks.map((block, i) =>
-            <Fragment key={block.id}>{i !== 0 && <br />}{time(block.startMinutes)} · {blockName(block)}{block.ghostProtected && ' · Protected'}</Fragment>) : 'No blocks'}</small></span>
+            <Fragment key={block.id}>{i !== 0 && <br />}{time(block.startMinutes) + ' · ' + blockName(block) + (block.ghostProtected ? ' · Protected' : '')}</Fragment>) : 'No blocks'}</small></span>
           <Ico name="right" />
         </button>)}
       </div>

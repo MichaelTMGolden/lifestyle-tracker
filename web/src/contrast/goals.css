@@ -8,7 +8,7 @@
 #contrast-shell .editor .pair>*{min-width:0}
 #contrast-shell .editor .sourceCheck .ico{flex-shrink:0}
 #contrast-shell .editor .sourceCheck input{flex-shrink:0}
-#contrast-shell .editor .goal-source-picker{display:block}
+#contrast-shell .editor .goal-source-picker{display:block;gap:normal}
 #contrast-shell .inlineStep input{min-width:0}
 @media (max-width:650px){
   #contrast-shell .goal-wide-title{display:none}

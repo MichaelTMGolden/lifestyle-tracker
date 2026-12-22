@@ -143,11 +143,12 @@ export default function ContrastBrief() {
   const workRow = (item: BriefItem, first = false) => <Destination key={item.key}
     title={first ? 'First work block' : item.title} note={first ? item.title : item.requestedBy || item.reason} icon={first ? 'flag' : undefined}
     go={() => tab === 'You owe' ? openOweChat(item.key) : completeBrief()} />
+  const date = new Date(day + 'T12:00:00Z').toLocaleDateString('en-IE', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'Europe/Dublin' })
+  const checked = latest && (dublinDay(new Date(latest)) === dublinDay() ? dublinTime(latest) : briefTimestamp(latest))
   return <>
     <div className="heading"><h1>Daily brief</h1></div>
-    <div className="meta"><button className="brief-time" onClick={completeBrief} title="Open the full brief, feedback and sync details" aria-label="Full brief and sync details">{day !== dublinDay() && 'Last saved · '}
-      {new Date(day + 'T12:00:00Z').toLocaleDateString('en-IE', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'Europe/Dublin' })}
-      {latest && ' · Checked at ' + (dublinDay(new Date(latest)) === dublinDay() ? dublinTime(latest) : briefTimestamp(latest))}
+    <div className="meta"><button className="brief-time" onClick={completeBrief} title="Open the full brief, feedback and sync details" aria-label="Full brief and sync details">
+      {[(day !== dublinDay() && 'Last saved'), date, checked && 'Checked at ' + checked].filter(Boolean).join(' · ')}
     </button></div>
     {questionError}
     {brief.error && <p role="alert">{brief.error.message} <button className="link" onClick={() => void brief.refetch()}>Retry</button></p>}
@@ -161,7 +162,7 @@ export default function ContrastBrief() {
         {provider.isPending && <p role="status">Checking open questions…</p>}
         <div className="sep">{visible.map(item => <div key={item.id} className="line rule follow">
           <Mark item={item} />
-          <button className="grow text" onClick={() => detail(item)}>{item.title}<small>{item.senderName} · {channel(item)} · {when(item)} <Ico name="right" size={11} /></small></button>
+          <button className="grow text" onClick={() => detail(item)}>{item.title}<small>{[item.senderName, channel(item), when(item)].filter(Boolean).join(' · ') + ' '}<Ico name="right" size={11} /></small></button>
           <button className="link" aria-label={'Add to today · ' + item.title} disabled={pending} onClick={() => void act(item, 'promote')}><Ico name="plus" size={14} />Today</button>
         </div>)}
         {bundle && !visible.length && <div className="meta">No open questions here.</div>}</div>

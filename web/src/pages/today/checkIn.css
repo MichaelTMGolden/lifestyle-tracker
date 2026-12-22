@@ -1,0 +1,7 @@
+#contrast-shell [data-page=checkin] .badge { font-family: var(--f); letter-spacing: inherit }
+#contrast-shell [data-page=checkin] .entry .label { font-weight: 660 }
+#contrast-shell [data-page=checkin] form .pick { display: flex }
+#contrast-shell [data-page=checkin] form .pick button { padding: 3px 6px }
+@container (max-width: 361px) {
+  #contrast-shell [data-page=checkin] form .pick button { padding-inline: 2px }
+}

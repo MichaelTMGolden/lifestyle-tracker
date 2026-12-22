@@ -19,7 +19,7 @@ public record GoalPacing(
     double? RequiredDailyRateMinutes, string? PaceStatus, double? PaceDeltaMinutesPerDay,
     double? ExpectedFraction, int? ProjectedVsTargetDays, int? PaceGapDays,
     string State, DateOnly? CompletedOn, bool Archived, bool CountAllTime,
-    List<GoalSourceDto> Sources, bool SetupPending = false, bool Pinned = false);
+    List<GoalSourceDto> Sources, bool SetupPending = false, bool Pinned = false, int SevenDayMinutes = 0);
 
 /// <summary>The same inclusive date filter used by goal pacing. Positive minutes only are loaded by the caller.</summary>
 public static class GoalMinuteFilter
@@ -40,8 +40,10 @@ public static class GoalPacingService
         // Reads can stamp or clear CompletedOn. Serialize with edits and retirement.
         await using var tx = await HourGoalWrites.LockAsync(db);
         var since28 = today.AddDays(-28);
-        // Seven local dates including today.
-        var weekAgo = today.AddDays(-6);
+        // Existing clients include the same weekday a week ago in weeklyMinutes.
+        // The dashboard explicitly labels its separate window as seven dates.
+        var weekAgo = today.AddDays(-7);
+        var sevenDayStart = today.AddDays(-6);
 
         var goals = await db.Goals
             .Include(g => g.Sources).ThenInclude(s => s.Habit)
@@ -90,6 +92,7 @@ public static class GoalPacingService
                 .Where(l => l.Date >= countFrom)
                 .ToList();
             var weekly = GoalMinuteFilter.SumOnOrAfter(logs, weekAgo);
+            var sevenDays = logs.Where(l => l.Date >= sevenDayStart && l.Date <= today).Sum(l => l.Minutes);
             var dailyRate = GoalMinuteFilter.SumOnOrAfter(logs, since28) / 28.0;
 
             // Lifetime rate spans since the goal started (additional) or since the
@@ -144,7 +147,7 @@ public static class GoalPacingService
                 requiredDaily is double rd ? Math.Round(rd, 2) : null, paceStatus,
                 paceDelta is double pdm ? Math.Round(pdm, 2) : null,
                 expectedFraction is double ef ? Math.Round(ef, 4) : null, projectedVsTarget, paceGapDays,
-                state, g.CompletedOn, g.Archived, g.CountAllTime, sources, g.SetupPending, pinnedIds.Contains(g.Id)));
+                state, g.CompletedOn, g.Archived, g.CountAllTime, sources, g.SetupPending, pinnedIds.Contains(g.Id), sevenDays));
         }
         if (newlyCompleted) await db.SaveChangesAsync();
         if (tx != null) await tx.CommitAsync();

@@ -3,10 +3,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-#contrast-shell .settings-view.settings-narrow {
-  max-width: calc(620px - 2 * clamp(14px, 2.4cqw, 30px));
-  margin-inline: auto;
-}
 #contrast-shell .settings-view summary { cursor: pointer; }
 #contrast-shell .settings-view summary.dest {
   display: flex;
@@ -43,8 +39,8 @@
 #contrast-shell .settings-view .audit-detail .entry { margin-block: 0 12px; }
 #contrast-shell .settings-view .audit-detail p { white-space: pre-wrap; }
 @container(min-width:651px) {
-  #contrast-shell .settings-view .paneGrid { grid-template-rows:auto 1fr; }
-  #contrast-shell .settings-view .paneGrid [data-zone=habits] { grid-column:2; grid-row:1/3; }
+  #contrast-shell main:has(> :not([hidden]) > .settings-narrow) { max-width:620px; margin-inline:auto; }
+  #contrast-shell .settings-view .settings-advanced { grid-column:1/-1; margin-top:var(--g); }
 }
 #contrast-shell .settings-view .settings-advanced { color:var(--quiet); }
 #contrast-shell .settings-view .settings-advanced summary { padding-block: 5px; font-size: 13px; font-weight: 575; }
@@ -103,8 +99,7 @@
 #contrast-shell .settings-view .provider-body :is(.cn-muted,.cn-hint,.wb-hint,.cn-others__text),
 #contrast-shell .settings-view .audit-meta { color:var(--quiet); }
 @media (max-width:650px) {
-  #contrast-shell .settings-view.settings-narrow { max-width:none; }
+  #contrast-shell .settings-view .feedback-options { min-height:1lh; }
   #contrast-shell .settings-view .feedback-options select { font-size:16px; }
-  #contrast-shell .settings-view .feedback-options button.link { min-height: 32px; }
-  #contrast-shell .settings-view .feedback-options { margin-block: -7px; }
+  #contrast-shell .settings-view .feedback-options :is(select,button.link) { min-height:36px; margin-block:-10px; }
 }

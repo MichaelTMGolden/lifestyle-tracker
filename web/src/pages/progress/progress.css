@@ -23,8 +23,9 @@
 #contrast-shell .pd-progress a.primary { font-weight:685 }
 #contrast-shell .pd-progress a.outline { font-weight:610 }
 #contrast-shell .pd-progress a.link { color:var(--lav); font-size:12.5px; font-weight:610 }
-#contrast-shell .pd-progress a.ghost { font-size:12px; gap:5px }
-#contrast-shell .pd-progress a.subtle { color:var(--lav); text-decoration:none; min-width:44px }
+#contrast-shell .pd-progress a.ghost { font-size:12px; font-weight:620; gap:5px }
+#contrast-shell .pd-progress a.subtle { color:var(--lav); text-decoration:none; min-width:44px; font-weight:610; text-align:center }
+#contrast-shell .pd-progress .entry .label { font-weight:660 }
 #contrast-shell .pd-progress a:hover { color: var(--lav) }
 #contrast-shell .pd-progress a.primary:hover { color:var(--on) }
 #contrast-shell .pd-progress .heat i[data-selected] { outline:2px solid currentColor; z-index:1 }
@@ -62,7 +63,7 @@
 #contrast-shell .pd-progress .pd-extra .hb-entries__list .hb-input { max-width:85px }
 #contrast-shell .pd-progress .pd-season .sourceCheck { cursor:pointer; padding-inline:0 }
 #contrast-shell .pd-progress .pd-season .sourceCheck input { margin-inline:0 }
-#contrast-shell .pd-progress .pd-season .deskHelp { color:var(--quiet); font-size:12px }
+#contrast-shell .pd-progress .pd-season .deskHelp { color:var(--quiet); font:450 12px/1.5 -apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol"; text-rendering:auto; font-synthesis:weight style small-caps }
 #contrast-shell .pd-progress .pd-extra .pd-substat { min-width:0; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 0 }
 #contrast-shell .pd-progress .pd-extra .pd-substat a { color:var(--lav) }
 #contrast-shell .pd-progress .pd-extra .pd-substat small { text-align:right }

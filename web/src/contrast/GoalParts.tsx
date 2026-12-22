@@ -17,7 +17,7 @@ export function Rail({ value, max, label }: { value: number; max: number; label:
 export function GoalLine({ pin }: { pin: PinMeter }) {
   const navigate = useNavigate()
   return <button type="button" className="goalline" onClick={() => navigate(pin.href)} aria-label={'View ' + pin.label}>
-    <span className="goaltop"><b>{pin.title}</b><span className="meta num">{pin.valueLabel} <Ico name="right" size={13} /></span></span>
+    <span className="goaltop"><b>{pin.title}</b><span className="meta num">{pin.valueLabel + ' '}<Ico name="right" size={13} /></span></span>
     <Rail value={pin.value} max={pin.max} label={pin.title} />
     {pin.context && <span className="goalcontext"><span>{pin.context}</span>
       <span className="num">{pin.max > 0 && formatPercent(pin.value, pin.max) + '%'}</span></span>}

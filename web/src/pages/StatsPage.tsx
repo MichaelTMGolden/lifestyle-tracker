@@ -90,10 +90,10 @@ export default function StatsPage() {
             <div className="entry"><div className="meta">Time logged</div><div className="big">{formatMinutes(yearMinutes)}</div></div>
           </div>
           <Expand label="Compare habits over the past year" summary={<>
-            <Info name="Best week" value={best ? `${best.days} habit-day${best.days === 1 ? '' : 's'}` : '–'} />
+            <Info name="Best week" value={best ? best.minutes > 0 ? formatMinutes(best.minutes) : `${best.days} habit-day${best.days === 1 ? '' : 's'}` : '–'} />
             <Info name="Longest run" value={topStreak ? `${topStreak.bestStreak} ${streakUnit(topStreak, topStreak.bestStreak)}` : '–'} />
           </>}>
-            {best && <p className="meta">Best week · week of {shortDate(best.start)}</p>}
+            {best && <p className="meta">Best week · week of {shortDate(best.start)} · {best.days} habit-day{best.days === 1 ? '' : 's'}</p>}
             {topStreak && <p className="meta">Longest run · {topStreak.name}</p>}
             <div className="meta sep">Last 30 days · Best run · 12 months</div>
             {summary.map(({ h, days, minutes }) => <div key={h.id} className="pd-substat">

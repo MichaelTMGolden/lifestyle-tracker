@@ -165,7 +165,7 @@ export default function ChatAuditPage() {
     return <div data-page="audit" className="settings-view settings-narrow">
       <div className="heading"><h1 ref={header} tabIndex={-1}>Chat audit</h1></div>
       <details className="audit-tools">
-        <summary className="meta">Last seven days · {conversation ? 'This chat' : outcome ? outcomes[outcome as AuditItem['outcome']] : 'Private history'}</summary>
+        <summary className="meta">{'Last seven days · ' + (conversation ? 'This chat' : outcome ? outcomes[outcome as AuditItem['outcome']] : 'Chat history')}</summary>
         <div className="entry stack sep">
           <div className="meta">Each entry expires after 7 days.</div>
           <label>Filter by outcome<select value={outcome} onChange={event => setOutcome(event.target.value)}>

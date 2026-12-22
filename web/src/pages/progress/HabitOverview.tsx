@@ -92,7 +92,7 @@ export function HabitOverview({ habit: h, cells, insights, hours, skills, onTogg
           <div className="space"><b>Today</b><strong>{h.tracksTime ? formatMinutes(h.minutesToday) : h.doneToday ? 'Done' : 'Open'}</strong></div>
           {h.tracksTime ? <div className="wrap tight">
             {[15,30,45,60].map(m => <button type="button" className="subtle" disabled={busy} key={m}
-              aria-label={`Log ${m} minutes of ${h.name}`} onClick={() => void act(async () => { await onLog(m) })}>+{m}</button>)}
+              aria-label={`Log ${m} minutes of ${h.name}`} onClick={() => void act(async () => { await onLog(m) })}>{`+${m}`}</button>)}
             <Link className="link" to="?log=1">Other</Link>
           </div> : <button type="button" className="primary" disabled={busy} onClick={() => void act(onToggle)}>{h.doneToday ? 'Undo check-in' : 'Mark done'}</button>}
         </div>

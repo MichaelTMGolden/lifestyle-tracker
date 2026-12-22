@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Ico, type IconName } from '../../contrast/icons'
 import type { HeatCell } from '../../ui/hooks'
+import { activitySeries } from './series'
 import './progress.css'
 
 export function PageTitle({ title, children }: { title: string; children?: ReactNode }) {
@@ -47,7 +48,8 @@ export function Meter({ label, value, max }: { label: string; value: number; max
   </span>
 }
 
-export function ActivityGrid({ cells, label }: { cells: HeatCell[]; label: string }) {
+export function ActivityGrid({ cells: history, label }: { cells: HeatCell[]; label: string }) {
+  const cells = activitySeries(history)
   const [selected, setSelected] = useState<string>()
   const at = cells.findIndex(c => c.date === selected)
   const short = cells.length === 28
@@ -65,7 +67,7 @@ export function ActivityGrid({ cells, label }: { cells: HeatCell[]; label: strin
         setSelected(cells[Math.min(cells.length - 1, Math.max(0, (at < 0 ? cells.length - 1 : at) + offset))]?.date)
       }}>
       {cells.map(c => <i key={c.date} title={c.title} aria-hidden="true"
-        style={{ ['--val' as string]: c.level * 25 + '%' }} data-selected={selected === c.date || undefined}
+        style={{ ['--val' as string]: c.percent + '%' }} data-selected={selected === c.date || undefined}
         onClick={() => setSelected(selected === c.date ? undefined : c.date)} />)}
     </div>
     {at >= 0 && <small role="status">{cells[at].title}</small>}

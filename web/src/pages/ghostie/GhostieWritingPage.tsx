@@ -786,7 +786,7 @@ export function Home({ snap, sync, onOpen, onNavigate, onFinish, contrast = fals
       <div className="heading"><h1>Ghostie Writing</h1>
         <button className="outline" type="button" onClick={openCurrent}>{primary && step ? 'Current exercise' : 'Start or continue'}</button>
       </div>
-      <div className="meta" title={summaryLine}>{completed} {completed === 1 ? 'exercise' : 'exercises'} · {minutes} min{untimed > 0 && ' reported · ' + untimed + ' untimed'}</div>
+      <div className="meta" title={summaryLine}>{`${completed} ${completed === 1 ? 'exercise' : 'exercises'} · ${minutes} min` + (untimed > 0 ? ' reported · ' + untimed + ' untimed' : '')}</div>
       <div className="cols sep writing-grid">
         <section className="stack" data-zone="goals" aria-label="Writing practice">
           <div className="entry stack">
@@ -823,7 +823,7 @@ export function Home({ snap, sync, onOpen, onNavigate, onFinish, contrast = fals
               return <Fragment key={r.id}>
                 <button type="button" className="dest" onClick={() => next ? onOpen(r.id) : onNavigate({ name: 'review' })}>
                   <Ico name="pen" size={19} /><span className="grow">{r.purpose}
-                    <small>{done} of {steps.length} days · {next ? titleOf(next, r) : 'Completed'}{r.pendingOp && ' · Waiting to sync'}</small>
+                    <small>{`${done} of ${steps.length} days · ${next ? titleOf(next, r) : 'Completed'}` + (r.pendingOp ? ' · Waiting to sync' : '')}</small>
                   </span><Ico name="right" />
                 </button>
                 <div className="rail" role="progressbar" aria-label="Challenge days" aria-valuenow={done} aria-valuemax={steps.length}>

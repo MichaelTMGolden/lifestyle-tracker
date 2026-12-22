@@ -5,7 +5,7 @@
 #contrast-shell .paneGrid .task { padding: 0; border-bottom: 0; font-size: 14px }
 #contrast-shell .plan-row .task > .drag-handle { margin-right: 7px }
 #contrast-shell .week .drop-target { outline: 2px solid var(--lav) }
-#contrast-shell .plan-width { max-width: calc(620px - 2 * clamp(14px, 2.4cqw, 30px)) }
+#contrast-shell main:has(> div:not([hidden]) > .plan-width) { width: 100%; max-width: 620px; margin-inline: auto }
 #contrast-shell .plan-width textarea { resize: none; min-height: 39px }
 #contrast-shell .plan-width form textarea { font-size: 14px; line-height: 1.32 }
 #contrast-shell .week.plan-days { grid-template-columns: repeat(7,minmax(0,1fr)) }

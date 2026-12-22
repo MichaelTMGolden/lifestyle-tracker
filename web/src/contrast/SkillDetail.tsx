@@ -54,7 +54,7 @@ function Detail({ goal, goals, habit }: { goal: SkillGoal; goals: SkillGoal[]; h
       <section data-zone="goals" aria-label="Goal progress">
         <div className="entry stack">
           <div className="space"><b>{placementNames[goal.placement]}</b>
-            <div className="meta">{tierNames[goal.tier]} · {goal.rewardXp.toLocaleString()} XP</div></div>
+            <div className="meta">{tierNames[goal.tier] + ' · ' + goal.rewardXp.toLocaleString() + ' XP'}</div></div>
           {goal.note && <div><div className="meta">Completion check</div><p>{goal.note}</p></div>}
           {goal.countTarget != null && <>
             <div className="space"><strong>{goal.countValue} / {goal.countTarget} {goal.countUnit}</strong>
@@ -66,7 +66,7 @@ function Detail({ goal, goals, habit }: { goal: SkillGoal; goals: SkillGoal[]; h
             <Rail value={goal.countValue} max={goal.countTarget} label={goal.title} />
           </>}
           <div className="space">
-            <div className="meta">Recorded practice · {formatMinutes(goal.investedMinutes ?? 0)}</div>
+            <div className="meta">{'Recorded practice · ' + formatMinutes(goal.investedMinutes ?? 0)}</div>
             {active && habit?.tracksTime && <button className="link" onClick={() => navigate('/focus/' + goal.habitId)}>Open Focus<Ico name="arrow" size={14} /></button>}
           </div>
           <div className="wrap">
@@ -125,7 +125,7 @@ function Checklist({ goal }: { goal: SkillGoal }) {
       skillGoalsApi.editStep(goal.id, editing, { title:title.trim() }), { onSuccess:reset })
   }
   return <>
-    <div className="heading section"><h2>Checklist</h2><span className="badge">{done} / {total}</span></div>
+    <div className="heading section"><h2>Checklist</h2><span className="badge">{done + ' / ' + total}</span></div>
     {goal.steps.map(s => <div key={s.id} className="line rule">
       <button className="tick" role="checkbox" aria-label={s.title} aria-checked={!!s.doneOn} disabled={!!goal.doneOn || action.isPending}
         onClick={() => { haptic(); action.mutate(() => skillGoalsApi.editStep(goal.id, s.id, { done:!s.doneOn })) }}>

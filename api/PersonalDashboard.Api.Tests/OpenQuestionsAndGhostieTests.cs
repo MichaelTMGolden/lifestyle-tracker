@@ -461,7 +461,9 @@ public sealed class OpenQuestionsAndGhostieTests
     public async Task WhatsApp_ingest_sync_snooze_wakeup_and_Ghostie_live_tools_work_end_to_end()
     {
         await using var db = CreateDb();
-        var now = DateTimeOffset.Parse("2026-12-15T15:00:00Z");
+        // SyncAsync reads the wall clock and filters the rolling inbox window.
+        // Anchor the ingested messages to that same window on every test run.
+        var now = DateTimeOffset.UtcNow;
 
         // 1. Ingest WhatsApp messages (one unanswered, one with placeholder ack)
         var stored = await WhatsAppSidecarClient.StoreBatchAsync(db,

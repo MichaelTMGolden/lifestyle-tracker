@@ -109,7 +109,7 @@ export default function ContrastShell({ children, onQuick, onChat, briefCount }:
   // inherit the previous screen's scroll offset. Restore on browser Back.
   const offsets = useRef(new Map<string, number>())
   useLayoutEffect(() => {
-    const pane = document.getElementById('main-content')
+    const pane = document.getElementById('contrast-pane')
     if (!pane) return
     const map = offsets.current
     const key = location.key
@@ -169,7 +169,9 @@ export default function ContrastShell({ children, onQuick, onChat, briefCount }:
           </div>
         </header>
         {!compact && strip}
-        <main id="main-content" tabIndex={-1}>{children}</main>
+        <div id="contrast-pane">
+          <main id="main-content" tabIndex={-1}>{children}</main>
+        </div>
       </div>
     </div>
     {compact && strip}

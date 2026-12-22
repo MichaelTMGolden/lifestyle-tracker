@@ -7,12 +7,12 @@ import { dateKey, recommendationTag } from '../dailyPlanning'
 import { useTodayBundle } from '../todayData'
 import { Button, Card, Pill, Ring, SectionHead, Skeleton, Spark, Stat, Tabs } from '../ui'
 import { useToast } from '../ui/hooks'
-import { ageDays, ago, daily, trend, trendIntervals, validReading } from './health/data'
+import { ageDays, ago, daily, trend, validReading } from './health/data'
 import './health/health.css'
 import { useContrast } from '../contrast/release'
 import { formatMinutes } from '../contrast/present'
 import { Choices, Expand, Heading, Info, Meter, MiniBars, PageTitle } from './progress/Progress'
-import { addDays } from './habits/insights'
+import { healthSeries } from './progress/series'
 
 const METRICS = [
   { key: 'sleep_score', label: 'Sleep score', fmt: (v: number) => Math.round(v).toString(), unit: '', better: 'up' },
@@ -148,10 +148,7 @@ export default function HealthPage() {
     const points = daily((series[i].data ?? []).filter(p => validReading(m.key, p)))
     return { metric: m, recent: trend(points, days, today).recent }
   }).find(m => m.recent.length)
-  const bars = trendIntervals(chart?.recent ?? [], days, today).map(({ start, end, value }) => {
-    return { value: value == null ? null : Math.round(value), label: end ? `−${end}d` : 'Now',
-      hint: `${addDays(today, -start)} – ${addDays(today, -end)} · ${value == null ? 'No data' : chart?.metric.fmt(value)}` }
-  })
+  const bars = chart && healthSeries(chart.metric, chart.recent, days, today)
   const stamp = sync.data?.lastSyncedAt ? new Date(sync.data.lastSyncedAt) : null
   const sleep = latest('sleep_total_min')
   const current = [
@@ -163,11 +160,9 @@ export default function HealthPage() {
   ]
   const baseline = trajectory.data?.metrics.filter(m => m.sampleCount > 0 || m.startingBaseline != null) ?? []
   const primary = baseline.filter(m => ['resting_hr', 'hrv'].includes(m.key))
-  const trendUnit = chart?.metric.key === 'sleep_score' || chart?.metric.key === 'body_battery' ? 'Out of 100'
-    : chart?.metric.key === 'sleep_total_min' ? 'minutes' : chart?.metric.unit
   return <div className="pd-progress" data-page="health">
     <PageTitle title="Health"><Link className="link" to="/settings/connect">Connections</Link></PageTitle>
-    <div className="meta">Garmin{stamp && <> · {dateKey(stamp) === today ? 'Today' : stamp.toLocaleDateString()}, {stamp.toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit' })}</>}</div>
+    <div className="meta">{stamp ? `Garmin · ${dateKey(stamp) === today ? 'Today' : stamp.toLocaleDateString()}, ${stamp.toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit' })}` : 'Garmin'}</div>
     <div className="cols paneGrid sep">
       <section data-zone="habits" aria-label="Today’s readiness">
         {bundle.error && <button className="link" onClick={() => void bundle.refetch()}>Retry today’s readings</button>}
@@ -188,8 +183,8 @@ export default function HealthPage() {
       <section data-zone="plan" aria-label="Trends">
         <Heading title="Trends" icon="trend" />
         <Choices options={ranges} current={range} onChoose={setRange} label="Trend range" />
-        {chart && <MiniBars key={chart.metric.key + range} label={chart.metric.label} rows={bars} />}
-        <Expand label="View all seven trends and comparisons" summary={<div className="meta">{chart ? [chart.metric.label, trendUnit].filter(Boolean).join(' · ') : 'View all readings'}</div>}>
+        {bars && <MiniBars key={bars.key + range} label={bars.label} rows={bars.rows} />}
+        <Expand label="View all seven trends and comparisons" summary={<div className="meta">{bars ? [bars.label, bars.unit].filter(Boolean).join(' · ') : 'View all readings'}</div>}>
           {trends}
         </Expand>
         <Heading title="Where I was → Where I am" />

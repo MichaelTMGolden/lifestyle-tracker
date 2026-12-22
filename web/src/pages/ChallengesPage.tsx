@@ -216,7 +216,7 @@ function CountCard({ c, linkedGoals, onChange, onFail, onDelete, compact = false
     <div className="label">Count</div>
     <div className="heading">
       <h2><button className="pd-heading-btn" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{c.name}</button></h2>
-      <b className="pd-counter">{fmtCount(c.total)} / {fmtCount(c.target)}</b>
+        <b className="pd-counter">{`${fmtCount(c.total)} / ${fmtCount(c.target)}`}</b>
     </div>
     <Meter label={c.name} value={c.total} max={c.target} />
     <form onSubmit={e => void add(e)}>

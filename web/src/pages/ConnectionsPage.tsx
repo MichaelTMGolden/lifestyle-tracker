@@ -139,7 +139,7 @@ function ConnectionDirectory({ connections, reload, children }: { connections: C
   }, [target, key])
   return <div data-page="connect" className="settings-view">
     <div className="heading"><h1>Connect</h1></div>
-    <div className="meta">Accounts and data sources</div>
+    <div className="meta">Connection status</div>
     <div className="directory sep">
       {groups.map(group => <section key={group.zone} data-zone={group.zone} aria-label={group.name}>
         <div className="heading"><h2>{group.name}</h2></div>

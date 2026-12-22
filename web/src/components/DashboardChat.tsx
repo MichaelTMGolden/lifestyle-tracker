@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query'
-import { get, send, type ApiError } from '../api'
+import { api, get, send, type ApiError } from '../api'
 import { useTimer } from '../timer/useTimer'
 import { openQuestionsKey } from '../openQuestions'
 import { oweDetailKey, workBriefApi, workFeedbackKey, workResultKey, type BriefItem } from '../workBrief'
@@ -69,6 +69,8 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
     queryFn: ({ signal }) => get<Status>(endpoint + '/status', { cache: 'no-store', signal }),
   })
   const ready = !status.isError && status.data?.configured && status.data.capabilities.includes('chat')
+  const habits = useQuery({ queryKey: ['habits'], queryFn: api.habits, enabled: !!inline && open && !!ready, staleTime: 60_000 })
+  const practice = habits.data?.find(h => h.tracksTime && h.showInQuickActions)?.name.trim()
   const detail = useQuery({ queryKey: oweDetailKey(oweItemKey ?? ''), enabled: !!oweItemKey && open, staleTime: 0, retry: false,
     networkMode: 'always', queryFn: ({ signal }) => workBriefApi.oweDetail(oweItemKey!, signal) })
   const goalDetail = useQuery({ queryKey: focusGoalKey(goalHabitId ?? 0), enabled: goalHabitId != null && open,
@@ -104,8 +106,8 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
     return () => window.removeEventListener('ghostie-prefill', onPrefill)
   }, [])
   useEffect(() => {
-    if (open && ready && window.matchMedia('(pointer: fine)').matches) input.current?.focus({ preventScroll: true })
-  }, [open, ready])
+    if (!inline && open && ready && window.matchMedia('(pointer: fine)').matches) input.current?.focus({ preventScroll: true })
+  }, [inline, open, ready])
   useEffect(() => {
     if (!open || !log.current) return
     const last = history.at(-1)
@@ -333,10 +335,10 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
     {!history.length && !pending && <div className="line sep"><GhostMark /><span>What can I help with?</span></div>}
     {body}
     {!history.length && !pending && <div className="stack sep">
-      {["What’s next?", "How are my pinned goals going?", "Who needs a reply?", "How much practice today?"].map(chip =>
+      {["What’s next?", "How are my pinned goals going?", "Who needs a reply?", `How much ${practice?.toLocaleLowerCase() || 'practice'} today?`].map(chip =>
         <button key={chip} className="outline left" disabled={!canChat} onClick={() => { setDraft(chip); input.current?.focus() }}>{chip}</button>)}
     </div>}
-    <Link className="quiet sep" to="/settings/chat-audit">Chat audit · Requests and replies kept privately for 7 days</Link>
+    {(!!content || !!history.length || pending) && <Link className="quiet sep" to="/settings/chat-audit">Chat audit · Requests and replies kept privately for 7 days</Link>}
   </div>
   return createPortal(<Sheet open={open} onClose={onClose} title={goalHabitId ? 'Goal chat' : 'Dashboard assistant'}
     labelledBy={goalHabitId ? 'assistant-goal-chat-title' : oweItemKey ? 'assistant-item-chat-title' : 'assistant-chat-title'} className={'assistant-panel' + (oweItemKey || goalHabitId || history.at(-1)?.personalInbox?.rows.length ? ' assistant-panel--item' : '')}>

@@ -110,12 +110,13 @@ export type PinMeter = {
   label: string
 }
 
-export function hourPin(goal: { id: number; name: string; targetMinutes: number; accumulatedMinutes: number; weeklyMinutes: number; remainingMinutes: number; archived: boolean; pinned?: boolean; setupPending?: boolean; state: string }): PinMeter | null {
+export function hourPin(goal: { id: number; name: string; targetMinutes: number; accumulatedMinutes: number; weeklyMinutes: number; sevenDayMinutes?: number; remainingMinutes: number; archived: boolean; pinned?: boolean; setupPending?: boolean; state: string }): PinMeter | null {
   if (!goal.pinned || goal.archived || goal.setupPending) return null
   const max = goal.targetMinutes
   const value = goal.accumulatedMinutes
   const reached = max > 0 && value >= max
-  const context = reached ? 'Target reached' : goal.weeklyMinutes > 0 ? '+' + formatMinutes(goal.weeklyMinutes) + ' in 7 days' : formatMinutes(goal.remainingMinutes) + ' remaining'
+  const recent = goal.sevenDayMinutes ?? goal.weeklyMinutes
+  const context = reached ? 'Target reached' : recent > 0 ? '+' + formatMinutes(recent) + ' in 7 days' : formatMinutes(goal.remainingMinutes) + ' remaining'
   return {
     key: 'hour:' + goal.id,
     title: goal.name,

@@ -87,7 +87,8 @@ public sealed class ContrastGoalAndPromotionTests
 
         var pacing = Assert.Single(await GoalPacingService.ComputeAsync(db, Today));
         Assert.Equal(224, pacing.AccumulatedMinutes);
-        Assert.Equal(56, pacing.WeeklyMinutes);
+        Assert.Equal(84, pacing.WeeklyMinutes);
+        Assert.Equal(56, pacing.SevenDayMinutes);
         Assert.Equal(6, pacing.DailyRateMinutes);
         Assert.Null(pacing.CompletedOn);
         Assert.False(pacing.Pinned);

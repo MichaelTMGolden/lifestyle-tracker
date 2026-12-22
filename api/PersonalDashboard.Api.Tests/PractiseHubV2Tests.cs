@@ -811,7 +811,8 @@ public class MusicPracticeGoalTests
         Assert.Null(g.ProjectedDate);
         Assert.Null(g.PaceStatus);
         Assert.Equal(100, g.AccumulatedMinutes);
-        Assert.Equal(50, g.WeeklyMinutes); // today and the six dates before it
+        Assert.Equal(100, g.WeeklyMinutes); // preserve the existing public API
+        Assert.Equal(50, g.SevenDayMinutes); // today and the six dates before it
         Assert.Null((await db.Goals.SingleAsync()).CompletedOn);
     }
 }

@@ -245,6 +245,7 @@ export interface Goal {
   progress: number
   remainingMinutes: number
   weeklyMinutes: number
+  sevenDayMinutes?: number
   dailyRateMinutes: number
   lifetimeDailyRateMinutes: number
   projectedDate: string | null
