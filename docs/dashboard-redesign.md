@@ -1,6 +1,6 @@
 # Dashboard layout and upgrade notes
 
-The original layout remains the default. Open Settings → Try the new layout to opt in on this device. Use Settings → Use the previous layout to switch back. A link ending in `?ui=contrast` or `?ui=classic` selects a preview for that tab, including navigation and refresh. Choosing in Settings clears the tab override. The layout choice does not delete or restore records.
+The redesigned layout opens by default on desktop and mobile. Devices with a saved preference keep it. Use Settings → Use the previous layout to switch back, or Settings → Try the new layout to return to the redesign. A link ending in `?ui=contrast` or `?ui=classic` selects a preview for that tab, including navigation and refresh. Choosing in Settings clears the tab override. The layout choice does not delete or restore records.
 
 ## Boundaries
 

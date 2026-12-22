@@ -23,7 +23,7 @@ try {
 
 export function contrastEnabled(): boolean {
   if (preview) return preview === 'contrast'
-  try { return localStorage.getItem(KEY) === 'contrast' } catch { return false }
+  try { return localStorage.getItem(KEY) !== 'classic' } catch { return true }
 }
 
 export function setContrastEnabled(on: boolean) {
@@ -49,5 +49,5 @@ export function applyContrastAttribute() {
 }
 
 export function useContrast() {
-  return useSyncExternalStore(subscribeContrast, contrastEnabled, () => false)
+  return useSyncExternalStore(subscribeContrast, contrastEnabled, () => true)
 }
