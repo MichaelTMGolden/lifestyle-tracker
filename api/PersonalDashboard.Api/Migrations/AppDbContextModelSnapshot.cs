@@ -862,6 +862,22 @@ namespace PersonalDashboard.Api.Migrations
                     b.ToTable("HabitTimers");
                 });
 
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.HourGoalPin", b =>
+                {
+                    b.Property<int>("GoalId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("GoalId");
+
+                    b.ToTable("HourGoalPins");
+                });
+
             modelBuilder.Entity("PersonalDashboard.Api.Domain.MetricSample", b =>
                 {
                     b.Property<long>("Id")
@@ -1144,6 +1160,67 @@ namespace PersonalDashboard.Api.Migrations
                     b.HasIndex("Active", "CreatedAt");
 
                     b.ToTable("OpenQuestionFeedbacks");
+                });
+
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.OpenQuestionPromotion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedNotes")
+                        .HasColumnType("text");
+
+                    b.Property<int>("CreatedPriority")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CreatedScope")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
+
+                    b.Property<string>("CreatedTitle")
+                        .IsRequired()
+                        .HasMaxLength(280)
+                        .HasColumnType("character varying(280)");
+
+                    b.Property<int>("OpenQuestionId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<DateOnly>("PlannedFor")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ReversedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long?>("TodoItemId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OpenQuestionId")
+                        .IsUnique()
+                        .HasFilter("\"ReversedAt\" IS NULL");
+
+                    b.HasIndex("RequestId")
+                        .IsUnique();
+
+                    b.HasIndex("TodoItemId");
+
+                    b.ToTable("OpenQuestionPromotions");
                 });
 
             modelBuilder.Entity("PersonalDashboard.Api.Domain.PractiseSession", b =>
@@ -3450,6 +3527,17 @@ namespace PersonalDashboard.Api.Migrations
                     b.Navigation("Habit");
                 });
 
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.HourGoalPin", b =>
+                {
+                    b.HasOne("PersonalDashboard.Api.Domain.Goal", "Goal")
+                        .WithMany()
+                        .HasForeignKey("GoalId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Goal");
+                });
+
             modelBuilder.Entity("PersonalDashboard.Api.Domain.MetricSample", b =>
                 {
                     b.HasOne("PersonalDashboard.Api.Domain.DataSource", "DataSource")
@@ -3470,6 +3558,15 @@ namespace PersonalDashboard.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("DataSource");
+                });
+
+            modelBuilder.Entity("PersonalDashboard.Api.Domain.OpenQuestionPromotion", b =>
+                {
+                    b.HasOne("PersonalDashboard.Api.Domain.OpenQuestion", null)
+                        .WithMany()
+                        .HasForeignKey("OpenQuestionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("PersonalDashboard.Api.Domain.QuickMealItem", b =>

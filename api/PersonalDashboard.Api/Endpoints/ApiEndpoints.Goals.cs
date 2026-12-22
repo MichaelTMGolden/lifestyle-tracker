@@ -17,7 +17,9 @@ using PersonalDashboard.Api.Schedule;
 namespace PersonalDashboard.Api.Endpoints;
 
 public record GoalInput(string Name, int TargetHours, string? ColorHex, DateOnly? StartDate, List<int>? SourceHabitIds, DateOnly? TargetDate = null, bool CountAllTime = false,
-    bool SetupPending = false);
+    bool SetupPending = false, int? TargetMinutes = null);
+
+public record GoalPinInput(bool Pinned);
 
 // Hour goals fed by habits.
 public static partial class ApiEndpoints
@@ -28,15 +30,36 @@ public static partial class ApiEndpoints
         api.MapGet("/goals", (AppDbContext db, HttpRequest req) =>
             GoalPacingService.ComputeAsync(db, ClientClock.From(req).Today));
 
+        api.MapPost("/goals/preview", async (GoalPreviewRequest input, AppDbContext db, HttpRequest req, CancellationToken ct) =>
+        {
+            try
+            {
+                var result = await GoalPreview.ComputeAsync(db, input, ClientClock.From(req).Today, ct);
+                return Results.Ok(result);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        api.MapPut("/goals/{id:int}/pin", async (int id, GoalPinInput input, AppDbContext db, CancellationToken ct) =>
+        {
+            var saved = await HourGoalPins.SetAsync(db, id, input.Pinned, ct);
+            return saved ? Results.Ok(new { goalId = id, pinned = input.Pinned }) : Results.NotFound();
+        });
+
         api.MapPost("/goals", async (GoalInput input, AppDbContext db, HttpRequest req) =>
         {
             // A setup goal (the combined Music practice hours goal) keeps target, period and
             // start date unset until the owner chooses them; nothing is defaulted.
             var setup = input.SetupPending;
+            if (!setup && !ValidRegularGoal(input, null))
+                return Results.BadRequest(new { error = "A name, a positive target and at least one habit are required." });
             var goal = new Goal
             {
                 Name = input.Name,
-                TargetMinutes = setup ? 0 : Math.Max(0, input.TargetHours) * 60,
+                TargetMinutes = setup ? 0 : RequestedMinutes(input, null),
                 ColorHex = input.ColorHex,
                 StartDate = setup ? null : input.StartDate ?? ClientClock.From(req).Today,  // default: created-on date
                 TargetDate = setup ? null : input.TargetDate,
@@ -55,8 +78,12 @@ public static partial class ApiEndpoints
             var goal = await db.Goals.Include(g => g.Sources).FirstOrDefaultAsync(g => g.Id == id);
             if (goal is null) return Results.NotFound();
 
+            if (!goal.SetupPending && !input.SetupPending && !ValidRegularGoal(input, goal))
+                return Results.BadRequest(new { error = "A name, a positive target and at least one habit are required." });
             goal.Name = input.Name;
-            goal.TargetMinutes = Math.Max(0, input.TargetHours) * 60;
+            goal.TargetMinutes = goal.SetupPending && input.TargetHours <= 0 && input.TargetMinutes is null or <= 0
+                ? goal.TargetMinutes
+                : RequestedMinutes(input, goal);
             goal.ColorHex = input.ColorHex;
             goal.StartDate = input.StartDate;
             goal.TargetDate = input.TargetDate;
@@ -101,4 +128,18 @@ public static partial class ApiEndpoints
             return Results.Ok(new { goal.Id, goal.Archived });
         });
     }
+
+    static int RequestedMinutes(GoalInput input, Goal? existing)
+    {
+        if (input.TargetMinutes is int exact && exact > 0) return exact;
+        var hours = Math.Max(0, input.TargetHours);
+        if (existing != null && existing.TargetMinutes % 60 != 0 && hours == existing.TargetMinutes / 60)
+            return existing.TargetMinutes;
+        return hours * 60;
+    }
+
+    static bool ValidRegularGoal(GoalInput input, Goal? existing) =>
+        !string.IsNullOrWhiteSpace(input.Name)
+        && RequestedMinutes(input, existing) > 0
+        && (input.SourceHabitIds ?? []).Any(id => id > 0);
 }

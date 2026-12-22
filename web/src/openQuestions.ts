@@ -148,6 +148,12 @@ export const openQuestionsApi = {
     send<OpenQuestionBundle>('POST', '/api/open-questions/sync', { fullSweep, providers }, noStore),
   triage: (id: number, body: { action: 'resolve' | 'dismiss' | 'snooze' | 'promised' | 'reopen' | 'todo'; snoozeUntil?: string | null; note?: string | null }) =>
     send<OpenQuestionItem>('POST', `/api/open-questions/${id}/triage`, body, noStore),
+  promoteToday: (id: number, body: { requestId: string; expectedUpdatedAt?: string | null }) =>
+    send<{ outcome: string; questionId: number; todoId: number | null; plannedFor: string | null; questionStatus: string | null }>(
+      'POST', `/api/open-questions/${id}/promote-today`, body, noStore),
+  undoPromote: (id: number) =>
+    send<{ outcome: string; questionId: number; todoId: number | null; plannedFor: string | null; questionStatus: string | null }>(
+      'POST', `/api/open-questions/${id}/promote-today/undo`, undefined, noStore),
   flag: (id: number, body: { kind: FlagFeedbackKind; resolutionChannel?: string | null; customRule?: string | null }) =>
     send<OpenQuestionItem>('POST', `/api/open-questions/${id}/flag`, body, noStore),
   deleteFeedback: (id: number) =>

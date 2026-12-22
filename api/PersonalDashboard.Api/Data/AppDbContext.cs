@@ -54,6 +54,8 @@ public class AppDbContext : DbContext
     public DbSet<PractiseSession> PractiseSessions => Set<PractiseSession>();
     public DbSet<SongProject> SongProjects => Set<SongProject>();
     public DbSet<OpenQuestion> OpenQuestions => Set<OpenQuestion>();
+    public DbSet<HourGoalPin> HourGoalPins => Set<HourGoalPin>();
+    public DbSet<OpenQuestionPromotion> OpenQuestionPromotions => Set<OpenQuestionPromotion>();
     public DbSet<QuestionSyncCursor> QuestionSyncCursors => Set<QuestionSyncCursor>();
     public DbSet<WhatsAppBufferedMessage> WhatsAppBufferedMessages => Set<WhatsAppBufferedMessage>();
     public DbSet<OpenQuestionFeedback> OpenQuestionFeedbacks => Set<OpenQuestionFeedback>();
@@ -200,6 +202,15 @@ public class AppDbContext : DbContext
         b.Entity<GoalSource>()
             .HasOne(x => x.Habit).WithMany()
             .HasForeignKey(x => x.HabitId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<HourGoalPin>().HasKey(x => x.GoalId);
+        b.Entity<HourGoalPin>().HasOne(x => x.Goal).WithMany().HasForeignKey(x => x.GoalId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<OpenQuestionPromotion>().HasIndex(x => x.RequestId).IsUnique();
+        b.Entity<OpenQuestionPromotion>().HasIndex(x => x.OpenQuestionId).IsUnique().HasFilter("\"ReversedAt\" IS NULL");
+        b.Entity<OpenQuestionPromotion>().HasIndex(x => x.TodoItemId);
+        b.Entity<OpenQuestionPromotion>().Property(x => x.CreatedTitle).HasMaxLength(280);
+        b.Entity<OpenQuestionPromotion>().Property(x => x.CreatedScope).HasMaxLength(12);
+        b.Entity<OpenQuestionPromotion>().Property(x => x.Outcome).HasMaxLength(24);
+        b.Entity<OpenQuestionPromotion>().HasOne<OpenQuestion>().WithMany().HasForeignKey(x => x.OpenQuestionId).OnDelete(DeleteBehavior.Cascade);
 
         b.Entity<TodoItem>().HasIndex(x => x.DueAt);
         b.Entity<TodoItem>().HasIndex(x => new { x.PlannedFor, x.IsPriority });

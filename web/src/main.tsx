@@ -6,6 +6,9 @@ import './index.css'
 import { AuthGate } from './auth/AuthGate.tsx'
 import AppRoutes from './AppRoutes.tsx'
 import { prefetchToday, queryClient } from './todayData'
+import { applyContrastAttribute } from './contrast/release'
+
+applyContrastAttribute()
 
 // A saved page from an older build asked for code a deploy has since removed:
 // load the current build once (the service worker skips its saved copy for ?fresh).

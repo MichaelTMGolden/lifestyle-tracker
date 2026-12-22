@@ -1,8 +1,11 @@
 // Settings: targets and baselines shared across the dashboard, and a full data export.
 import { useEffect, useState, type FormEvent } from 'react'
+import { useNavigate, useLocation } from 'react-router-dom'
 import { Collapsible } from '../components/Collapsible'
 import { settingsApi, type DashboardSettings } from '../settings'
 import { Button, Card, ListRow } from '../ui'
+import { useContrast } from '../contrast/ContrastShell'
+import { setContrastEnabled } from '../contrast/release'
 import { useToast } from '../ui/hooks'
 import './SettingsPage.css'
 
@@ -37,6 +40,23 @@ const hidden: Group[] = [
     { key: 'artistTotalStreamsTarget', label: 'Total streams', unit: 'streams', min: 0, max: 2147483647 },
   ] },
 ]
+
+function LayoutSwitch() {
+  const on = useContrast()
+  const navigate = useNavigate()
+  const location = useLocation()
+  function choose(next: boolean) {
+    const params = new URLSearchParams(location.search)
+    params.delete('ui')
+    const search = params.toString()
+    navigate({ pathname: location.pathname, search: search ? `?${search}` : '', hash: location.hash }, { replace: true })
+    setContrastEnabled(next)
+  }
+  return <Card title="Layout">
+    <p className="st-muted">{on ? 'You are using the new layout. The previous one stays available.' : 'The previous layout is on. The new layout is ready to try.'}</p>
+    <Button variant="quiet" onClick={() => choose(!on)}>{on ? 'Use the previous layout' : 'Try the new layout'}</Button>
+  </Card>
+}
 
 export default function SettingsPage() {
   const toast = useToast()
@@ -78,6 +98,7 @@ export default function SettingsPage() {
       <h1>Settings</h1>
       <p className="st-head__sub">Your targets and baselines. Starting values are estimates; set your own.</p>
     </header>
+    <LayoutSwitch />
     <Card as="div" flush>
       <ListRow to="/settings/connect" icon="connect" title="Connect" meta="Manage connected accounts and data sources" />
       <ListRow to="/schedule" icon="schedule" title="Routine" meta="Weekly template and protected time" />

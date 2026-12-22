@@ -21,6 +21,7 @@ import { useSkillGoals, SKILL_GOALS_KEY } from './habits/useSkillGoals'
 import { useSeasons } from './habits/useSeasons'
 import { splitByFocus } from '../seasons'
 import { skillProgressApi } from '../skillProgressApi'
+import { useContrast } from '../contrast/ContrastShell'
 import { loadTarget, saveTarget, type Target } from './focus/alerts'
 import { countdown, isWork, PRESETS, rollMinutes, rollOne, WORK } from './focus/session'
 import './focus.css'
@@ -67,11 +68,15 @@ function Screen({ children }: { children: ReactNode }) {
 }
 
 export default function FocusPage() {
+  const contrast = useContrast()
+  if (contrast) return <Focus />
   return <Screen><Focus /></Screen>
 }
 
 function FocusChatButton() {
+  const contrast = useContrast()
   const { openChat } = useOutletContext<{ openChat: () => void }>()
+  if (contrast) return null
   return <AssistantLauncher onOpen={openChat} />
 }
 

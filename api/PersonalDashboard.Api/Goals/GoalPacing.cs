@@ -19,7 +19,14 @@ public record GoalPacing(
     double? RequiredDailyRateMinutes, string? PaceStatus, double? PaceDeltaMinutesPerDay,
     double? ExpectedFraction, int? ProjectedVsTargetDays, int? PaceGapDays,
     string State, DateOnly? CompletedOn, bool Archived, bool CountAllTime,
-    List<GoalSourceDto> Sources, bool SetupPending = false);
+    List<GoalSourceDto> Sources, bool SetupPending = false, bool Pinned = false);
+
+/// <summary>The same inclusive date filter used by goal pacing. Positive minutes only are loaded by the caller.</summary>
+public static class GoalMinuteFilter
+{
+    public static int SumOnOrAfter(IEnumerable<(DateOnly Date, int Minutes)> logs, DateOnly fromInclusive) =>
+        logs.Where(l => l.Date >= fromInclusive).Sum(l => l.Minutes);
+}
 
 public static class GoalPacingService
 {
@@ -39,6 +46,7 @@ public static class GoalPacingService
             .OrderByDescending(g => g.TargetMinutes)
             .ToListAsync();
 
+        var pinnedIds = (await db.HourGoalPins.AsNoTracking().Select(p => p.GoalId).ToListAsync()).ToHashSet();
         var feederHabitIds = goals.SelectMany(g => g.Sources).Select(s => s.HabitId).Distinct().ToList();
         var logRows = feederHabitIds.Count == 0
             ? []
@@ -65,7 +73,7 @@ public static class GoalPacingService
                 .Select(s =>
                 {
                     var hLogs = logsByHabit.GetValueOrDefault(s.HabitId);
-                    var mins = hLogs is null ? 0 : hLogs.Where(l => l.Date >= countFrom).Sum(l => l.Minutes);
+                    var mins = hLogs is null ? 0 : GoalMinuteFilter.SumOnOrAfter(hLogs, countFrom);
                     return new GoalSourceDto(s.HabitId, s.Habit!.Name, mins);
                 })
                 .OrderByDescending(s => s.Minutes)
@@ -79,8 +87,8 @@ public static class GoalPacingService
                 .SelectMany(s => logsByHabit.GetValueOrDefault(s.HabitId) ?? [])
                 .Where(l => l.Date >= countFrom)
                 .ToList();
-            var weekly = logs.Where(l => l.Date >= weekAgo).Sum(l => l.Minutes);
-            var dailyRate = logs.Where(l => l.Date >= since28).Sum(l => l.Minutes) / 28.0;
+            var weekly = GoalMinuteFilter.SumOnOrAfter(logs, weekAgo);
+            var dailyRate = GoalMinuteFilter.SumOnOrAfter(logs, since28) / 28.0;
 
             // Lifetime rate spans since the goal started (additional) or since the
             // earliest counted log (total).
@@ -134,7 +142,7 @@ public static class GoalPacingService
                 requiredDaily is double rd ? Math.Round(rd, 2) : null, paceStatus,
                 paceDelta is double pdm ? Math.Round(pdm, 2) : null,
                 expectedFraction is double ef ? Math.Round(ef, 4) : null, projectedVsTarget, paceGapDays,
-                state, g.CompletedOn, g.Archived, g.CountAllTime, sources, g.SetupPending));
+                state, g.CompletedOn, g.Archived, g.CountAllTime, sources, g.SetupPending, pinnedIds.Contains(g.Id)));
         }
         if (newlyCompleted) await db.SaveChangesAsync();
         return result;

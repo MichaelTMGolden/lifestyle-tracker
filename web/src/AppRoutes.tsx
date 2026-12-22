@@ -1,6 +1,7 @@
 import { Suspense, lazy } from 'react'
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import Layout from './Layout'
+import { useContrast } from './contrast/ContrastShell'
 
 const pages = {
   today: () => import('./pages/TodayPage'),
@@ -53,6 +54,11 @@ if (import.meta.env.PROD) {
   if (document.readyState === 'complete') later()
   else window.addEventListener('load', later, { once: true })
 }
+const ContrastToday = lazy(() => import('./contrast/ContrastToday'))
+const ContrastGoals = lazy(() => import('./contrast/ContrastGoals'))
+const ContrastHourDetail = lazy(() => import('./contrast/ContrastGoals').then(module => ({ default: module.ContrastHourDetail })))
+const ContrastHourEditor = lazy(() => import('./contrast/ContrastGoals').then(module => ({ default: module.ContrastHourEditor })))
+const ContrastMore = lazy(() => import('./contrast/ContrastMore'))
 const KitPage = lazy(() => import('./pages/KitPage'))
 const ChatAuditPage = lazy(() => import('./pages/ChatAuditPage'))
 const loading = <p className="route-loading" role="status">Loading your dashboard…</p>
@@ -63,11 +69,12 @@ function LegacyRedirect({ pathname }: { pathname: string }) {
 }
 
 export default function AppRoutes() {
+  const contrast = useContrast()
   return <Routes>
     {/* Full-screen phone flow with its own header; the Writing skin stays inside it. */}
     <Route path="/ghostie/writing" element={<Suspense fallback={loading}><GhostieWritingPage /></Suspense>} />
     <Route element={<Layout />}>
-      <Route path="/" element={<Suspense fallback={loading}><TodayPage /></Suspense>} />
+      <Route path="/" element={<Suspense fallback={loading}>{contrast ? <ContrastToday /> : <TodayPage />}</Suspense>} />
       <Route path="/day" element={<LegacyRedirect pathname="/" />} />
       <Route path="/brief" element={<Suspense fallback={loading}><BriefPage /></Suspense>} />
       <Route path="/tasks" element={<Suspense fallback={loading}><TasksPage /></Suspense>} />
@@ -75,8 +82,12 @@ export default function AppRoutes() {
       <Route path="/habits" element={<Suspense fallback={loading}><HabitsPage /></Suspense>} />
       <Route path="/habits/:id" element={<Suspense fallback={loading}><HabitPage /></Suspense>} />
       <Route path="/challenges" element={<Suspense fallback={loading}><ChallengesPage /></Suspense>} />
-      <Route path="/goals" element={<Suspense fallback={loading}><GoalsPage /></Suspense>} />
+      <Route path="/goals" element={<Suspense fallback={loading}>{contrast ? <ContrastGoals /> : <GoalsPage />}</Suspense>} />
+      <Route path="/goals/hours/new" element={<Suspense fallback={loading}><ContrastHourEditor /></Suspense>} />
+      <Route path="/goals/hours/:id/edit" element={<Suspense fallback={loading}><ContrastHourEditor /></Suspense>} />
+      <Route path="/goals/hours/:id" element={<Suspense fallback={loading}><ContrastHourDetail /></Suspense>} />
       <Route path="/goals/:id" element={<Suspense fallback={loading}><GoalsPage /></Suspense>} />
+      <Route path="/more" element={<Suspense fallback={loading}>{contrast ? <ContrastMore /> : <Navigate to="/" replace />}</Suspense>} />
       <Route path="/focus" element={<Suspense fallback={loading}><FocusPage /></Suspense>} />
       <Route path="/focus/:id" element={<Suspense fallback={loading}><FocusPage /></Suspense>} />
       <Route path="/stats" element={<Suspense fallback={loading}><StatsPage /></Suspense>} />

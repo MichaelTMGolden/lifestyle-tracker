@@ -29,6 +29,41 @@ public static class OpenQuestionEndpoints
             return Results.Ok(result);
         });
 
+        group.MapPost("/{id:int}/promote-today", async (int id, PromoteTodayRequest body, HttpRequest req, AppDbContext db, CancellationToken ct) =>
+        {
+            try
+            {
+                var receipt = await OpenQuestionPromotionService.PromoteAsync(db, id, body, ClientClock.From(req).Today, ct);
+                return receipt == null ? Results.NotFound(new { error = "Question not found." }) : Results.Ok(receipt);
+            }
+            catch (PromotionConflictException ex)
+            {
+                return Results.Conflict(new { error = ex.Message });
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+            catch (DbUpdateException)
+            {
+                var again = await OpenQuestionPromotionService.PromoteAsync(db, id, body, ClientClock.From(req).Today, ct);
+                return again == null ? Results.NotFound(new { error = "Question not found." }) : Results.Ok(again);
+            }
+        });
+
+        group.MapPost("/{id:int}/promote-today/undo", async (int id, AppDbContext db, CancellationToken ct) =>
+        {
+            try
+            {
+                var receipt = await OpenQuestionPromotionService.UndoAsync(db, id, ct);
+                return receipt == null ? Results.NotFound(new { error = "Nothing to undo." }) : Results.Ok(receipt);
+            }
+            catch (PromotionConflictException ex)
+            {
+                return Results.Conflict(new { error = ex.Message });
+            }
+        });
+
         group.MapPost("/{id:int}/triage", async (int id, TriageOpenQuestionRequest body, HttpRequest req, OpenQuestionSyncService svc, CancellationToken ct) =>
         {
             var clock = ClientClock.From(req);

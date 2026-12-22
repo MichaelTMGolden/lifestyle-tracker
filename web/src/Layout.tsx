@@ -12,6 +12,8 @@ import { MobileActionBar } from './components/MobileActionBar'
 import { AssistantLauncher, DashboardChat } from './components/DashboardChat'
 import { QuickLogSheet } from './components/QuickLog'
 import { RouteErrorBoundary } from './components/RouteErrorBoundary'
+import ContrastShell, { useContrast } from './contrast/ContrastShell'
+import { applyContrastAttribute } from './contrast/release'
 import { Icon, ListRow, Sheet, ToastProvider } from './ui'
 import { useToast, type IconName } from './ui/hooks'
 import { pendingWrites, startHabitSync, subscribe } from './offline/habitSync'
@@ -47,6 +49,7 @@ const tabClass = ({ isActive }: { isActive: boolean }) => isActive ? 'tab-link a
 
 export default function Layout() {
   const queryClient = useQueryClient()
+  const contrast = useContrast()
   useEffect(() => {
     const goalChanged = (event: StorageEvent) => {
       if (event.key === SKILL_GOALS_CHANGED) {
@@ -57,6 +60,7 @@ export default function Layout() {
     window.addEventListener('storage', goalChanged)
     return () => window.removeEventListener('storage', goalChanged)
   }, [queryClient])
+  useEffect(() => { applyContrastAttribute() }, [contrast])
   const main = useRef<HTMLElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const location = useLocation()
@@ -91,8 +95,9 @@ export default function Layout() {
   const closeMore = useCallback(() => setMoreOpen(false), [])
 
   useEffect(() => {
-    document.title = `${current?.label ?? 'Dashboard'} · Personal Dashboard`
-    main.current?.focus({ preventScroll: true })
+    document.title = `${current?.label ?? (location.pathname === '/more' ? 'More' : 'Dashboard')} · Personal Dashboard`
+    const content = document.getElementById('main-content')
+    if (content instanceof HTMLElement) content.focus({ preventScroll: true })
     // A link to a section (/stats#levels) lands on it; any other page change starts at the top.
     // Child effects run first, so a section already on screen is found here.
     const target = location.hash ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null
@@ -109,11 +114,36 @@ export default function Layout() {
       const target = event.target
       if (target instanceof HTMLElement && (target.closest('input, textarea, select') || target.isContentEditable)) return
       if (document.querySelector('dialog[open]')) return
+      if (contrast) return
       event.preventDefault(); openMore()
     }
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
-  }, [openMore])
+  }, [openMore, contrast])
+
+  const sheets = <>
+      <DashboardChat open={chatOpen && !scope} onClose={() => setChatOpen(false)} onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />
+      {scope?.kind === 'owe' && <DashboardChat key={scope.key} oweItemKey={scope.key} open={chatOpen} onClose={() => setChatOpen(false)}
+        onOpenFeedback={ctx => { setChatOpen(false); openFeedback(ctx) }}
+        onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />}
+      {scope?.kind === 'goal' && scope.routeKey === location.key && <DashboardChat key={'goal-' + scope.habitId} goalHabitId={scope.habitId} open={chatOpen} onClose={() => setChatOpen(false)}
+        onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />}
+      {feedback && <WorkFeedbackSheet context={feedback} onChange={() => setFeedbackRevision(version => version + 1)}
+        onClose={() => setFeedback(current => current === feedback ? null : current)}/>}
+      <QuickLogSheet open={quickOpen || quickFromUrl} onClose={closeQuick} />
+      <HabitSync />
+      <UpdatePrompt />
+  </>
+
+  if (contrast) return <TimerProvider>
+    <SessionWatcher />
+    <ToastProvider>
+      <ContrastShell onQuick={() => setQuickOpen(true)} onChat={openChat}>
+        <RouteErrorBoundary key={location.pathname}><Outlet context={{ feedbackRevision, openChat, openOweChat, openGoalChat, openFeedback }} /></RouteErrorBoundary>
+      </ContrastShell>
+      {sheets}
+    </ToastProvider>
+  </TimerProvider>
 
   return <TimerProvider>
     <SessionWatcher />
@@ -166,18 +196,8 @@ export default function Layout() {
       </div>
       <MobileActionBar onQuickLog={() => setQuickOpen(true)} />
       <AssistantLauncher onOpen={openChat} />
-      <DashboardChat open={chatOpen && !scope} onClose={() => setChatOpen(false)} onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />
-      {scope?.kind === 'owe' && <DashboardChat key={scope.key} oweItemKey={scope.key} open={chatOpen} onClose={() => setChatOpen(false)}
-        onOpenFeedback={ctx => { setChatOpen(false); openFeedback(ctx) }}
-        onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />}
-      {scope?.kind === 'goal' && scope.routeKey === location.key && <DashboardChat key={'goal-' + scope.habitId} goalHabitId={scope.habitId} open={chatOpen} onClose={() => setChatOpen(false)}
-        onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />}
-      {feedback && <WorkFeedbackSheet context={feedback} onChange={() => setFeedbackRevision(version => version + 1)}
-        onClose={() => setFeedback(current => current === feedback ? null : current)}/>}
       {/* Desktop entry point; on phones the action bar opens its own. */}
-      <QuickLogSheet open={quickOpen || quickFromUrl} onClose={closeQuick} />
-      <HabitSync />
-        <UpdatePrompt />
+      {sheets}
     </ToastProvider>
   </TimerProvider>
 }

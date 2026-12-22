@@ -261,6 +261,8 @@ export interface Goal {
   countAllTime: boolean
   sources: GoalSource[]
   setupPending?: boolean
+  /** Hour-target display pin. Absent on older servers. */
+  pinned?: boolean
 }
 
 export interface GoalInput {
@@ -271,6 +273,8 @@ export interface GoalInput {
   targetDate?: string | null
   sourceHabitIds: number[]
   countAllTime?: boolean
+  /** Exact stored target. Whole hours stay in targetHours when this is omitted. */
+  targetMinutes?: number
   /** Create with target, period and start date left unset until the owner chooses them. */
   setupPending?: boolean
 }
@@ -775,12 +779,16 @@ export const api = {
   createGoal: (input: GoalInput) => post<{ id: number }>('/api/goals', input),
   updateGoal: (id: number, input: GoalInput) => send<{ id: number }>('PUT', `/api/goals/${id}`, input),
   deleteGoal: (id: number) => send<void>('DELETE', `/api/goals/${id}`),
+  pinGoal: (id: number, pinned: boolean) => send<{ goalId: number; pinned: boolean }>('PUT', `/api/goals/${id}/pin`, { pinned }),
+  previewGoal: (input: { goalId?: number | null; habitIds: number[]; countAllTime: boolean; startDate?: string | null; targetMinutes: number }) =>
+    post<{ totalMinutes: number; recentMinutes: number; remainingMinutes: number; progress: number; sources: GoalSource[] }>('/api/goals/preview', input),
   archiveGoal: (id: number) => send<{ id: number; archived: boolean }>('PUT', `/api/goals/${id}/archive`),
   unarchiveGoal: (id: number) => send<{ id: number; archived: boolean }>('PUT', `/api/goals/${id}/unarchive`),
   todos: () => get<Todo[]>('/api/todos'),
   /** Events overlapping today and the next days (local), including ones under way and all-day events. */
   calendarDays: (days = 7) => get<CalendarEvent[]>(`/api/calendar/days?days=${days}`),
   toggleTodo: (id: number) => post<Todo>(`/api/todos/${id}/toggle`),
+  setTodoDone: (id: number, done: boolean) => post<Todo>(`/api/todos/${id}/toggle?done=${done}`),
   createTodo: (input: TodoInput) => post<Todo>('/api/todos', input),
   updateTodo: (id: number, input: TodoInput) => send<Todo>('PUT', `/api/todos/${id}`, input),
   deleteTodo: (id: number) => send<void>('DELETE', `/api/todos/${id}`),
