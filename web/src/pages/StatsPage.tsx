@@ -21,12 +21,16 @@ import { addDays, mondayOf } from './habits/insights'
 import { bestWeek, monthlyRates, monthlyTotals, type Tracked } from './habits/insights'
 import { consistency, goalPace, isWeekly, minutesByDate, streakUnit, todayKey } from './habits/stats'
 import './habits/habits.css'
+import { useContrast } from '../contrast/release'
+import { formatMinutes, habitIcon } from '../contrast/present'
+import { Destination, Expand, Heading, Info, MiniBars, PageTitle } from './progress/Progress'
 
 const YEAR_DAYS = 371
 const monthName = (m: string, style: 'short' | 'long' = 'short') => new Date(`${m}-15T12:00:00`).toLocaleDateString(undefined, { month: style, ...(style === 'long' ? { year: 'numeric' } : {}) })
 const shortDate = (k: string) => new Date(`${k}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 
 export default function StatsPage() {
+  const contrast = useContrast()
   const q = useQuery({
     queryKey: ['stats', YEAR_DAYS],
     // Logs change from many places (habit pages, entries, timers): always refetch on open.
@@ -67,6 +71,61 @@ export default function StatsPage() {
   const thisMonth = rates.at(-1)
   const ratedMonths = rates.filter(r => r.rate != null)
   const liveGoals = goals.filter(g => !g.archived)
+
+  if (contrast) {
+    const recent = notes.data?.filter(n => n.date >= addDays(today, -29) && n.date <= today)
+    const summary = rows.map(({ h, byDate }) => {
+      const months = monthlyTotals(byDate, today, 12)
+      const days = months.reduce((s, m) => s + m.days, 0)
+      const minutes = months.reduce((s, m) => s + m.minutes, 0)
+      return { h, days, minutes }
+    })
+    return <div className="pd-progress" data-page="stats">
+      <PageTitle title="Stats" />
+      <div className="meta">Past 12 months{season?.name ? ' · ' + season.name : ''}</div>
+      <div className="cols paneGrid sep">
+        <section data-zone="plan" aria-label="Past 12 months">
+          <div className="pair sep">
+            <div className="entry"><div className="meta">Days practised</div><div className="big">{activeDays}</div></div>
+            <div className="entry"><div className="meta">Time logged</div><div className="big">{formatMinutes(yearMinutes)}</div></div>
+          </div>
+          <Expand label="Compare habits over the past year" summary={<>
+            <Info name="Best week" value={best ? `${best.days} habit-day${best.days === 1 ? '' : 's'}` : '–'} />
+            <Info name="Longest run" value={topStreak ? `${topStreak.bestStreak} ${streakUnit(topStreak, topStreak.bestStreak)}` : '–'} />
+          </>}>
+            {best && <p className="meta">Best week · week of {shortDate(best.start)}</p>}
+            {topStreak && <p className="meta">Longest run · {topStreak.name}</p>}
+            <div className="meta sep">Last 30 days · Best run · 12 months</div>
+            {summary.map(({ h, days, minutes }) => <div key={h.id} className="pd-substat">
+              <Link to={`/habits/${h.id}`}>{h.name}</Link>
+              <small>{consistency(h)}%{isWeekly(h) && ` of ${h.targetPerPeriod}×/wk`} · {h.bestStreak} {streakUnit(h,h.bestStreak)} · {h.tracksTime ? formatMinutes(minutes) : `${days} days`}</small>
+            </div>)}
+          </Expand>
+          <Heading title="Done each month" />
+          <MiniBars label="Share done each month" rows={rates.map(r => ({
+            label: monthName(r.month).slice(0, 1),
+            value: r.rate == null ? null : Math.round(r.rate * 100),
+            hint: monthName(r.month, 'long') + (r.rate == null ? ' · no planned habits' : ' · ' + Math.round(r.rate * 100) + '%' + (r.month === thisMonth?.month ? ' so far' : '')),
+          }))} />
+          <div className="meta">Percentage of planned habits completed</div>
+        </section>
+        <section data-zone="habits" aria-label="Each habit">
+          <Heading title="Each habit" icon="habit" />
+          {summary.map(({ h, minutes }) => <Destination key={h.id} to={`/habits/${h.id}`} title={h.name}
+            icon={habitIcon(h.name, h.tracksTime)} detail={h.tracksTime ? formatMinutes(minutes) : `${h.last30Completed} active days in 30 days`} />)}
+          {!habits.length && <Link className="link" to="/habits">Add a habit</Link>}
+          <Destination to="/goals" title="Goals" icon="target" detail="Hour targets, milestones and your goal library" />
+          <Heading title="Check-ins" />
+          {recent && notes.data ? <Expand label="Check-in history, mood and notes" summary={<Info name="Last 30 days"
+            value={`${recent.length} check-in${recent.length === 1 ? '' : 's'}`} />}>
+            <MoodSection notes={notes.data} today={today} />
+          </Expand> : notes.error ? <button className="link" onClick={() => void notes.refetch()}>Retry check-ins</button> : <Skeleton />}
+          <LevelsSection habits={habits} compact />
+          <WorkoutsSection today={today} compact />
+        </section>
+      </div>
+    </div>
+  }
 
   return <div className="hb-page st-page">
     <header className="hb-head">
@@ -164,18 +223,20 @@ function MoodSection({ notes, today }: { notes: { date: string; mood: number | n
 }
 
 /** Your level, each habit's, and badges: all worked out from your logs. */
-function LevelsSection({ habits }: { habits: Habit[] }) {
+function LevelsSection({ habits, compact = false }: { habits: Habit[]; compact?: boolean }) {
   // Opened from a level link (/stats#levels): bring this section into view.
   useEffect(() => { if (location.hash === '#levels') document.getElementById('levels')?.scrollIntoView({ block: 'start' }) }, [])
-  const goals = useSkillGoals().all
-  const challenges = useChallenges().data ?? []
+  const skills = useSkillGoals()
+  const goals = skills.all
+  const challengeData = useChallenges()
+  const challenges = challengeData.data ?? []
   if (!habits.length) return null
   const { player, byHabit } = levelsFor(habits, goals, challenges)
   const ranked = [...habits].sort((a, b) => (byHabit.get(b.id)?.xp ?? 0) - (byHabit.get(a.id)?.xp ?? 0))
   // Goals on deleted habits went with them; archived habits' still count.
   const list = badges(habits, goals.filter(g => g.doneOn).length, challenges.filter(c => !c.archived && c.isComplete).length)
   const earned = list.filter(b => b.earned).length
-  return <section className="hb-sheet__section" id="levels" aria-labelledby="st-levels">
+  const content = <section className="hb-sheet__section" id={compact ? undefined : 'levels'} aria-labelledby="st-levels">
     <h2 id="st-levels" className="st-label">Levels &amp; badges</h2>
     <LevelCard level={player} />
     <p className="hb-hint">XP: a point a minute on timed habits plus 10 a practice day, 30 a day on tick habits, a bonus for your best run, 250–1,500 for each skill goal reached (15 a step), and 250–600 for each finished challenge. Your level counts every habit and completed challenge.</p>
@@ -192,13 +253,21 @@ function LevelsSection({ habits }: { habits: Habit[] }) {
       </li>)}
     </ul>
   </section>
+  if (!compact) return content
+  return <>
+    <Heading title="Levels & badges" />
+    {skills.loaded && !skills.error && challengeData.data
+      ? <Expand id="levels" initial={location.hash === '#levels'} label="View XP breakdown and badges"
+        summary={<Info name={'Level ' + player.level} value={Math.round(player.xp).toLocaleString() + ' XP'} />}>{content}</Expand>
+      : <div id="levels" role="status">{skills.error || challengeData.error ? 'Level unavailable' : 'Loading level…'}</div>}
+  </>
 }
 
 /** Workouts from Hevy and Apple Health over the last 12 weeks. Hidden until there are any. */
-function WorkoutsSection({ today }: { today: string }) {
+function WorkoutsSection({ today, compact = false }: { today: string; compact?: boolean }) {
   const q = useQuery({ queryKey: ['workouts', 84], queryFn: () => api.recentWorkouts(84), refetchOnMount: 'always' })
   const list = q.data ?? []
-  if (!list.length) return null
+  if (!list.length && !compact) return null
   const localDay = (iso: string) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
   const first = addDays(mondayOf(today), -7 * 11)
   const weeks = Array.from({ length: 12 }, (_, i) => {
@@ -210,7 +279,7 @@ function WorkoutsSection({ today }: { today: string }) {
   const km = runs.reduce((s, w) => s + (w.distanceMeters ?? 0), 0) / 1000
   const tonnes = list.reduce((s, w) => s + w.volumeKg, 0) / 1000
   const minutes = list.reduce((s, w) => s + w.durationMinutes, 0)
-  return <section className="hb-sheet__section" aria-labelledby="st-workouts">
+  const content = <section className="hb-sheet__section" aria-labelledby="st-workouts">
     <h2 id="st-workouts" className="st-label">Workouts</h2>
     <div className="hb-sheet__stats">
       <Stat label="Sessions" value={list.length} sub="last 12 weeks" />
@@ -228,4 +297,13 @@ function WorkoutsSection({ today }: { today: string }) {
       </li>)}
     </ul>
   </section>
+  if (!compact) return content
+  const count = list.filter(w => localDay(w.startedAt) >= addDays(today, -6) && localDay(w.startedAt) <= today).length
+  return <>
+    <Heading title="Workouts" />
+    {q.isPending ? <Skeleton /> : q.error ? <button className="link" onClick={() => void q.refetch()}>Retry workouts</button> :
+      <Expand label="View workouts over the past 12 weeks" summary={<Info name="Past 7 days" value={`${count} workout${count === 1 ? '' : 's'}`} />}>
+        {content}
+      </Expand>}
+  </>
 }

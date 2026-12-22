@@ -1,9 +1,10 @@
 // Each tap is reversible until confirmation. Group by stable habit ID, never by
 // display order or name, and send additions rather than overwriting today's time.
 export const increments = [5, 10, 30] as const
+export const quickMinutes = [15, 30, 45, 60] as const
 export const dayLimit = 24 * 60
 
-export type Tap = { id: number; minutes: typeof increments[number] } | { id: number; done: boolean }
+export type Tap = { id: number; minutes: typeof increments[number] | typeof quickMinutes[number] } | { id: number; done: boolean }
 export type Change = { id: number; minutes: number } | { id: number; done: boolean }
 
 export function groupTaps(taps: readonly Tap[]) {

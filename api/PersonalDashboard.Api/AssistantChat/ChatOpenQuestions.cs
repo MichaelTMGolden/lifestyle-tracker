@@ -244,6 +244,8 @@ public sealed partial class ChatActions
     async Task ApplyQuestionTriageAsync(Proposal proposal, ClientClock clock, CancellationToken ct)
     {
         if (proposal.QuestionTriage is not { } plan) return;
+        // The confirmation transaction already owns the planning advisory lock.
+        await OpenQuestionPromotionService.LockQuestionAsync(db, plan.QuestionId, ct);
         var row = await db.OpenQuestions.FindAsync([plan.QuestionId], ct);
         if (row == null) return;
         var now = new DateTimeOffset(clock.UtcNow, TimeSpan.Zero);
@@ -312,6 +314,8 @@ public sealed partial class ChatActions
                 if (plan.Note != null) row.OwnerAckNote = plan.Note;
                 break;
             case "todo":
+                if (await db.OpenQuestionPromotions.AnyAsync(p => p.OpenQuestionId == row.Id && p.ReversedAt == null, ct))
+                    throw new ChatException("This follow-up already has a task in Plan.", 409);
                 await ApiEndpoints.CreateInboxTodoAsync(db, new TodoItem
                 {
                     Title = plan.Note ?? $"{row.Title} ({row.SenderName})",

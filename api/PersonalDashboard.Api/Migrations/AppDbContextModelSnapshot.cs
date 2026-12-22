@@ -1184,6 +1184,9 @@ namespace PersonalDashboard.Api.Migrations
                         .HasMaxLength(12)
                         .HasColumnType("character varying(12)");
 
+                    b.Property<int?>("CreatedSortOrder")
+                        .HasColumnType("integer");
+
                     b.Property<string>("CreatedTitle")
                         .IsRequired()
                         .HasMaxLength(280)
@@ -1198,6 +1201,15 @@ namespace PersonalDashboard.Api.Migrations
                         .HasColumnType("character varying(24)");
 
                     b.Property<DateOnly>("PlannedFor")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset?>("PreviousOwnerAckAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PreviousOwnerAckNote")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly?>("PreviousSnoozedUntil")
                         .HasColumnType("date");
 
                     b.Property<Guid>("RequestId")

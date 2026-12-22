@@ -52,7 +52,7 @@ function HourTargets({ habits }: { habits: Habit[] }) {
     </div>
     <Sheet open={editing != null} onClose={() => setEditing(null)} title={editing === 'new' ? 'New hour target' : goals.find(g => g.id === editing)?.setupPending ? `Set up ${MUSIC_GOAL}` : 'Edit hour target'} labelledBy="hb-goal-sheet">
       {editing != null && <GoalForm key={String(editing)} habits={habits} goal={editing === 'new' ? undefined : goals.find(g => g.id === editing)}
-        onSubmit={input => void (editing === 'new' ? create(input) : save(editing, input))} />}
+        onSubmit={input => editing === 'new' ? create(input) : save(editing, input)} />}
     </Sheet>
     {retired.length > 0 && <Collapsible title={`Completed (${retired.length})`} storageKey="pd:goals-completed">
       <ul className="hb-retired">

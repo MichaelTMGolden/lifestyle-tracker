@@ -1,5 +1,15 @@
 // Presentation helpers for the approved dashboard. No sample names and no stored totals.
 
+export function habitIcon(name: string, timed: boolean) {
+  if (/guitar|bass|ukulele/i.test(name)) return 'guitar'
+  if (/vocal|sing|voice/i.test(name)) return 'mic'
+  if (/read|book/i.test(name)) return 'book'
+  if (/writ|journal/i.test(name)) return 'pen'
+  if (/music|piano/i.test(name)) return 'music'
+  if (/run|walk|swim|fitness|exercise/i.test(name)) return 'health'
+  return timed ? 'clock' : 'habit'
+}
+
 export function formatMinutes(minutes: number): string {
   const n = Math.max(0, Math.round(minutes))
   if (n < 60) return n + ' min'
@@ -34,9 +44,10 @@ export type FollowUp = {
 
 const briefProviders = new Set(['slack', 'work_gmail', 'personal_gmail'])
 
-export function eligibleFollowUps<T extends { status: string; provider: string; snoozedUntil?: string | null }>(items: readonly T[], today: string): T[] {
+export function eligibleFollowUps<T extends { status: string; provider: string; snoozedUntil?: string | null; promotedTodoId?: number | null }>(items: readonly T[], today: string): T[] {
   return items.filter(item =>
     item.status === 'open'
+    && item.promotedTodoId == null
     && briefProviders.has(item.provider)
     && (!item.snoozedUntil || item.snoozedUntil <= today))
 }
@@ -57,9 +68,10 @@ export type TaskSource = {
   priority: number
 }
 
-export function todayTaskRows(todos: readonly { id: number; title: string; completedAt: string | null; plannedFor: string | null; scope?: string; dueAt: string | null; priority: number }[], daily: readonly { id: number; title: string; done: boolean; scope?: string }[], today: string): TaskSource[] {
+export function todayTaskRows(todos: readonly { id: number; title: string; completedAt: string | null; plannedFor: string | null; scope?: string; dueAt: string | null; priority: number; isPriority?: boolean }[], daily: readonly { id: number; title: string; done: boolean; scope?: string }[], today: string): TaskSource[] {
   const planned = todos
     .filter(todo => todo.plannedFor === today)
+    .sort((a, b) => Number(!b.completedAt && !!b.isPriority) - Number(!a.completedAt && !!a.isPriority))
     .map(todo => ({
       kind: 'todo' as const,
       id: todo.id,
@@ -78,7 +90,8 @@ export function todayTaskRows(todos: readonly { id: number; title: string; compl
     dueOn: null,
     priority: 2,
   }))
-  return [...planned, ...checks].sort((a, b) => Number(a.done) - Number(b.done) || a.kind.localeCompare(b.kind) || a.id - b.id)
+  // The API already returns manual order within each list.
+  return [...checks, ...planned].sort((a, b) => Number(a.done) - Number(b.done))
 }
 
 export function taskContext(task: TaskSource, today: string): string {

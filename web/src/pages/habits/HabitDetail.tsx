@@ -76,7 +76,14 @@ export function HabitDetail({ habit: h, yearCells, insights, running, elapsedMs,
     <Reminder habit={h} onChanged={onChanged} />
     {h.tracksTime && <Entries habitId={h.id} version={`${h.minutesToday}:${h.totalMinutes}`} onChanged={onChanged} />}
 
-    <section className="hb-sheet__section" aria-labelledby="hb-settings">
+    <HabitSettings habit={h} onChanged={onChanged} onDelete={onDelete} />
+  </div>
+}
+
+export function HabitSettings({ habit: h, onChanged, onDelete }: {
+  habit: Habit; onChanged: () => Promise<unknown>; onDelete: () => void
+}) {
+  return <section className="hb-sheet__section" aria-labelledby="hb-settings">
       <h3 id="hb-settings" className="hb-sheet__label">Settings</h3>
       <div className="hb-sheet__row hb-sheet__row--wrap">
         <Button size="sm" onClick={async () => { await api.toggleHabitTracksTime(h.id); await onChanged() }}>
@@ -88,11 +95,10 @@ export function HabitDetail({ habit: h, yearCells, insights, running, elapsedMs,
         <Button size="sm" variant="quiet" className="hb-danger" onClick={onDelete}>Delete habit</Button>
       </div>
     </section>
-  </div>
 }
 
 /** Pick the habit's colour from the palette; saves on tap. */
-function Colour({ habit, onChanged }: { habit: Habit; onChanged: () => Promise<unknown> }) {
+export function Colour({ habit, onChanged }: { habit: Habit; onChanged: () => Promise<unknown> }) {
   const queryClient = useQueryClient()
   const [error, setError] = useState('')
   const current = habitColor(habit)
@@ -156,7 +162,7 @@ function Rhythm({ habit, onChanged }: { habit: Habit; onChanged: () => Promise<u
  */
 const PAGE = 30
 
-function Entries({ habitId, version, onChanged }: { habitId: number; version: string; onChanged: () => Promise<unknown> }) {
+export function Entries({ habitId, version, onChanged }: { habitId: number; version: string; onChanged: () => Promise<unknown> }) {
   const [open, setOpen] = useState(false)
   const [logs, setLogs] = useState<HabitLogEntry[] | null>(null)
   const [edits, setEdits] = useState<Record<string, string>>({})
@@ -213,7 +219,7 @@ const toTime = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${
 const fromTime = (t: string) => { const [h, m] = t.split(':').map(Number); return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null }
 
 /** A daily nudge if the habit isn't done by a chosen time. */
-function Reminder({ habit, onChanged }: { habit: Habit; onChanged: () => Promise<unknown> }) {
+export function Reminder({ habit, onChanged }: { habit: Habit; onChanged: () => Promise<unknown> }) {
   const [time, setTime] = useState(habit.reminderMinutes != null ? toTime(habit.reminderMinutes) : '19:00')
   const [push, setPush] = useState<PushState | null>(null)
   const [state, setState] = useState<'idle' | 'saving' | string>('idle')

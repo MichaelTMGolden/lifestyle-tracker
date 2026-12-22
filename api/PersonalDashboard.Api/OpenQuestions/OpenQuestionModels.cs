@@ -29,7 +29,9 @@ public sealed record OpenQuestionDto(
     DateTimeOffset? ResolvedAt,
     string? ResolutionReason,
     string? ReplyUrl,
-    double AgeHours)
+    double AgeHours,
+    DateTimeOffset? UpdatedAt = null,
+    long? PromotedTodoId = null)
 {
     public static OpenQuestionDto From(OpenQuestion row, DateTimeOffset now) => new(
         row.Id,
@@ -58,7 +60,8 @@ public sealed record OpenQuestionDto(
         row.ResolvedAt,
         row.ResolutionReason,
         row.ReplyUrl,
-        Math.Max(0, Math.Round((now - row.AskedAt).TotalHours, 1)));
+        Math.Max(0, Math.Round((now - row.AskedAt).TotalHours, 1)),
+        row.UpdatedAt);
 }
 
 public sealed record OpenQuestionCountsDto(

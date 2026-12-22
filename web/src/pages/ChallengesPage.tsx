@@ -2,7 +2,10 @@
 // shown as beads you don't want to break, counts toward a number, and the ones
 // you've finished. Finishing is what earns XP; individual days don't.
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { useContrast } from '../contrast/release'
+import { GhostMark, Ico } from '../contrast/icons'
+import { Choices, Expand, Heading, Info, Meter, PageTitle } from './progress/Progress'
 import { api, type Challenge, type ChallengeInput } from '../api'
 import { isRunning, useChallengeCache, useChallenges } from '../challengesData'
 import { Celebration } from '../components/Celebration'
@@ -25,6 +28,10 @@ const loadCelebrated = (): number[] => { try { return JSON.parse(localStorage.ge
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 export default function ChallengesPage() {
+  const contrast = useContrast()
+  const [params] = useSearchParams()
+  const navigate = useNavigate()
+  const [saving, setSaving] = useState(false)
   const toast = useToast()
   const { hash } = useLocation()
   const arrived = useRef('')
@@ -68,7 +75,14 @@ export default function ChallengesPage() {
     api.deleteChallenge(c.id).then(() => cache.drop(c.id), failed)
   }
   const create = async (input: ChallengeInput) => {
-    try { cache.put(await api.createChallenge(input)); setAdding(false) } catch (e) { failed(e) }
+    if (saving) return
+    setSaving(true)
+    try {
+      cache.put(await api.createChallenge(input))
+      setAdding(false)
+      if (contrast) navigate('/challenges', { replace: true })
+    } catch (e) { failed(e) }
+    finally { setSaving(false) }
   }
 
   const celebrating = finished.find(c => !celebrated.includes(c.id)) ?? null
@@ -78,6 +92,37 @@ export default function ChallengesPage() {
     setCelebrated(ids)
   }
 
+  if (contrast) {
+    if (params.get('new') === '1') return <div className="pd-progress pageWidth" data-page="newchallenge">
+      <PageTitle title="New challenge" />
+      <NewChallengeForm compact saving={saving} onSubmit={input => void create(input)} />
+    </div>
+    return <div className="pd-progress" data-page="challenges">
+      <PageTitle title="Challenges">
+        <div className="wrap">
+          <Link className="ghost link" to="/ghostie/writing?open=card&from=%2Fchallenges"><GhostMark />Ghostie Writing <Ico name="right" size={13} /></Link>
+          <Link className="primary" to="?new=1"><Ico name="plus" size={15} />New challenge</Link>
+        </div>
+      </PageTitle>
+      {challenges.error && <p role="alert">Couldn't load challenges. <button className="link" onClick={() => void challenges.refetch()}>Retry</button></p>}
+      {challenges.isPending ? <Skeleton height={180} /> : <div className="tiles sep">
+        {running.map(c => c.mode === 'Daily'
+          ? <ChainCard key={c.id} compact c={c} today={today} linkedGoals={linkedById.get(c.id)} onSet={setDay(c)} onDelete={() => remove(c)} />
+          : <CountCard key={c.id} compact c={c} linkedGoals={linkedById.get(c.id)} onChange={cache.put} onFail={failed} onDelete={() => remove(c)} />)}
+      </div>}
+      {challenges.isSuccess && !running.length && <div className="meta">No challenges running.</div>}
+      <Heading title="Finished" />
+      {finished.map(c => <Expand key={c.id} id={`challenge-${c.id}`} label="Challenge details" initial={hash === `#challenge-${c.id}`}
+        summary={<Info name={c.name} value={fmtCount(c.mode === 'Quantity' ? c.total : c.strict || c.kind === 'avoid' ? c.bestStreak ?? c.target : c.daysDone) + ' / ' + fmtCount(c.target)} />}>
+        <div className="meta">{c.completedAt ? fmtDate(c.completedAt.slice(0, 10)) : 'Completed'} · {c.mode === 'Quantity' ? c.unit || 'Count' : c.strict || c.kind === 'avoid' ? 'Unbroken chain' : 'Days completed'}</div>
+        <div className="wrap">
+          {linkedById.get(c.id)?.map(g => <Link className="link" key={g.id} to={`/goals/${g.id}`}>{g.title}</Link>)}
+          <button type="button" className="quiet" onClick={() => remove(c)}>Delete {c.name}</button>
+        </div>
+      </Expand>)}
+      {celebrating && <FinishCelebration key={celebrating.id} c={celebrating} onDone={() => markCelebrated(celebrating.id)} />}
+    </div>
+  }
   return <div className="cg-page">
     <header className="cg-head">
       <div>
@@ -139,7 +184,8 @@ function FinishCelebration({ c, onDone }: { c: Challenge; onDone: () => void }) 
 }
 
 /** A count toward a number ("write 100 songs"): add one at a time, optionally named. */
-function CountCard({ c, linkedGoals, onChange, onFail, onDelete }: {
+function CountCard({ c, linkedGoals, onChange, onFail, onDelete, compact = false }: {
+  compact?: boolean
   c: Challenge
   linkedGoals?: SkillGoal[]
   onChange: (c: Challenge) => void
@@ -147,6 +193,7 @@ function CountCard({ c, linkedGoals, onChange, onFail, onDelete }: {
   onDelete: () => void
 }) {
   const [label, setLabel] = useState('')
+  const [expanded, setExpanded] = useState(false)
   const [busy, setBusy] = useState(false)
   const unit = c.unit || 'done'
   const add = async (e: FormEvent) => {
@@ -165,6 +212,27 @@ function CountCard({ c, linkedGoals, onChange, onFail, onDelete }: {
     catch (err) { onFail(err) } finally { setBusy(false) }
   }
   const recent = [...c.entries].reverse()
+  if (compact) return <div className="section entry" id={`challenge-${c.id}`} data-zone="goals">
+    <div className="label">Count</div>
+    <div className="heading">
+      <h2><button className="pd-heading-btn" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{c.name}</button></h2>
+      <b className="pd-counter">{fmtCount(c.total)} / {fmtCount(c.target)}</b>
+    </div>
+    <Meter label={c.name} value={c.total} max={c.target} />
+    <form onSubmit={e => void add(e)}>
+      {expanded && <label className="sep">Name (optional)<input value={label} onChange={e => setLabel(e.target.value)} placeholder={unit === 'songs' ? 'Song title' : 'Note'} /></label>}
+      <div className="space sep">
+        <button className="subtle" disabled={busy} type="submit"><Ico name="plus" size={14} />Add one</button>
+        <button className="quiet" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>Entries <Ico name="down" size={14} /></button>
+      </div>
+    </form>
+    {expanded && <>
+      <small>{fmtCount(c.total)} {unit}</small>
+      {recent.map(e => <Info key={e.id} name={`${e.label || '+' + fmtCount(e.amount)} · ${fmtDate(e.date)}`} value={<button type="button" className="link" disabled={busy} onClick={() => void removeEntry(e.id)}>Remove</button>} />)}
+      <div className="wrap">{linkedGoals?.map(g => <Link key={g.id} className="link" to={`/goals/${g.id}`}>{g.title}</Link>)}
+        <button className="quiet" onClick={onDelete}>Delete challenge</button></div>
+    </>}
+  </div>
   return <Card className="ch-card">
     <div className="ch-head">
       <h3>{c.name}</h3>
@@ -199,11 +267,11 @@ type Kind = 'do' | 'avoid' | 'count'
 const kinds = [{ value: 'do', label: 'Do it' }, { value: 'avoid', label: 'Avoid it' }, { value: 'count', label: 'Count' }] as const
 const LENGTHS = [7, 14, 21, 30, 60, 90, 100]
 
-function NewChallengeForm({ onSubmit }: { onSubmit: (input: ChallengeInput) => void }) {
-  const [kind, setKind] = useState<Kind>('avoid')
+function NewChallengeForm({ onSubmit, compact = false, saving = false }: { onSubmit: (input: ChallengeInput) => void; compact?: boolean; saving?: boolean }) {
+  const [kind, setKind] = useState<Kind>(compact ? 'do' : 'avoid')
   const [name, setName] = useState('')
   const [days, setDays] = useState(30)
-  const [target, setTarget] = useState('100')
+  const [target, setTarget] = useState(compact ? '10' : '100')
   const [unit, setUnit] = useState('')
   const count = kind === 'count'
   const goal = count ? parseInt(target, 10) || 0 : days
@@ -215,6 +283,18 @@ function NewChallengeForm({ onSubmit }: { onSubmit: (input: ChallengeInput) => v
       ? { name: name.trim(), mode: 'Quantity', target: goal, unit: unit.trim() || null }
       : { name: name.trim(), mode: 'Daily', target: days, strict: true, kind: kind === 'avoid' ? 'avoid' : 'do' })
   }
+  if (compact) return <>
+    <div className="sep"><Choices options={kinds} current={kind} onChoose={setKind} label="Kind of challenge" /></div>
+    <form className="stack sep" onSubmit={submit}>
+      <label>Challenge<input value={name} onChange={e => setName(e.target.value)} required maxLength={80} /></label>
+      <label>{count ? 'Target count' : 'Days'}
+        <input type="number" min={1} max={count ? undefined : 3650} inputMode="numeric" required
+          value={count ? target : days || ''} onChange={e => count ? setTarget(e.target.value) : setDays(Number(e.target.value))} />
+      </label>
+      {count && <label>Unit (optional)<input value={unit} onChange={e => setUnit(e.target.value)} placeholder="songs" /></label>}
+      <button type="submit" className="primary block" disabled={saving}>{saving ? 'Saving…' : 'Create challenge'}</button>
+    </form>
+  </>
   return <form className="ch-form" onSubmit={submit}>
     <Tabs options={kinds} value={kind} onChange={setKind} label="Kind of challenge" />
     <p className="ch-muted">{kind === 'avoid'

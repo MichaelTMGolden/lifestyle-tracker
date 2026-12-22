@@ -7,8 +7,12 @@ import { dateKey, recommendationTag } from '../dailyPlanning'
 import { useTodayBundle } from '../todayData'
 import { Button, Card, Pill, Ring, SectionHead, Skeleton, Spark, Stat, Tabs } from '../ui'
 import { useToast } from '../ui/hooks'
-import { ageDays, ago, daily, trend, validReading } from './health/data'
+import { ageDays, ago, daily, trend, trendIntervals, validReading } from './health/data'
 import './health/health.css'
+import { useContrast } from '../contrast/release'
+import { formatMinutes } from '../contrast/present'
+import { Choices, Expand, Heading, Info, Meter, MiniBars, PageTitle } from './progress/Progress'
+import { addDays } from './habits/insights'
 
 const METRICS = [
   { key: 'sleep_score', label: 'Sleep score', fmt: (v: number) => Math.round(v).toString(), unit: '', better: 'up' },
@@ -23,6 +27,8 @@ const ranges = [{ value: '14', label: '2 weeks' }, { value: '30', label: '30 day
 
 export default function HealthPage() {
   const today = dateKey()
+  const contrast = useContrast()
+  const sync = useQuery({ queryKey: ['garmin-status'], queryFn: api.garminStatus, enabled: contrast })
   const [range, setRange] = useState<(typeof ranges)[number]['value']>('30')
   const days = Number(range)
   const bundle = useTodayBundle()
@@ -42,7 +48,7 @@ export default function HealthPage() {
     return l ? { value: show(l.value), sub: l.when, stale: true } : { value: '–', sub: 'No reading', unit: undefined }
   }
 
-  return <div className="hl-page">
+  const todayView = <>
     <header className="hl-head">
       <h1>Health</h1>
       <p className="hl-head__sub">From Garmin · <Link to="/settings/connect">sync and sources</Link></p>
@@ -73,7 +79,9 @@ export default function HealthPage() {
       <WeightQuickLog />
     </Card>
 
-    {trajectory.data && trajectory.data.metrics.some(m => m.sampleCount > 0 || m.startingBaseline != null) && (
+  </>
+
+  const baselines = trajectory.data && trajectory.data.metrics.some(m => m.sampleCount > 0 || m.startingBaseline != null) && (
       <Card title="Where I Was → Where I Am" aside={<Pill>Rolling vs Baseline</Pill>}>
         <div className="hl-trends">
           {trajectory.data.metrics.filter(m => m.sampleCount > 0 || m.startingBaseline != null).map(m => {
@@ -103,11 +111,11 @@ export default function HealthPage() {
           })}
         </div>
       </Card>
-    )}
+    )
 
-    <section aria-labelledby="hl-trends" className="hl-section">
+  const trends = <section aria-labelledby="hl-trends" className="hl-section">
       <SectionHead id="hl-trends" title="Trends" />
-      <Tabs options={ranges} value={range} onChange={setRange} label="Trend range" />
+      {!contrast && <Tabs options={ranges} value={range} onChange={setRange} label="Trend range" />}
       <div className="hl-trends">
         {METRICS.map((m, i) => {
           const q = series[i]
@@ -132,7 +140,71 @@ export default function HealthPage() {
       </div>
     </section>
 
-    <WeeklySummary />
+  if (!contrast) return <div className="hl-page">{todayView}{baselines}{trends}<WeeklySummary /></div>
+
+  // The API holds the current readiness score, not a series of historical
+  // scores. Graph a real recorded metric, with its own unit and no imputation.
+  const chart = METRICS.map((m, i) => {
+    const points = daily((series[i].data ?? []).filter(p => validReading(m.key, p)))
+    return { metric: m, recent: trend(points, days, today).recent }
+  }).find(m => m.recent.length)
+  const bars = trendIntervals(chart?.recent ?? [], days, today).map(({ start, end, value }) => {
+    return { value: value == null ? null : Math.round(value), label: end ? `−${end}d` : 'Now',
+      hint: `${addDays(today, -start)} – ${addDays(today, -end)} · ${value == null ? 'No data' : chart?.metric.fmt(value)}` }
+  })
+  const stamp = sync.data?.lastSyncedAt ? new Date(sync.data.lastSyncedAt) : null
+  const sleep = latest('sleep_total_min')
+  const current = [
+    { label: 'Sleep', ...(sleep ? { value: formatMinutes(sleep.value), sub: sleep.when === 'today' ? undefined : sleep.when } : { value: '–', sub: 'No reading' }) },
+    { label: 'Resting HR', ...reading(t?.restingHr ?? null, 'resting_hr', v => Math.round(v) + ' bpm') },
+    { label: 'HRV', ...reading(t?.hrv ?? null, 'hrv', v => Math.round(v) + ' ms') },
+    { label: 'Body Battery', ...reading(t?.bodyBattery ?? null, 'body_battery', v => Math.round(v) + ' / 100') },
+    { label: 'Steps', ...reading(t?.stepsToday ?? null, 'steps', v => Math.round(v).toLocaleString() + (t?.settings.stepsTarget ? ' / ' + t.settings.stepsTarget.toLocaleString() : '')) },
+  ]
+  const baseline = trajectory.data?.metrics.filter(m => m.sampleCount > 0 || m.startingBaseline != null) ?? []
+  const primary = baseline.filter(m => ['resting_hr', 'hrv'].includes(m.key))
+  const trendUnit = chart?.metric.key === 'sleep_score' || chart?.metric.key === 'body_battery' ? 'Out of 100'
+    : chart?.metric.key === 'sleep_total_min' ? 'minutes' : chart?.metric.unit
+  return <div className="pd-progress" data-page="health">
+    <PageTitle title="Health"><Link className="link" to="/settings/connect">Connections</Link></PageTitle>
+    <div className="meta">Garmin{stamp && <> · {dateKey(stamp) === today ? 'Today' : stamp.toLocaleDateString()}, {stamp.toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit' })}</>}</div>
+    <div className="cols paneGrid sep">
+      <section data-zone="habits" aria-label="Today’s readiness">
+        {bundle.error && <button className="link" onClick={() => void bundle.refetch()}>Retry today’s readings</button>}
+        <Expand label="Readiness inputs, sleep score and freshness" summary={
+          <div className="entry stack">
+            <div className="label">Today’s readiness</div>
+            <div className="big">{t?.readiness ?? '–'} <small>/ 100</small></div>
+            {t?.readiness != null && <Meter label="Readiness" value={t.readiness} max={100} />}
+          </div>
+        }>
+          <div className="meta">{t?.readinessLabel}</div>
+          <Info name="Sleep score" value={t?.lastSleepScore ?? (latest('sleep_score') ? `${latest('sleep_score')?.value} · ${latest('sleep_score')?.when}` : '–')} />
+          {t?.readinessComponents.map(c => <Info key={c.key} name={c.label}
+            value={c.status === 'missing' ? 'Not recorded' : (c.status === 'fresh' ? 'Up to date' : 'Stale') + (c.recordedAt ? ' · ' + ago(c.recordedAt.slice(0, 10), today) : '')} />)}
+        </Expand>
+        {current.map(r => <Info key={r.label} name={r.label} value={<>{r.value}{r.sub && <small> · {r.sub}</small>}</>} />)}
+      </section>
+      <section data-zone="plan" aria-label="Trends">
+        <Heading title="Trends" icon="trend" />
+        <Choices options={ranges} current={range} onChoose={setRange} label="Trend range" />
+        {chart && <MiniBars key={chart.metric.key + range} label={chart.metric.label} rows={bars} />}
+        <Expand label="View all seven trends and comparisons" summary={<div className="meta">{chart ? [chart.metric.label, trendUnit].filter(Boolean).join(' · ') : 'View all readings'}</div>}>
+          {trends}
+        </Expand>
+        <Heading title="Where I was → Where I am" />
+        {baseline.length ? <Expand label="View all rolling results, goals and baselines" summary={
+          (primary.length ? primary : baseline.slice(0, 2)).map(m => {
+            const fmt = (v: number | null) => v == null ? '–' : m.key === 'sleep_total_min' ? formatMinutes(v) : Number(v.toFixed(1))
+            return <Info key={m.key} name={m.label} value={`${fmt(m.startingBaseline)} → ${fmt(m.current14d)} ${m.key === 'sleep_total_min' ? '' : m.unit}`} />
+          })
+        }>{baselines}</Expand> : trajectory.isError ? <button className="link" onClick={() => void trajectory.refetch()}>Retry baselines</button> :
+          <div className="meta">{trajectory.isPending ? 'Loading…' : 'No baseline recorded yet.'}</div>}
+        <Heading title="Weight" />
+        <WeightQuickLog compact />
+        <WeeklySummary />
+      </section>
+    </div>
   </div>
 }
 
@@ -166,7 +238,7 @@ function WeeklySummary() {
   </section>
 }
 
-function WeightQuickLog() {
+function WeightQuickLog({ compact = false }: { compact?: boolean }) {
   const qc = useQueryClient()
   const toast = useToast()
   const [kg, setKg] = useState('')
@@ -184,6 +256,10 @@ function WeightQuickLog() {
     } catch (err) { toast.show({ message: err instanceof Error ? err.message : String(err), tone: 'error' }) }
     finally { setBusy(false) }
   }
+  if (compact) return <form className="stack sep" onSubmit={e => void submit(e)}>
+    <label>Kilograms<input type="number" inputMode="decimal" step="0.1" min={30} max={250} required value={kg} onChange={e => setKg(e.target.value)} /></label>
+    <button className="primary block" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Log weight'}</button>
+  </form>
   return <form onSubmit={e => void submit(e)} style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 12 }}>
     <label className="ui-sr-only" htmlFor="hl-weight-input">Body weight (kg)</label>
     <input id="hl-weight-input" className="hb-input" style={{ maxWidth: 132 }} type="number" inputMode="decimal" step="0.1" min={30} max={250}

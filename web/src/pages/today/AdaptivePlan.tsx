@@ -162,7 +162,7 @@ export function PlanCalendar({ plan, data }: Props) {
   </section>
 }
 
-function PlanSheets({ plan, data }: Props) {
+export function PlanSheets({ plan, data }: Props) {
   const toast = useToast()
   const qc = useQueryClient()
   const p = plan.data

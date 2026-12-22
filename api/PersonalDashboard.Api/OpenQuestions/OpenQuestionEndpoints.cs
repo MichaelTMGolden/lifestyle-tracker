@@ -44,18 +44,13 @@ public static class OpenQuestionEndpoints
             {
                 return Results.BadRequest(new { error = ex.Message });
             }
-            catch (DbUpdateException)
-            {
-                var again = await OpenQuestionPromotionService.PromoteAsync(db, id, body, ClientClock.From(req).Today, ct);
-                return again == null ? Results.NotFound(new { error = "Question not found." }) : Results.Ok(again);
-            }
         });
 
-        group.MapPost("/{id:int}/promote-today/undo", async (int id, AppDbContext db, CancellationToken ct) =>
+        group.MapPost("/{id:int}/promote-today/undo", async (int id, long? expectedTodoId, AppDbContext db, CancellationToken ct) =>
         {
             try
             {
-                var receipt = await OpenQuestionPromotionService.UndoAsync(db, id, ct);
+                var receipt = await OpenQuestionPromotionService.UndoAsync(db, id, ct, expectedTodoId);
                 return receipt == null ? Results.NotFound(new { error = "Nothing to undo." }) : Results.Ok(receipt);
             }
             catch (PromotionConflictException ex)

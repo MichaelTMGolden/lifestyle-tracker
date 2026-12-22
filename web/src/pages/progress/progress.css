@@ -1,0 +1,77 @@
+/* Scoped to the release shell. The real detail screens retain their original
+   units, forms and charts behind each corresponding compact readout. */
+#contrast-shell .pd-progress { min-width: 0; overflow-wrap: anywhere }
+@container(min-width:651px) {
+  #contrast-shell .pd-progress.pageWidth { padding-inline:clamp(14px,2.4cqw,30px) }
+}
+#contrast-shell .pd-progress .entry:not(.stack) { display:block }
+#contrast-shell .pd-progress .entry.stack { align-items:stretch }
+#contrast-shell .pd-progress .entry .pd-heading-btn:not(.text):not(.goalline):not(.dest),
+#contrast-shell .pd-progress .days button:not(.text):not(.goalline):not(.dest),
+#contrast-shell .pd-progress .heading .pd-heading-btn:not(.text):not(.goalline):not(.dest) { min-height:0 }
+#contrast-shell .pd-progress .pd-heading-btn:hover { color:var(--lav) }
+#contrast-shell .pd-progress .pd-heading-btn[aria-expanded=true] { color:var(--lav) }
+#contrast-shell .pd-progress .goalline { line-height:1.32 }
+#contrast-shell .pd-progress .rail { display: block }
+#contrast-shell .pd-progress a:is(.dest,.primary,.link,.outline,.subtle) {
+  display: inline-flex; align-items: center; gap: 6px; justify-content: center;
+  font-size: 13px; font-weight: 575; min-height: 36px; border-radius: 8px; line-height: 1.32
+}
+#contrast-shell .pd-progress a.dest {
+  display: flex; gap:12px; font-size:14px; justify-content:flex-start; min-height:54px; border-radius:0
+}
+#contrast-shell .pd-progress a.primary { font-weight:685 }
+#contrast-shell .pd-progress a.outline { font-weight:610 }
+#contrast-shell .pd-progress a.link { color:var(--lav); font-size:12.5px; font-weight:610 }
+#contrast-shell .pd-progress a.ghost { font-size:12px; gap:5px }
+#contrast-shell .pd-progress a.subtle { color:var(--lav); text-decoration:none; min-width:44px }
+#contrast-shell .pd-progress a:hover { color: var(--lav) }
+#contrast-shell .pd-progress a.primary:hover { color:var(--on) }
+#contrast-shell .pd-progress .heat i[data-selected] { outline:2px solid currentColor; z-index:1 }
+#contrast-shell .pd-progress .heat i, #contrast-shell .pd-progress summary { cursor:pointer }
+#contrast-shell .pd-expand > summary { display:block; list-style:none; color:inherit; line-height:inherit; padding:0; min-height:0 }
+#contrast-shell .pd-expand > summary::-webkit-details-marker { display:none }
+#contrast-shell .pd-expand > summary:hover, #contrast-shell .pd-expand[open] > summary { color: var(--tint) }
+#contrast-shell .pd-expand[open] { scroll-margin-block-start:5rem }
+#contrast-shell .pd-extra { padding-block: 10px 12px; color:var(--ink); min-width:0 }
+#contrast-shell .pd-extra > :first-child { margin-block-start:0 }
+#contrast-shell .pd-extra :is(.hb-sheet__section, .hl-section) { margin-top:12px; padding-block:10px }
+#contrast-shell .pd-extra .ui-btn { background:var(--hint); color:var(--lav); padding:6px 12px; min-width:0 }
+#contrast-shell .pd-extra .ui-btn--primary { background:var(--lav); color:var(--on) }
+#contrast-shell .pd-progress .pd-extra .ui-bars__bar { min-width:0; flex:1 1 0; align-items:stretch; justify-content:flex-end; flex-direction:column; padding-bottom:18px }
+#contrast-shell .pd-progress .pd-extra .ui-heatmap__cell { min-width:0; min-height:0; border-radius:3px }
+#contrast-shell .pd-extra .hb-swatch { background-color:var(--swatch); border-radius:50%; min-width:30px }
+#contrast-shell .pd-extra .hb-swatch[aria-checked=true] { outline:2px solid var(--ink); outline-offset:2px }
+#contrast-shell .pd-extra :is(.hl-trends,.hb-sheet__stats) { grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr)) }
+#contrast-shell .pd-extra .hl-trends { grid-template-columns: minmax(0,1fr) }
+#contrast-shell .pd-progress .pd-bar { min-width:0; width:100%; min-height:0; display:grid; font:inherit; gap:6px; text-align:center; justify-content:stretch; grid-template-columns:minmax(0,1fr) }
+#contrast-shell .pd-progress .pd-bar[aria-pressed=true] i { outline:2px solid var(--ink); outline-offset:1px }
+#contrast-shell .pd-progress .heading h2 { min-width:0 }
+#contrast-shell .pd-progress .pd-counter { white-space:nowrap; margin-left:auto }
+#contrast-shell .pd-progress .days button { min-width:0; width:100%; display:grid; font:inherit; gap:4px; justify-items:center; text-align:center }
+#contrast-shell .pd-progress .days button:disabled { opacity:1 }
+#contrast-shell .pd-progress .days button[aria-pressed=true] i { outline:2px solid var(--ink) }
+#contrast-shell .pd-progress .days span { min-width:0 }
+#contrast-shell .pd-progress .days button:hover i { outline:1px solid var(--lav) }
+#contrast-shell .pd-progress .tiles .entry:has(.pd-expanded) { grid-column:1/-1 }
+#contrast-shell .pd-progress .pd-heading-btn { font:inherit; letter-spacing:inherit; justify-content:flex-start; text-align:left; min-width:0; color:inherit }
+#contrast-shell .pd-progress .pd-heading-btn:hover { text-decoration:underline }
+#contrast-shell .pd-progress .pd-extra .cg-link { min-width:0; min-height:0; aspect-ratio:1 }
+#contrast-shell .pd-progress .pd-extra .cg-chain { max-width:540px }
+#contrast-shell .pd-progress .pd-extra .hb-entries__list li { display:flex; flex-wrap:wrap }
+#contrast-shell .pd-progress .pd-extra .hb-entries__list .hb-input { max-width:85px }
+#contrast-shell .pd-progress .pd-season .sourceCheck { cursor:pointer; padding-inline:0 }
+#contrast-shell .pd-progress .pd-season .sourceCheck input { margin-inline:0 }
+#contrast-shell .pd-progress .pd-season .deskHelp { color:var(--quiet); font-size:12px }
+#contrast-shell .pd-progress .pd-extra .pd-substat { min-width:0; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 0 }
+#contrast-shell .pd-progress .pd-extra .pd-substat a { color:var(--lav) }
+#contrast-shell .pd-progress .pd-extra .pd-substat small { text-align:right }
+#contrast-shell .pd-progress .pd-extra .pd-substat + .pd-substat { border-top: 1px solid var(--line) }
+@media (pointer:coarse) {
+  #contrast-shell .pd-progress a:is(.primary,.link,.outline,.subtle) { min-height:44px }
+}
+@container(max-width:650px) {
+  #contrast-shell .pd-progress .editor { gap:14px }
+  #contrast-shell .pd-progress .editor .sourceCheck { min-height:46px; font-size:14px }
+  #contrast-shell .pd-progress .editor .entry { padding:14px }
+}

@@ -72,9 +72,18 @@ public sealed class OpenQuestionSyncService(
             .Take(25)
             .ToListAsync(ct);
 
-        var items = activeRows.Select(r => OpenQuestionDto.From(r, now)).ToList();
-        var snoozed = snoozedRows.Select(r => OpenQuestionDto.From(r, now)).ToList();
-        var resolved = resolvedRows.Select(r => OpenQuestionDto.From(r, now)).ToList();
+        var visibleIds = activeRows.Concat(snoozedRows).Concat(resolvedRows).Select(r => r.Id).ToArray();
+        var links = await db.OpenQuestionPromotions.AsNoTracking()
+            .Where(p => p.ReversedAt == null && visibleIds.Contains(p.OpenQuestionId)
+                && db.TodoItems.Any(t => t.Id == p.TodoItemId))
+            .ToDictionaryAsync(p => p.OpenQuestionId, p => p.TodoItemId, ct);
+        OpenQuestionDto IncludeLink(OpenQuestion r) => OpenQuestionDto.From(r, now) with
+        {
+            PromotedTodoId = links.GetValueOrDefault(r.Id)
+        };
+        var items = activeRows.Select(IncludeLink).ToList();
+        var snoozed = snoozedRows.Select(IncludeLink).ToList();
+        var resolved = resolvedRows.Select(IncludeLink).ToList();
 
         var byProvider = AllProviders.ToDictionary(
             p => p,
@@ -307,6 +316,8 @@ public sealed class OpenQuestionSyncService(
         DateOnly localToday,
         CancellationToken ct)
     {
+        await using var tx = await OpenQuestionPromotionService.BeginAsync(db, ct);
+        await OpenQuestionPromotionService.LockQuestionAsync(db, id, ct);
         var row = await db.OpenQuestions.FindAsync([id], ct);
         if (row == null) return null;
 
@@ -347,6 +358,7 @@ public sealed class OpenQuestionSyncService(
                 break;
 
             case "reopen" or "open":
+                await OpenQuestionPromotionService.ReconcileDeletedAsync(db, id, ct);
                 row.Status = row.OwnerAckAt.HasValue ? "promised_followup" : "open";
                 row.ResolvedAt = null;
                 row.ResolutionReason = null;
@@ -354,6 +366,8 @@ public sealed class OpenQuestionSyncService(
                 break;
 
             case "todo":
+                if (await db.OpenQuestionPromotions.AnyAsync(p => p.OpenQuestionId == id && p.ReversedAt == null, ct))
+                    throw new ArgumentException("This follow-up already has a task in Plan.");
                 var todoTitle = string.IsNullOrWhiteSpace(req.Note)
                     ? $"{row.Title} ({row.SenderName})"
                     : req.Note.Trim();
@@ -375,6 +389,7 @@ public sealed class OpenQuestionSyncService(
 
         row.UpdatedAt = now;
         await db.SaveChangesAsync(ct);
+        if (tx != null) await tx.CommitAsync(ct);
         return OpenQuestionDto.From(row, now);
     }
 

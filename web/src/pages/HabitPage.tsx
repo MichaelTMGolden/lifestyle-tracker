@@ -25,6 +25,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { firstDay, weekdayRates, weeklyTotals } from './habits/insights'
 import { cellsFor, goalForHabit, goalPace, heatWithToday, minutesByDate, todayKey } from './habits/stats'
 import './habits/habits.css'
+import { useContrast } from '../contrast/release'
+import { HabitOverview } from './progress/HabitOverview'
 
 const YEAR_DAYS = 371
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -40,6 +42,7 @@ export default function HabitPage() {
 }
 
 function HabitView({ id }: { id: number }) {
+  const contrast = useContrast()
   const navigate = useNavigate()
   const qc = useQueryClient()
   const toast = useToast()
@@ -116,15 +119,21 @@ function HabitView({ id }: { id: number }) {
       await load()
     } catch (e) { failed(e) }
   }
+  function invalidateSummaries() {
+    if (!contrast) return
+    for (const key of ['today-bundle','habits','stats','goals','day-plan']) void qc.invalidateQueries({queryKey:[key]})
+  }
   async function logTime(mins: number) {
     const shown = { ...h, doneToday: true, minutesToday: h.minutesToday + mins, totalMinutes: h.totalMinutes + mins }
     show(shown)
     try {
       const reply = await addMinutes(h, today, mins)
-      if (reply === QUEUED) { toast.show({ message: `${h.name} · ${mins} min: ${OFFLINE_NOTE}` }); return }
+      if (reply === QUEUED) { toast.show({ message: `${h.name} · ${mins} min: ${OFFLINE_NOTE}` }); return true }
       toast.show({ message: `${h.name} · ${mins} min logged` })
       await load()
-    } catch (e) { failed(e) }
+      invalidateSummaries()
+      return true
+    } catch (e) { failed(e); return false }
   }
   async function remove() {
     if (!confirm(`Delete "${h.name}" and all its logs? This can't be undone.`)) return
@@ -136,6 +145,14 @@ function HabitView({ id }: { id: number }) {
     } catch (e) { failed(e) }
   }
 
+  if (contrast) return <>
+    {!['loading','ready'].includes(state) && <p role="alert">Couldn't refresh this habit. <button className="link" onClick={() => void load()}>Retry</button></p>}
+    <HabitOverview habit={h} cells={withNotes(cellsFor(h, byDate, YEAR_DAYS))} hours={goals} skills={skillGoals}
+      insights={<Insights habit={h} byDate={byDate} today={today} goal={goal} allIds={allIds} />}
+      onLog={logTime} onToggle={async () => { await toggle(); invalidateSummaries() }}
+      onChanged={async () => { await load(); invalidateSummaries() }} onDelete={() => void remove()} />
+  </>
+
   return <div className="hb-page hb-detail" style={habitStyle(h)}>
     <header className="hb-detail__head">
       <Link className="hb-back" to="/habits"><Icon name="chevron" size={16} />Habits</Link>
@@ -145,7 +162,7 @@ function HabitView({ id }: { id: number }) {
     <HabitDetail habit={h} yearCells={withNotes(cellsFor(h, byDate, YEAR_DAYS))}
       insights={<Insights habit={h} byDate={byDate} today={today} goal={goal} allIds={allIds} />}
       running={isRunning(h.id)} elapsedMs={elapsedMs(h.id)}
-      onLog={logTime} onToggle={() => void toggle()}
+      onLog={async minutes => { await logTime(minutes) }} onToggle={() => void toggle()}
       onStart={() => {
         const focused = skillGoals.find(g => g.habitId === h.id && g.placement === 'focus' && !g.doneOn)
         void start(h.id, h.name, focused?.id).catch(e => toast.show({ message: message(e), tone: 'error' }))

@@ -1,5 +1,6 @@
 // Plan page pieces: the day strip, task rows (swipe or drag to plan), the task sheet.
-import { useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useRef, useState, type FormEvent, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react'
+import { Ico } from '../../contrast/icons'
 import type { Todo, TodoInput } from '../../api'
 import { DragGrip, type DragHandleProps } from '../../components/Reorderable'
 import { TaskPlanActions, type PlanningAction } from '../../components/DailyPlanning'
@@ -36,7 +37,8 @@ export function DayStrip({ days, selected, counts, onSelect, onDropTask }: {
 /** What a swipe does each way: a short label shown under the row, and the action. */
 export type Swipe = { right: { label: string; run: () => void }; left: { label: string; run: () => void } }
 
-export function TaskRow({ task, busy, onToggle, onOpen, swipe, handle, draggable }: {
+export function TaskRow({ task, busy, onToggle, onOpen, swipe, handle, draggable, contrastAction }: {
+  contrastAction?: ReactNode
   task: Todo; busy: boolean; onToggle: () => void; onOpen: () => void
   /** Touch only: drag the row past the threshold to act (e.g. right = done, left = tomorrow). */
   swipe?: Swipe
@@ -67,9 +69,39 @@ export function TaskRow({ task, busy, onToggle, onOpen, swipe, handle, draggable
     if ((Math.abs(next) >= 80) !== (Math.abs(dx) >= 80)) haptic(8) // crossing the threshold, either way
     setDx(next)
   }
+  const suppressClick = useRef(false)
   const up = () => {
-    if (start.current && Math.abs(dx) >= 80) (dx > 0 ? swipe?.right : swipe?.left)?.run()
+    if (start.current && Math.abs(dx) >= 80) {
+      suppressClick.current = true
+      const direction = dx > 0 ? swipe?.right : swipe?.left
+      direction?.run()
+    }
     start.current = null; setDx(0)
+  }
+
+  if (contrastAction !== undefined) {
+    const sub = [
+      task.scope === 'work' ? 'Work' : 'Personal',
+      task.isPriority && !task.completedAt ? 'Pinned' : null,
+      task.priority === 1 ? 'High priority' : task.priority === 3 ? 'Low priority' : null,
+      task.dueAt ? (overdue ? 'Overdue ' : 'Due ') + task.dueAt.slice(8, 10) + '/' + task.dueAt.slice(5, 7) : null,
+    ].filter(Boolean).join(' · ')
+    return <div className="plan-row">
+      {dx !== 0 && swipe && <span className="meta swipe-label" style={{ [dx > 0 ? 'left' : 'right']: 0 }}>{dx > 0 ? swipe.right.label : swipe.left.label}</span>}
+      <div className={'line rule task dailyTask' + (task.completedAt ? ' done' : '')}
+        onPointerDown={e => { suppressClick.current = false; if (!(e.target as Element).closest('.drag-handle')) down(e) }}
+        onPointerMove={move} onPointerUp={up} onPointerCancel={() => { start.current = null; setDx(0) }}
+        onClickCapture={e => { if (suppressClick.current && e.detail) { e.preventDefault(); e.stopPropagation() } }}
+        style={dx ? { transform: `translateX(${dx}px)`, background: 'var(--panel)' } : undefined}
+        draggable={draggable && !busy} onDragStart={e => { e.dataTransfer.setData(TASK_DRAG_TYPE, String(task.id)); e.dataTransfer.effectAllowed = 'move' }}>
+        {handle && !busy && <span className="drag-handle"><DragGrip {...handle} /></span>}
+        <button type="button" className="tick" role="checkbox" disabled={busy} aria-checked={!!task.completedAt} aria-label={task.title} onClick={onToggle}>
+          <span>{task.completedAt && <Ico name="check" size={15} />}</span>
+        </button>
+        <button type="button" className="grow text" onClick={onOpen}>{task.title}<small>{sub}</small></button>
+        {contrastAction}
+      </div>
+    </div>
   }
 
   return <div className={`pl-task${task.completedAt ? ' pl-task--done' : ''}${overdue ? ' pl-task--overdue' : ''}`}

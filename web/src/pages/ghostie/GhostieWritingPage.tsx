@@ -4,8 +4,9 @@
 // catalogue/one-off/continuation start, remaining-day pivot, short craft drills &
 // delayed Copywork, book checkpoints, unified Writing history, Studio candidate
 // audition status, editable coaching memory and purpose-grouped Review.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Ico, type IconName } from '../../contrast/icons'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import catalogueJson from '../../ghostie/writing/writing-catalogue.v1.json'
 import {
   activeRun,
@@ -77,7 +78,7 @@ const ART_URLS = [
 ].map(f => `${ART}/${f}`)
 
 type NamedView = 'home' | 'new' | 'pivot' | 'captures' | 'history' | 'preferences' | 'craft' | 'books' | 'review'
-type View =
+export type View =
   | { name: 'card'; runId?: string }
   | { name: 'receipt'; key: string }
   | { name: NamedView; drillId?: string }
@@ -131,26 +132,24 @@ function useNowMs(): number {
   return nowMs
 }
 
-function initialViewFromParams(params: URLSearchParams): View | null {
-  if (params.get('open') === 'card') return { name: 'card' }
+function viewFromParams(params: URLSearchParams): View | null {
+  if (params.get('open') === 'card') return { name: 'card', runId: params.get('run') || undefined }
+  const completion = params.get('completion')
+  if (params.get('open') === 'receipt' && completion) return { name: 'receipt', key: completion }
   const v = params.get('view')
-  if (v && (NAMED_VIEWS as readonly string[]).includes(v)) return { name: v as NamedView }
-  return readView()
+  if (v && (NAMED_VIEWS as readonly string[]).includes(v)) return { name: v as NamedView, drillId: params.get('drill') || undefined }
+  return null
 }
 
 export default function GhostieWritingPage() {
   const w = useWriting()
   const navigate = useNavigate()
+  const { state } = useLocation()
   const [params, setParams] = useSearchParams()
-  const [view, setViewState] = useState<View | null>(() => initialViewFromParams(params))
+  const fromDashboard = state?.writingDashboard === true && params.get('from') === '/writing'
+  const [view, setViewState] = useState<View | null>(() => viewFromParams(params) ?? readView())
   const [menuOpen, setMenuOpen] = useState(false)
-  const openParam = params.get('open')
-  const viewParam = params.get('view')
-  const paramFlag = useMemo<View | null>(() => {
-    if (openParam === 'card') return { name: 'card' }
-    if (viewParam && (NAMED_VIEWS as readonly string[]).includes(viewParam)) return { name: viewParam as NamedView }
-    return null
-  }, [openParam, viewParam])
+  const paramFlag = useMemo(() => viewFromParams(params), [params])
 
   // Consume one-tap entry flags so a reload (or background discard) restores the saved screen.
   useEffect(() => {
@@ -159,8 +158,11 @@ export default function GhostieWritingPage() {
     const next = new URLSearchParams(params)
     next.delete('open')
     next.delete('view')
-    setParams(next, { replace: true })
-  }, [paramFlag, params, setParams])
+    if (paramFlag.name === 'card') next.delete('run')
+    if (paramFlag.name === 'receipt') next.delete('completion')
+    if (paramFlag.name === 'craft') next.delete('drill')
+    setParams(next, { replace: true, state })
+  }, [paramFlag, params, setParams, state])
 
   const setView = (v: View) => { saveView(v); setViewState(v); setMenuOpen(false); window.scrollTo(0, 0) }
 
@@ -172,9 +174,11 @@ export default function GhostieWritingPage() {
 
   const leave = () => {
     try { sessionStorage.removeItem(VIEW_KEY) } catch { /* private mode */ }
+    if (fromDashboard && window.history.state?.idx > 0) { navigate(-1); return }
     const from = params.get('from')
     navigate(from && from.startsWith('/') && !from.startsWith('//') ? from : '/')
   }
+  const backToHome = () => fromDashboard ? leave() : setView({ name: 'home' })
 
   if (w.phase === 'loading') return <Shell onBack={leave}><p className="gw-note" role="status">Opening Ghostie Writing…</p></Shell>
   if (w.phase === 'no-owner') return <Shell onBack={leave}><section className="gw-body"><h1 className="gw-title">Ghostie Writing</h1><p className="gw-copy">Open this page once while connected. After that it works on this phone without a connection.</p></section></Shell>
@@ -195,31 +199,31 @@ export default function GhostieWritingPage() {
       onFinish={leave} onUndone={() => setView({ name: 'card', runId: receiptLocal.runId })} onNext={() => setView({ name: 'card', runId: receiptLocal.runId })} /></Shell>
   }
   if (effective.name === 'new') {
-    return <Shell onBack={() => setView({ name: 'home' })} menu={menu}>{banner}<NewProgramme snap={snap} sync={sync} onStarted={id => setView({ name: 'card', runId: id })} /></Shell>
+    return <Shell onBack={backToHome} menu={menu}>{banner}<NewProgramme snap={snap} sync={sync} onStarted={id => setView({ name: 'card', runId: id })} /></Shell>
   }
   if (effective.name === 'pivot') {
     const targetRun = snap.runs.find(r => r.state === 'active' && r.runKind === 'programme') ?? run
-    return <Shell onBack={() => setView({ name: 'home' })} menu={menu}>{banner}
+    return <Shell onBack={backToHome} menu={menu}>{banner}
       <PivotView run={targetRun} snap={snap} sync={sync} onDone={id => setView({ name: 'card', runId: id })} onCancel={() => setView({ name: 'home' })} />
     </Shell>
   }
   if (effective.name === 'captures') {
-    return <Shell onBack={() => setView({ name: 'home' })} menu={menu}>{banner}<Captures snap={snap} sync={sync} run={run} /></Shell>
+    return <Shell onBack={backToHome} menu={menu}>{banner}<Captures snap={snap} sync={sync} run={run} /></Shell>
   }
   if (effective.name === 'history') {
-    return <Shell onBack={() => setView({ name: 'home' })} menu={menu}>{banner}<HistoryView snap={snap} sync={sync} onRefresh={() => w.syncNow()} /></Shell>
+    return <Shell onBack={backToHome} menu={menu}>{banner}<HistoryView snap={snap} sync={sync} onRefresh={() => w.syncNow()} /></Shell>
   }
   if (effective.name === 'preferences') {
-    return <Shell onBack={() => setView({ name: 'home' })} menu={menu}>{banner}<PreferencesView snap={snap} sync={sync} /></Shell>
+    return <Shell onBack={backToHome} menu={menu}>{banner}<PreferencesView snap={snap} sync={sync} /></Shell>
   }
   if (effective.name === 'craft') {
-    return <Shell onBack={() => setView({ name: 'home' })} menu={menu}>{banner}<CraftDrillsView snap={snap} sync={sync} initialDrillId={effective.drillId} /></Shell>
+    return <Shell onBack={backToHome} menu={menu}>{banner}<CraftDrillsView snap={snap} sync={sync} initialDrillId={effective.drillId} /></Shell>
   }
   if (effective.name === 'books') {
-    return <Shell onBack={() => setView({ name: 'home' })} menu={menu}>{banner}<BooksView snap={snap} sync={sync} /></Shell>
+    return <Shell onBack={backToHome} menu={menu}>{banner}<BooksView snap={snap} sync={sync} /></Shell>
   }
   if (effective.name === 'review') {
-    return <Shell onBack={() => setView({ name: 'home' })} menu={menu}>{banner}<ReviewView snap={snap} sync={sync} onStartNext={() => setView({ name: 'new' })} /></Shell>
+    return <Shell onBack={backToHome} menu={menu}>{banner}<ReviewView snap={snap} sync={sync} onStartNext={() => setView({ name: 'new' })} /></Shell>
   }
   if (effective.name === 'card' && run) {
     const step = nextStepFor(run, snap.locals)
@@ -280,7 +284,7 @@ function Menu({ open, onToggle, onPick, w, hasActiveProgramme }: {
   </div>
 }
 
-function SyncBanner({ snap, durable, onRetry }: { snap: Snapshot; durable: boolean; onRetry: () => void }) {
+export function SyncBanner({ snap, durable, onRetry }: { snap: Snapshot; durable: boolean; onRetry: () => void }) {
   if (!durable) return <p className="gw-banner gw-banner--error" role="alert">This browser is not letting the page save on this phone. Nothing can be saved until storage is allowed.</p>
   if (snap.status.paused) return <div className="gw-banner gw-banner--warn" role="status"><span>{snap.status.paused.message}</span>
     {snap.status.paused.reason !== 'owner' && <button type="button" className="gw-link-btn" onClick={onRetry}>Try again</button>}</div>
@@ -693,9 +697,21 @@ const TIME_OPTIONS: { value: AvailableTime; label: string }[] = [
   { value: 'silent', label: 'Silent' },
 ]
 
-function Home({ snap, sync, onOpen, onNavigate, onFinish }: {
+const writingViews: readonly [NamedView, string, IconName][] = [
+  ['new', 'Start or continue', 'flag'],
+  ['pivot', 'Change remaining days', 'cal'],
+  ['craft', 'Craft drills & Copywork', 'music'],
+  ['books', 'Books', 'book'],
+  ['history', 'Writing history', 'clock'],
+  ['captures', 'Songs & captures', 'pen'],
+  ['review', 'Review with Ghostie', 'chat'],
+  ['preferences', 'What Ghostie remembers', 'settings'],
+]
+
+export function Home({ snap, sync, onOpen, onNavigate, onFinish, contrast = false }: {
   snap: Snapshot
   sync: WritingSync
+  contrast?: boolean
   onOpen: (runId: string) => void
   onNavigate: (v: View) => void
   onFinish: () => void
@@ -733,6 +749,12 @@ function Home({ snap, sync, onOpen, onNavigate, onFinish }: {
 
   const openRecommended = () => {
     setDeferredNote(null)
+    if (contrast && recommendation.kind === 'conflict_review') {
+      const conflict = snap.outbox.find(i => i.state === 'conflict' && snap.locals.some(l => l.key === i.localKey))
+      if (conflict) { onNavigate({ name: 'receipt', key: conflict.localKey }); return }
+      onNavigate({ name: 'history' })
+      return
+    }
     if (recommendation.kind === 'quick_capture') { onNavigate({ name: 'captures' }); return }
     if (recommendation.kind === 'short_drill' || recommendation.kind === 'silent_prep' || recommendation.kind === 'due_copywork') {
       onNavigate({ name: 'craft', drillId: recommendation.targetId })
@@ -751,12 +773,76 @@ function Home({ snap, sync, onOpen, onNavigate, onFinish }: {
     setDeferredNote(null)
   }
 
-  const summaryLine = snap.history?.summary.headline ?? formatHonestSummary(
-    snap.locals.filter(l => l.state === 'done').length,
-    snap.locals.filter(l => l.state === 'done').reduce((s, l) => s + (l.minutes ?? 0), 0),
-    snap.locals.filter(l => l.state === 'done' && l.minutes === null).length,
-  )
+  const summary = snap.history?.summary
+  const saved = snap.locals.filter(l => l.state === 'done')
+  const completed = summary?.completedSteps ?? saved.length
+  const minutes = summary?.reportedMinutes ?? saved.reduce((n, l) => n + (l.minutes ?? 0), 0)
+  const untimed = summary?.untimedSessions ?? saved.filter(l => l.minutes == null).length
+  const summaryLine = summary?.headline ?? formatHonestSummary(completed, minutes, untimed)
 
+  if (contrast) {
+    const openCurrent = () => primary && step ? onOpen(primary.id) : onNavigate({ name: 'new' })
+    return <>
+      <div className="heading"><h1>Ghostie Writing</h1>
+        <button className="outline" type="button" onClick={openCurrent}>{primary && step ? 'Current exercise' : 'Start or continue'}</button>
+      </div>
+      <div className="meta" title={summaryLine}>{completed} {completed === 1 ? 'exercise' : 'exercises'} · {minutes} min{untimed > 0 && ' reported · ' + untimed + ' untimed'}</div>
+      <div className="cols sep writing-grid">
+        <section className="stack" data-zone="goals" aria-label="Writing practice">
+          <div className="entry stack">
+            <div className="label">Available time &amp; setup</div>
+            <div className="pick" role="group" aria-label="Available time">
+              {TIME_OPTIONS.map(opt => <button key={opt.value} type="button" aria-pressed={opt.value === availTime}
+                onClick={() => { setAvailTime(opt.value); setDeferredNote(null) }}>{opt.label}</button>)}
+            </div>
+            <label>Equipment<select value={equipment} onChange={e => setEquipment(e.target.value as EquipmentChoice)}>
+              <option value="notebook">Phone + notebook</option>
+              <option value="phone_only">Phone only (travel)</option>
+              <option value="studio">At Studio desk</option>
+            </select></label>
+            <label className="line"><input type="checkbox" checked={restState} onChange={e => setRestState(e.target.checked)} />Vocal rest today</label>
+            <label>Pinned song goal (optional)<input type="text" value={songGoal} onChange={e => setSongGoal(e.target.value)} placeholder="Chorus hook" /></label>
+            <div className="label">Recommended next</div>
+            <b title={[recommendation.explanation, recommendation.preferenceReason].filter(Boolean).join(' ')}>
+              {recommendation.kind === 'challenge_step' && primary && step ? titleOf(step, primary) : recommendation.title}
+            </b>
+            {deferredNote && <div className="meta" role="status">{deferredNote}</div>}
+            <button type="button" onClick={openRecommended} className="primary">Open recommended task</button>
+            <div className="wrap">
+              <button type="button" className="outline" onClick={cycleAlternative}>Something else</button>
+              <button type="button" className="quiet" onClick={() => setDeferredNote('Kept your current assignment saved for later without changing progress.')}>Later</button>
+            </div>
+          </div>
+          <div>
+            <div className="heading section"><h2><button className="writing-manage" type="button" onClick={() => onNavigate({ name: 'home' })} title="Manage challenges and offline access">Active challenges</button></h2></div>
+            {!runs.length && <div className="meta">No active challenges.</div>}
+            {runs.map(r => {
+              const next = nextStepFor(r, snap.locals)
+              const steps = liveSteps(r)
+              const done = steps.length - (next ? steps.filter(s => s.position >= next.position).length : 0)
+              return <Fragment key={r.id}>
+                <button type="button" className="dest" onClick={() => next ? onOpen(r.id) : onNavigate({ name: 'review' })}>
+                  <Ico name="pen" size={19} /><span className="grow">{r.purpose}
+                    <small>{done} of {steps.length} days · {next ? titleOf(next, r) : 'Completed'}{r.pendingOp && ' · Waiting to sync'}</small>
+                  </span><Ico name="right" />
+                </button>
+                <div className="rail" role="progressbar" aria-label="Challenge days" aria-valuenow={done} aria-valuemax={steps.length}>
+                  <i style={{ width: `${steps.length ? done / steps.length * 100 : 0}%` }} />
+                </div>
+              </Fragment>
+            })}
+          </div>
+        </section>
+        <section data-zone="plan" aria-label="Views">
+          <div className="heading"><h2>Views</h2></div>
+          {writingViews.map(([name, label, icon]) => <button key={name} type="button" className="dest" onClick={() => onNavigate({ name })}
+            disabled={name === 'pivot' && !runs.some(r => r.runKind === 'programme')}>
+            <Ico name={icon} size={19} /><span className="grow">{label}</span><Ico name="right" />
+          </button>)}
+        </section>
+      </div>
+    </>
+  }
   return <section className="gw-body">
     {runs.length === 0 && (
       <div className="gw-empty-hero">

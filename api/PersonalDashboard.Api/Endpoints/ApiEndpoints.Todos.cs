@@ -11,6 +11,7 @@ using PersonalDashboard.Api.Goals;
 using PersonalDashboard.Api.Health;
 using PersonalDashboard.Api.Integrations;
 using PersonalDashboard.Api.Nutrition;
+using PersonalDashboard.Api.OpenQuestions;
 using PersonalDashboard.Api.Reviews;
 using PersonalDashboard.Api.Schedule;
 
@@ -113,14 +114,8 @@ public static partial class ApiEndpoints
             return Results.Ok(todo);
         });
 
-        api.MapDelete("/todos/{id:long}", async (long id, AppDbContext db) =>
-        {
-            var todo = await db.TodoItems.FindAsync(id);
-            if (todo is null) return Results.NotFound();
-            db.TodoItems.Remove(todo);
-            await db.SaveChangesAsync();
-            return Results.NoContent();
-        });
+        api.MapDelete("/todos/{id:long}", async (long id, AppDbContext db, CancellationToken ct) =>
+            await OpenQuestionPromotionService.DeleteTaskAsync(db, id, ct) ? Results.NoContent() : Results.NotFound());
 
         // --- Daily to-dos (date-scoped, retained until explicitly removed) ---
         // Pure read — no side effects (StrictMode/Promise.all/retries call this).

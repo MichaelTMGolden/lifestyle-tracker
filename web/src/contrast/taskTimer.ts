@@ -14,7 +14,10 @@ function read(): TaskTimer | null {
   } catch { return null }
 }
 
+// useSyncExternalStore requires the same object until a real change occurs.
+let snapshot = read()
 function write(value: TaskTimer | null) {
+  snapshot = value
   try {
     if (value) sessionStorage.setItem(KEY, JSON.stringify(value))
     else sessionStorage.removeItem(KEY)
@@ -22,7 +25,7 @@ function write(value: TaskTimer | null) {
   listeners.forEach(listener => listener())
 }
 
-export function taskTimerSnapshot() { return read() }
+export function taskTimerSnapshot() { return snapshot }
 
 export function subscribeTaskTimer(listener: () => void) {
   listeners.add(listener)
@@ -30,12 +33,13 @@ export function subscribeTaskTimer(listener: () => void) {
 }
 
 export function startTaskTimer(timer: Omit<TaskTimer, 'sessionId' | 'startedAt'>) {
+  if (snapshot?.kind === timer.kind && snapshot.taskId === timer.taskId) return
   write({ ...timer, sessionId: crypto.randomUUID(), startedAt: Date.now() })
 }
 
 export function stopTaskTimer() { write(null) }
 
 export function taskElapsedMs(now = Date.now()) {
-  const timer = read()
+  const timer = snapshot
   return timer ? Math.max(0, now - timer.startedAt) : 0
 }

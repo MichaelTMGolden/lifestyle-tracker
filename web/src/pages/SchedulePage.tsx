@@ -9,6 +9,8 @@ import { useNowMinutes, usePoll } from '../hooks'
 import { categoryColor, fmtDate, fmtMinutes, withNowLine } from '../lib'
 import { Button, Sheet, Skeleton, Tabs } from '../ui'
 import { useToast } from '../ui/hooks'
+import { useContrast } from '../contrast/release'
+import ContrastRoutine from './schedule/ContrastRoutine'
 import './schedule/schedule.css'
 
 const endOf = (b: ScheduleBlock) => (b.durationMinutes != null ? b.startMinutes + b.durationMinutes : Infinity)
@@ -17,13 +19,15 @@ const short = (day: string) => day.slice(0, 3)
 const views = [{ value: 'day', label: 'Day' }, { value: 'week', label: 'Week' }] as const
 
 export default function SchedulePage() {
+  const contrast = useContrast()
+  const cache = useQueryClient()
   const toast = useToast()
   const [week, setWeek] = useState<ScheduleDay[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<{ hasDefault: boolean; revertOn: string | null }>({ hasDefault: false, revertOn: null })
   const todayName = new Date().toLocaleDateString('en-US', { weekday: 'long' })
   const [day, setDay] = useState(todayName)
-  const [view, setView] = useState<'day' | 'week'>('day')
+  const [view, setView] = useState<'day' | 'week'>(contrast ? 'week' : 'day')
   const [selected, setSelected] = useState<{ block: ScheduleBlock; day: string } | null>(null)
   const [pending, setPending] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
@@ -33,6 +37,10 @@ export default function SchedulePage() {
   const load = useCallback(() => Promise.all([api.scheduleWeek(), api.scheduleStatus()])
     .then(([w, s]) => { setWeek(w); setStatus(s); setError(null) })
     .catch(e => setError(e instanceof Error ? e.message : String(e))), [])
+  async function refreshPlan() {
+    cache.removeQueries({ queryKey: ['day-plan'], type: 'inactive' })
+    await Promise.all(['today-bundle', 'day-plan'].map(key => cache.invalidateQueries({ queryKey: [key] })))
+  }
   useEffect(() => {
     const refresh = () => { void load() }
     refresh()
@@ -47,13 +55,13 @@ export default function SchedulePage() {
     try {
       const r = await api.importSchedule(pending, mode, revertOn)
       toast.show({ message: mode === 'default' ? `Saved as your default routine (${r.blocks} blocks).` : `Temporary routine applied (${r.blocks} blocks) until ${fmtDate(r.revertOn!)}.` })
-      setPending(null); await load()
+      setPending(null); await load(); await refreshPlan()
     } catch (e) { toast.show({ message: e instanceof Error ? e.message : String(e), tone: 'error' }) }
     finally { setBusy(false) }
   }
   async function restoreDefault() {
     setBusy(true)
-    try { await api.restoreDefaultSchedule(); toast.show({ message: 'Default routine restored.' }); await load() }
+    try { await api.restoreDefaultSchedule(); toast.show({ message: 'Default routine restored.' }); await load(); await refreshPlan() }
     catch (e) { toast.show({ message: e instanceof Error ? e.message : String(e), tone: 'error' }) }
     finally { setBusy(false) }
   }
@@ -69,6 +77,7 @@ export default function SchedulePage() {
     const w = await api.scheduleWeek()
     setWeek(w)
     setSelected(sel => sel ? { ...sel, block: w.flatMap(d => d.blocks).find(b => b.id === sel.block.id) ?? sel.block } : sel)
+    await refreshPlan()
   }
 
   const dayTabs = (week ?? []).map(d => ({ value: d.day, label: d.day === todayName ? 'Today' : short(d.day) }))
@@ -93,6 +102,23 @@ export default function SchedulePage() {
     {d.blocks.length === 0 && <li className="sc-empty">Nothing in the routine for this day.</li>}
   </ul>
 
+  const dialogs = <>
+    <Sheet open={selected != null} onClose={() => setSelected(null)} title={selected?.block.activity ?? ''} labelledBy="sc-block-title">
+      {selected && <BlockDetail key={selected.block.id} block={selected.block} day={selected.day} onSave={saveNote} onRestore={restoreBlock}
+        onProtect={async enabled => {
+          const result = await api.setGhostProtection(selected.block.id, enabled)
+          setSelected(prev => prev?.block.id === result.id ? { ...prev, block: { ...prev.block, ghostProtected: result.ghostProtected } } : prev)
+          await load()
+        }} />}
+    </Sheet>
+    <ImportSheet file={pending} hasDefault={status.hasDefault} busy={busy} onCancel={() => setPending(null)} onApply={doImport} />
+  </>
+  if (contrast) return <>
+    <ContrastRoutine {...{ day, setDay, view, setView, week, error, busy, status, restoreDefault, saveNote, setSelected }}
+      upload={() => fileRef.current?.click()} refresh={async () => { await load(); await refreshPlan() }} />
+    <input ref={fileRef} type="file" accept=".md,.markdown,.txt" hidden onChange={e => { if (e.target.files?.length) setPending(e.target.files[0]); e.target.value = '' }} />
+    {dialogs}
+  </>
   return <div className="sc-page">
     <header className="sc-head">
       <div>
@@ -125,15 +151,7 @@ export default function SchedulePage() {
         </section>)}
       </div>}
 
-    <Sheet open={selected != null} onClose={() => setSelected(null)} title={selected?.block.activity ?? ''} labelledBy="sc-block-title">
-      {selected && <BlockDetail key={selected.block.id} block={selected.block} day={selected.day} onSave={saveNote} onRestore={restoreBlock}
-        onProtect={async enabled => {
-          const result = await api.setGhostProtection(selected.block.id, enabled)
-          setSelected(prev => prev?.block.id === result.id ? { ...prev, block: { ...prev.block, ghostProtected: result.ghostProtected } } : prev)
-          await load()
-        }} />}
-    </Sheet>
-    <ImportSheet file={pending} hasDefault={status.hasDefault} busy={busy} onCancel={() => setPending(null)} onApply={doImport} />
+    {dialogs}
   </div>
 }
 

@@ -108,6 +108,11 @@ public static partial class ApiEndpoints
 
     private static void MapSchedule(RouteGroupBuilder api)
     {
+        api.MapPost("/schedule/blocks", (RoutineChange body, AppDbContext db, HttpRequest req) =>
+            SaveRoutineBlockAsync(db, ClientClock.From(req).Today, null, body));
+        api.MapPut("/schedule/blocks/{id:int}", (int id, RoutineChange body, AppDbContext db, HttpRequest req) =>
+            SaveRoutineBlockAsync(db, ClientClock.From(req).Today, id, body));
+
         // --- Weekly schedule (recurring template) ---
         api.MapGet("/schedule/week", async (AppDbContext db, HttpRequest req) =>
         {

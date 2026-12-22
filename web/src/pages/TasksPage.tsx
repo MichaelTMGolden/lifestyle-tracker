@@ -5,7 +5,10 @@ import { useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { FullDayPlan } from './today/AdaptivePlan'
-import { api, type DailyTodo, type Todo, type TodoInput } from '../api'
+import { api, send, type DailyTodo, type Todo, type TodoInput } from '../api'
+import { useContrast } from '../contrast/release'
+import ContrastPlan from './plan/ContrastPlan'
+import FlexiblePlan from './plan/FlexiblePlan'
 import { Collapsible } from '../components/Collapsible'
 import { CarryForwardPanel, type PlanningAction } from '../components/DailyPlanning'
 import { DragGrip, Reorderable, type DragHandleProps } from '../components/Reorderable'
@@ -23,10 +26,11 @@ const message = (e: unknown) => e instanceof Error ? e.message : String(e)
 
 export default function TasksPage() {
   const [params] = useSearchParams()
-  return params.get('view') === 'day-plan' ? <FullDayPlan /> : <TaskManager />
+  const contrast = useContrast()
+  return params.get('view') === 'day-plan' ? contrast ? <FlexiblePlan /> : <FullDayPlan /> : <TaskManager contrast={contrast} />
 }
 
-function TaskManager() {
+function TaskManager({ contrast }: { contrast: boolean }) {
   const qc = useQueryClient()
   const toast = useToast()
   const [params, setParams] = useSearchParams()
@@ -61,6 +65,7 @@ function TaskManager() {
     qc.invalidateQueries({ queryKey: ['daily'] }),
     qc.invalidateQueries({ queryKey: ['daily-pending'] }),
     qc.invalidateQueries({ queryKey: ['today-bundle'] }),
+    qc.invalidateQueries({ queryKey: ['day-plan'] }),
   ])
   const onAction: PlanningAction = async (operation, done) => {
     if (inFlight.current) return
@@ -85,7 +90,7 @@ function TaskManager() {
 
   const plan = (t: Todo, day: string) => onAction(() => dailyPlanning.plan(t.id, day, t.isPriority && t.plannedFor === day),
     `Planned for ${dayLabel(day).short.toLowerCase() === 'today' ? 'today' : dayLabel(day).long}.`)
-  const toggle = (t: Todo) => onAction(() => api.toggleTodo(t.id), t.completedAt ? 'Task reopened.' : 'Task done.')
+  const toggle = (t: Todo) => onAction(() => send('POST', `/api/todos/${t.id}/toggle?done=${!t.completedAt}`), t.completedAt ? 'Task reopened.' : 'Task done.')
   // Day view: swipe right to finish, left to move to the next day.
   const nextDay = (() => { const d = new Date(`${selected}T12:00:00`); d.setDate(d.getDate() + 1); return dateKey(d) })()
   const daySwipe = (t: Todo): Swipe => ({
@@ -118,10 +123,10 @@ function TaskManager() {
     void onAction(async () => { await api.deleteTodo(task.id); setSheet(null) }, 'Task deleted.')
   }
   async function reorderInbox(ids: number[]) {
-    const full = mergeOrder(open.map(t => t.id), ids)
+    const full = mergeOrder(all.filter(t => !t.completedAt).map(t => t.id), ids)
     if (!isCompleteOpenOrder(all, full)) { await resync(); return }
     const byId = new Map(all.map(t => [t.id, t]))
-    qc.setQueryData<Todo[]>(['todos'], [...full.map(id => byId.get(id)!), ...done])
+    qc.setQueryData<Todo[]>(['todos'], [...full.map(id => byId.get(id)!), ...all.filter(t => t.completedAt)])
     await onAction(() => api.reorderTodos(full), 'Order saved.')
   }
 
@@ -137,7 +142,7 @@ function TaskManager() {
       `Added to ${selectedLabel.short.toLowerCase() === 'today' ? 'today' : selectedLabel.long}.`,
     )
   }
-  const reorderQuick = (ids: number[]) => onAction(() => api.reorderDailyTodos(ids), 'Order saved.')
+  const reorderQuick = (ids: number[]) => onAction(() => api.reorderDailyTodos(mergeOrder((dayTodos.data ?? []).map(t => t.id), ids)), 'Order saved.')
 
   const inboxProps = {
     busy,
@@ -149,6 +154,15 @@ function TaskManager() {
   const loading = todos.isPending
   // A failed list must never read as an empty plan.
   const loadError = todos.error ?? events.error ?? dayTodos.error ?? pending.error
+
+  if (contrast) return <ContrastPlan {...{
+    today, days, selected, query, scope, setParam, selectDay, onAction, busy, pending: pending.data ?? [],
+    loadError, resync, loading, all, dayEvents, quickItems, addQuick, quickText, setQuickText,
+    reorderQuick, reorderInbox, plan, toggle, daySwipe, counts,
+    planned: plannedOn(selected).filter(matches).sort((a, b) => Number(b.isPriority) - Number(a.isPriority)),
+    inbox: inbox.filter(matches), slipped: slipped.filter(matches), done: done.filter(matches),
+    later: open.filter(t => t.plannedFor && t.plannedFor > days[days.length - 1]).filter(matches),
+  }} />
 
   return <div className="pl-page">
     <header className="pl-head">

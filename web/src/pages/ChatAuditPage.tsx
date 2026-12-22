@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { get } from '../api'
 import { Button, Card, Icon, Pill } from '../ui'
+import { useContrast } from '../contrast/release'
+import { Ico } from '../contrast/icons'
 import { auditMatches, expires, outcomes, scopes, type AuditItem } from './chatAudit'
 import { useWeeklyChatReview } from './useWeeklyChatReview'
 import { reportHeadline, reviewHeadline, reviewTarget, type Report, type ReviewState } from './weeklyChatReview'
 import { briefTimestamp } from './work/briefDates'
 import './SettingsPage.css'
 import './ChatAuditPage.css'
+import './contrastSettings.css'
 
 type AuditPage = { items: AuditItem[]; next: string | null }
 const timestamp = new Intl.DateTimeFormat('en-IE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
@@ -94,6 +97,8 @@ function ChatReviews({ data }: { data: ReviewState }) {
 
 // This page owns its data only while mounted. No transcript goes into the dashboard query cache.
 export default function ChatAuditPage() {
+  const contrast = useContrast()
+  const { hash } = useLocation()
   const [page, setPage] = useState<AuditPage>({ items: [], next: null })
   const [load, setLoad] = useState<{ before: string | null } | null>({ before: null })
   const [error, setError] = useState(false)
@@ -154,6 +159,68 @@ export default function ChatAuditPage() {
   }
 
   const matches = auditMatches(page.items, query, outcome, conversation)
+  if (contrast) {
+    const data = weekly.data
+    const hasReview = data && (data.report?.findings.length || data.manualReport || reviewTarget(hash, data))
+    return <div data-page="audit" className="settings-view settings-narrow">
+      <div className="heading"><h1 ref={header} tabIndex={-1}>Chat audit</h1></div>
+      <details className="audit-tools">
+        <summary className="meta">Last seven days · {conversation ? 'This chat' : outcome ? outcomes[outcome as AuditItem['outcome']] : 'Private history'}</summary>
+        <div className="entry stack sep">
+          <div className="meta">Each entry expires after 7 days.</div>
+          <label>Filter by outcome<select value={outcome} onChange={event => setOutcome(event.target.value)}>
+            <option value="">All outcomes</option>
+            {Object.entries(outcomes).map(([v,n]) => <option key={v} value={v}>{n}</option>)}
+          </select></label>
+          <div className="space">
+            <span className="meta" role="status">{matches.length} of {page.items.length} loaded · Newest first</span>
+            <button type="button" className="outline" disabled={!!load} onClick={() => { fetchPage(null); void weekly.refetch() }}>Refresh</button>
+          </div>
+        </div>
+      </details>
+      <div className="heading section"><h2>Weekly review</h2></div>
+      {weekly.isPending && <div className="meta" role="status">Loading weekly review…</div>}
+      {weekly.error && <p className="warn" role="alert">Couldn’t load the latest weekly review.
+        <button className="link" onClick={() => void weekly.refetch()}>Try again</button></p>}
+      {data && (hasReview ? <ChatReviews data={data} /> :
+        <details className="audit-tools">
+          <summary className="meta">{data.status === 'ready' && data.enabled ? 'No pending suggestions.' : reviewHeadline(data)}</summary>
+          <ChatReviews data={data} />
+        </details>)}
+      <div className="heading section"><h2>Recent requests</h2></div>
+      <input type="search" placeholder="Search requests" aria-label="Search requests" autoComplete="off" spellCheck={false}
+        value={query} onChange={event => setQuery(event.target.value)} />
+      {(query || outcome || conversation) && <div className="space">
+        <div className="meta" role="status">{matches.length} of {page.items.length} loaded</div>
+        <button className="link" onClick={() => showChat(null)}>{conversation ? 'All chats' : 'Clear filters'}</button>
+      </div>}
+      {load && <div className="meta" role="status">Loading requests…</div>}
+      {matches.map(item => <details className="audit-detail" key={item.id}>
+        <summary className="dest">
+          <Ico name="chat" size={19} />
+          <span className="grow" dir="auto">{item.request}<small>{item.outcome === 'replied' ? 'Answered' : outcomes[item.outcome]}</small></span>
+          <Ico name="right" />
+        </summary>
+        <div className="entry stack">
+          <small><time dateTime={item.at}>{timestamp.format(new Date(item.at))}</time> · {scopes[item.scope]}</small>
+          <strong>{item.outcome === 'failed' && !item.confirmation ? 'Error' : 'Assistant'}</strong>
+          <p dir="auto">{item.reply}</p>
+          {item.action && <small>{item.action.replace(/^propose_/, '').replaceAll('_', ' ')}</small>}
+          {item.confirmation && <small>
+            {item.confirmation === 'applied' ? 'Confirmed' : 'Confirmation failed'}
+            {item.confirmedAt && <time dateTime={item.confirmedAt}> · {timestamp.format(new Date(item.confirmedAt))}</time>}
+          </small>}
+          {!conversation && item.conversationId && <button className="outline" onClick={() => showChat(item.conversationId!)}>Show this chat</button>}
+        </div>
+      </details>)}
+      {!load && !error && !matches.length && <div className="meta sep" role="status">
+        {page.items.length || page.next ? 'No matching requests in the entries loaded.' : 'No requests in the last 7 days.'}
+      </div>}
+      {error && <p className="warn" role="alert">Couldn’t load the audit.
+        <button className="link" onClick={() => fetchPage(page.next)}>Try again</button></p>}
+      {page.next && !error && <button className="outline block" disabled={!!load} onClick={() => fetchPage(page.next)}>Load older requests</button>}
+    </div>
+  }
   return <div className="st-page audit-page">
     <div className="audit-nav">
       <Link to="/settings"><Icon name="chevron" size={16}/>Settings</Link>

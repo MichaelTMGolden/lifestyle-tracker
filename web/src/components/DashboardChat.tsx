@@ -40,7 +40,10 @@ export function AssistantLauncher({ onOpen }: { onOpen: () => void }) {
   </button>
 }
 
-export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedbackSaved, onOpenFeedback }: {
+import { GhostMark } from '../contrast/icons'
+
+export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedbackSaved, onOpenFeedback, inline }: {
+  inline?: boolean
   open: boolean; oweItemKey?: string; goalHabitId?: number; onClose: () => void; onFeedbackSaved: () => void
   onOpenFeedback?: (context: FeedbackContext) => void
 }) {
@@ -75,7 +78,8 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
   const content = draft.trim()
   const total = history.reduce((length, message) => length + historyText(message).length, content.length)
   const chatFull = history.length + 1 > messageLimit || total > historyLimit
-  const canSend = canChat && !changingGoal && content.length > 0 && content.length <= userLimit && !chatFull && !pending && !savingAction
+  const canCompose = canChat && !changingGoal && content.length <= userLimit && !chatFull && !pending && !savingAction
+  const canSend = canCompose && content.length > 0
 
   useEffect(() => () => activeRequest.current?.abort(), [])
   useEffect(() => {
@@ -231,16 +235,16 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
   }
 
   // Focus mode makes the app root inert. Its launcher opens this same dialog in the top layer.
-  return createPortal(<Sheet open={open} onClose={onClose} title={goalHabitId ? 'Goal chat' : 'Dashboard assistant'}
-    labelledBy={goalHabitId ? 'assistant-goal-chat-title' : oweItemKey ? 'assistant-item-chat-title' : 'assistant-chat-title'} className={'assistant-panel' + (oweItemKey || goalHabitId || history.at(-1)?.personalInbox?.rows.length ? ' assistant-panel--item' : '')}>
-    <div className="assistant-audit">
+  if (inline && !open) return null
+  const body = <>
+    {!inline && <div className="assistant-audit">
       <span>Requests and replies kept privately for 7 days</span>
       <Link to="/settings/chat-audit" onClick={onClose}>Chat audit</Link>
-    </div>
+    </div>}
     <div ref={log} className="assistant-log" role="log" aria-label="Conversation">
       {oweItemKey && <OweItemContext itemKey={oweItemKey} detail={detail} onOpenFeedback={onOpenFeedback} />}
       {goalHabitId != null && <FocusGoalContext details={goalDetail} chatBusy={!!pending || savingAction} />}
-      {!oweItemKey && !goalHabitId && ready && !history.length && !pending && <div className="assistant-intro">
+      {!inline && !oweItemKey && !goalHabitId && ready && !history.length && !pending && <div className="assistant-intro">
         <p style={{ margin: '0 0 8px' }}>
           Ask about open questions across Slack, email &amp; WhatsApp, check what’s next, lighten your day, or log habits (“Add 15 to guitar”).
         </p>
@@ -293,12 +297,16 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
         {status.isFetching ? 'Checking…' : 'Check again'}
       </Button>}
     </div>}
-    <form className="assistant-compose" onSubmit={event => { event.preventDefault(); void submit() }}>
+    <form className="assistant-compose" onSubmit={event => {
+      event.preventDefault()
+      if (inline && !content) { input.current?.focus(); return }
+      void submit()
+    }}>
       {error && <p role="alert" className="assistant-error">Couldn’t get a reply. {error}</p>}
       {content.length > userLimit ? <p role="status" className="assistant-limit">Shorten your message to 4,000 characters.</p>
         : chatFull && <p role="status" className="assistant-limit">This conversation is full. Start a new chat to continue with your draft.</p>}
       <span className="ui-sr-only" id="assistant-compose-help">Press Enter to send or Shift and Enter for a new line.</span>
-      <textarea ref={input} aria-label="Message" aria-describedby="assistant-compose-help" value={pending ? '' : draft} rows={2} placeholder={goalHabitId ? 'Ask about this habit’s goals…' : 'Message the assistant…'}
+      <textarea ref={input} aria-label="Message" aria-describedby="assistant-compose-help" value={pending ? '' : draft} rows={inline ? 1 : 2} placeholder={inline ? 'Ask Ghostie…' : goalHabitId ? 'Ask about this habit’s goals…' : 'Message the assistant…'}
         disabled={!canChat} readOnly={!!pending} onChange={event => {
           if (!event.target.value.trim()) draftScope.current = undefined
           else if (!draftScope.current && goalDetail.data) draftScope.current = focusGoalScope(goalDetail.data)
@@ -310,11 +318,29 @@ export function DashboardChat({ open, oweItemKey, goalHabitId, onClose, onFeedba
             void submit()
           }
         }} />
-      <div className="assistant-actions">
+      {inline ? <>
+        <button className="primary block" type="submit" disabled={!canCompose}>{error ? 'Try again' : 'Ask Ghostie'}</button>
+        {!!history.length && <button className="link" type="button" disabled={!!pending || savingAction} onClick={newChat}>New chat</button>}
+      </> : <div className="assistant-actions">
         <Button variant="quiet" disabled={!history.length || !!pending || savingAction} onClick={newChat}>{oweItemKey || goalHabitId ? 'Clear chat' : 'New chat'}</Button>
         <Button type="submit" variant="primary" disabled={!canSend}>{error ? 'Try again' : 'Send'}</Button>
-      </div>
+      </div>}
     </form>
+  </>
+  if (inline) return <div data-page="ghost" className="pageWidth">
+    <div className="heading"><h1>Ghostie</h1></div>
+    <p className="meta">Dashboard assistant</p>
+    {!history.length && !pending && <div className="line sep"><GhostMark /><span>What can I help with?</span></div>}
+    {body}
+    {!history.length && !pending && <div className="stack sep">
+      {["What’s next?", "How are my pinned goals going?", "Who needs a reply?", "How much practice today?"].map(chip =>
+        <button key={chip} className="outline left" disabled={!canChat} onClick={() => { setDraft(chip); input.current?.focus() }}>{chip}</button>)}
+    </div>}
+    <Link className="quiet sep" to="/settings/chat-audit">Chat audit · Requests and replies kept privately for 7 days</Link>
+  </div>
+  return createPortal(<Sheet open={open} onClose={onClose} title={goalHabitId ? 'Goal chat' : 'Dashboard assistant'}
+    labelledBy={goalHabitId ? 'assistant-goal-chat-title' : oweItemKey ? 'assistant-item-chat-title' : 'assistant-chat-title'} className={'assistant-panel' + (oweItemKey || goalHabitId || history.at(-1)?.personalInbox?.rows.length ? ' assistant-panel--item' : '')}>
+    {body}
   </Sheet>, document.body)
 }
 

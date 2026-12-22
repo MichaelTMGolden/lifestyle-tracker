@@ -51,6 +51,18 @@ export function trend(series: { date: string; value: number }[], days: number, t
 /** Days between a YYYY-MM-DD date and today. */
 export const ageDays = (date: string, today: string) => Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${date}T12:00:00Z`)) / 86_400_000)
 
+/** Seven labelled display intervals over the whole selected range. Only
+ * genuine daily measurements enter the mean. Gaps remain missing. */
+export function trendIntervals(points: readonly { date: string; value: number }[], days: number, today: string) {
+  const rows = points.map(p => ({ age: ageDays(p.date, today), value: p.value }))
+  return Array.from({ length: 7 }, (_, i) => {
+    const end = Math.floor(days * (6 - i) / 7)
+    const start = Math.floor(days * (7 - i) / 7) - 1
+    const values = rows.filter(p => p.age <= start && p.age >= end).map(p => p.value)
+    return { start, end, value: mean(values), count: values.length }
+  })
+}
+
 /** "today", "yesterday", "3 days ago", or a date once it is over a fortnight old. */
 export function ago(date: string, today: string) {
   const n = ageDays(date, today)

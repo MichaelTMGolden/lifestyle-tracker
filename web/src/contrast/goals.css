@@ -1,0 +1,18 @@
+#contrast-shell .goal-phone-title{display:none}
+#contrast-shell .goalColumns .entry + .entry{margin-top:12px}
+#contrast-shell [data-page="goal"] .entry p{font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",Helvetica,"Apple Color Emoji",Arial,sans-serif,"Segoe UI Emoji","Segoe UI Symbol";white-space:pre-wrap;overflow-wrap:anywhere}
+#contrast-shell [data-page="goal"] .sourceLine .left,
+#contrast-shell .goalColumns .rowItem button,
+#contrast-shell .editor .sourceCheck{overflow-wrap:anywhere}
+#contrast-shell .editor input[type="date"]{min-width:0}
+#contrast-shell .editor .pair>*{min-width:0}
+#contrast-shell .editor .sourceCheck .ico{flex-shrink:0}
+#contrast-shell .editor .sourceCheck input{flex-shrink:0}
+#contrast-shell .editor .goal-source-picker{display:block}
+#contrast-shell .inlineStep input{min-width:0}
+@media (max-width:650px){
+  #contrast-shell .goal-wide-title{display:none}
+  #contrast-shell .goal-phone-title{display:inline}
+  #contrast-shell .topline.goalsTop{grid-template-columns:minmax(0,1fr)}
+  #contrast-shell [data-page="hour-editor"] .editor .editTotal{border:none;gap:3px;margin-top:2px}
+}

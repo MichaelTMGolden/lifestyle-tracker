@@ -15,7 +15,7 @@ const audiences = [
 ] as const
 const targetNames = { brief: 'Work briefs', assistant: 'Chat and work briefs', item: 'Work item' }
 
-export function WorkFeedbackSheet({ context, onChange, onClose }: { context: FeedbackContext; onChange: () => void; onClose: () => void }) {
+export function WorkFeedbackSheet({ context, onChange, onClose, inline = false }: { inline?: boolean; context: FeedbackContext; onChange: () => void; onClose: () => void }) {
   const [draft, setDraft] = useState(() => feedbackDraft(context))
   const [editing, setEditing] = useState<WorkFeedback | null>(null)
   const [manage, setManage] = useState(false)
@@ -63,6 +63,45 @@ export function WorkFeedbackSheet({ context, onChange, onClose }: { context: Fee
     } catch (e) { setError(e instanceof Error ? e.message : 'Couldn’t forget that feedback.') }
     finally { setBusy(false) }
   }
+  const audienceInput = <select aria-label="Apply feedback to" value={audience.label} disabled={busy} onChange={e => {
+    const next = choices.find(choice => choice.label === e.target.value)
+    if (next) setDraft({ ...draft, target: next.target, scope: next.scope,
+      itemKey: next.target === 'item' ? itemKey ?? null : null })
+  }}>
+    {choices.map(choice => <option key={choice.label}>{choice.label}</option>)}
+  </select>
+  const managementId = inline ? 'feedback-page-management' : 'feedback-management'
+  const management = manage && <div className="wb-saved" id={managementId}>
+    <strong>Saved feedback</strong>
+    {notes.isPending ? <p className="wb-hint" role="status">Loading feedback…</p> :
+      notes.isError ? <><p className="wb-error" role="alert">{notes.error.message}</p><Button size="sm" onClick={() => void notes.refetch()}>Retry</Button></> :
+      !notes.data.length ? <p className="wb-hint">No saved feedback yet.</p> :
+      <ul>{notes.data.map(record => <li key={record.id}>
+        <p>{record.text}</p>
+        <small>{record.scope === 'ongoing' ? 'Remembered preference' : 'Brief for ' + record.day} · {targetNames[record.target]}</small>
+        <div className="wb-actions"><Button size="sm" variant="quiet" disabled={busy} onClick={() => edit(record)}>Edit</Button>
+          <Button size="sm" variant="quiet" disabled={busy} onClick={() => void forget(record)}>Forget</Button></div>
+      </li>)}</ul>}
+  </div>
+  if (inline) return <div data-page="feedback" className="settings-view settings-narrow">
+    <div className="heading"><h1>{editing ? 'Edit feedback' : 'Give feedback'}</h1></div>
+    <form className="stack sep" onSubmit={save}>
+      <label>What should change?
+        <textarea required rows={5} maxLength={500} ref={inputRef} value={draft.text} disabled={busy}
+          onChange={e => setDraft({ ...draft, text:e.target.value })} /></label>
+      <div className="meta feedback-options">
+        {audienceInput}
+        <button type="button" className="link" disabled={busy} aria-expanded={manage} aria-controls={managementId}
+          onClick={() => setManage(open => !open)}>Saved feedback</button>
+      </div>
+      {error && <p className="warn" role="alert">{error}</p>}
+      <button type="submit" className="primary block" disabled={busy || (draft.text.length > 0 && !draft.text.trim())}>
+        {busy ? 'Saving…' : editing ? 'Save changes' : 'Save feedback'}
+      </button>
+      {editing && <button className="quiet" type="button" disabled={busy} onClick={() => edit(null)}>Cancel edit</button>}
+    </form>
+    {management}
+  </div>
   return <Sheet open title={editing ? 'Edit feedback' : 'Give feedback'} labelledBy="work-feedback-title" onClose={onClose}>
     <div className="wb-form">
       <form className="wb-form" onSubmit={save}>
@@ -70,13 +109,7 @@ export function WorkFeedbackSheet({ context, onChange, onClose }: { context: Fee
           <textarea ref={inputRef} value={draft.text} onChange={e => setDraft({ ...draft, text: e.target.value })} rows={3}
             maxLength={500} required disabled={busy} /></label>
         <label className="wb-field">Apply feedback to
-          <select value={audience.label} disabled={busy} onChange={e => {
-            const next = choices.find(choice => choice.label === e.target.value)
-            if (next) setDraft({ ...draft, target: next.target, scope: next.scope,
-              itemKey: next.target === 'item' ? itemKey ?? null : null })
-          }}>
-            {choices.map(choice => <option key={choice.label}>{choice.label}</option>)}
-          </select>
+          {audienceInput}
         </label>
         <div className="wb-actions">
           <Button type="submit" variant="primary" disabled={!draft.text.trim() || busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save feedback'}</Button>
@@ -84,20 +117,9 @@ export function WorkFeedbackSheet({ context, onChange, onClose }: { context: Fee
         </div>
       </form>
       <div>
-        <Button size="sm" variant="quiet" aria-expanded={manage} aria-controls="feedback-management"
+        <Button size="sm" variant="quiet" aria-expanded={manage} aria-controls={managementId}
           onClick={() => setManage(open => !open)}>Saved feedback</Button>
-        {manage && <div className="wb-saved" id="feedback-management">
-          <strong>Saved feedback</strong>
-          {notes.isPending ? <p className="wb-hint" role="status">Loading feedback…</p> :
-            notes.isError ? <><p className="wb-error" role="alert">{notes.error.message}</p><Button size="sm" onClick={() => void notes.refetch()}>Retry</Button></> :
-            !notes.data.length ? <p className="wb-hint">No saved feedback yet.</p> :
-            <ul>{notes.data.map(record => <li key={record.id}>
-              <p>{record.text}</p>
-              <small>{record.scope === 'ongoing' ? 'Remembered preference' : 'Brief for ' + record.day} · {targetNames[record.target]}</small>
-              <div className="wb-actions"><Button size="sm" variant="quiet" disabled={busy} onClick={() => edit(record)}>Edit</Button>
-                <Button size="sm" variant="quiet" disabled={busy} onClick={() => void forget(record)}>Forget</Button></div>
-            </li>)}</ul>}
-        </div>}
+        {management}
       </div>
       {error && <p className="wb-error" role="alert">{error}</p>}
     </div>

@@ -275,6 +275,9 @@ export interface GoalInput {
   countAllTime?: boolean
   /** Exact stored target. Whole hours stay in targetHours when this is omitted. */
   targetMinutes?: number
+  /** Protected edit. A conflicting source or metadata change must not be overwritten. */
+  expected?: Pick<Goal, 'name' | 'targetMinutes' | 'startDate' | 'targetDate' | 'colorHex' | 'countAllTime' | 'archived'> &
+    { sourceHabitIds: number[]; setupPending: boolean }
   /** Create with target, period and start date left unset until the owner chooses them. */
   setupPending?: boolean
 }

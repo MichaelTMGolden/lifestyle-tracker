@@ -35,8 +35,8 @@
 #contrast-shell .sep{margin-top:12px}
 #contrast-shell .section{margin-top:17px}
 #contrast-shell input,#contrast-shell textarea,#contrast-shell select,#contrast-shell button{font:inherit;color:inherit;letter-spacing:inherit;margin:0}
-#contrast-shell button{display:inline-flex;align-items:center;justify-content:center;text-align:center;padding:0;min-height:44px;min-width:44px;gap:6px;font-size:13px;font-weight:575;line-height:1.32;border:0;border-radius:8px;box-shadow:none;background:transparent;appearance:none;touch-action:manipulation}
-#contrast-shell button:hover{color:var(--lav)}
+#contrast-shell :is(button,a:where(.link,.quiet,.primary,.outline,.dest,.left,.ghost,[data-do],#contrast-tabs a)){display:inline-flex;align-items:center;justify-content:center;text-align:center;padding:0;min-height:44px;min-width:44px;gap:6px;font-size:13px;font-weight:575;line-height:1.32;border:0;border-radius:8px;box-shadow:none;background:transparent;appearance:none;touch-action:manipulation}
+#contrast-shell :is(button,a):hover{color:var(--lav)}
 #contrast-shell button:active{opacity:.7}
 #contrast-shell button:disabled{opacity:.45}
 #contrast-shell .primary,#contrast-shell .outline,#contrast-shell .subtle{padding:8px 13px;border:1px solid var(--line);font-size:13px;font-weight:610}
@@ -158,7 +158,7 @@
 #contrast-shell .task>.text small{font-size:11.5px}
 #contrast-shell .board .follow{min-height:65px}
 #contrast-shell .board .follow .text{padding:10px 0;font-size:14px}
-#contrast-shell button:not(.text):not(.goalline):not(.dest){min-height:36px}
+#contrast-shell :is(button,a):not(.text):not(.goalline):not(.dest){min-height:36px}
 #contrast-shell #contrast-bar :is(button,a).brand{min-height:64px}
 #contrast-shell .goalcontext span:last-child{white-space:nowrap}
 #contrast-shell .link{min-width:0}
@@ -299,12 +299,13 @@
  #contrast-shell .bars{gap:2px}
  #contrast-shell .bars>span{font-size:9px}
  #contrast-shell .ghost{min-width:36px}
- #contrast-shell #contrast-head .quick{padding-inline:0}
+ #contrast-shell #contrast-head .quick{padding-inline:0;font-size:12px}
+ #contrast-shell #contrast-head .ghost{gap:5px}
  #contrast-shell .heading{gap:6px}
  #contrast-shell .board .follow .text,#contrast-shell .board .text{font-size:13px}
 }
 @media(pointer:coarse){
- #contrast-shell button:not(.text):not(.goalline):not(.dest){min-height:44px}
+ #contrast-shell :is(button,a):not(.text):not(.goalline):not(.dest){min-height:44px}
  #contrast-shell input:not([type=checkbox]),#contrast-shell textarea,#contrast-shell select{font-size:16px;min-height:44px}
 }
 /* Section colours are shared by the same destination across the desktop. */
@@ -419,31 +420,197 @@
  #contrast-shell .board .heading h2{font-size:20px;gap:6px}
 }
 
-/* Production phone shell. The desktop reference collapses to a menu; the phone reference controls this width. */
-#contrast-shell #contrast-tabs{display:none}
-#contrast-shell .phone-brand{display:none}
-#contrast-shell{min-height:100dvh;border-radius:0;border-left:0;border-right:0}
-@container (max-width: 650px){
- #contrast-shell{display:flex;flex-direction:column;height:100dvh;min-height:100dvh;border:0}
- #contrast-shell .shellGrid{display:block;flex:1;min-height:0}
- #contrast-shell #contrast-scroll{display:flex;flex-direction:column;height:100%;min-height:0}
- #contrast-shell main{flex:1}
- #contrast-shell .mobileMenu{display:none!important}
- #contrast-shell .phone-brand{display:inline}
- #contrast-shell .desktop-crumb{display:none}
- #contrast-shell #contrast-tabs{display:grid;grid-template-columns:.94fr 1fr 1.3fr .93fr .88fr;padding:5px 9px env(safe-area-inset-bottom);border-top:1px solid var(--line);background:var(--head);flex:none}
- #contrast-shell #contrast-tabs a,#contrast-shell #contrast-tabs button{min-height:51px;color:var(--soft);font-size:11px;gap:4px;flex-direction:column;letter-spacing:-.01em;font-weight:515;position:relative;text-decoration:none}
- #contrast-shell #contrast-tabs a[aria-current],#contrast-shell #contrast-tabs button[aria-current]{color:var(--lav);font-weight:705}
- #contrast-shell #contrast-tabs a[aria-current]::before,#contrast-shell #contrast-tabs button[aria-current]::before{content:'';position:absolute;top:-6px;background:var(--lav);height:3px;border-radius:4px;width:33px}
- #contrast-shell #contrast-head{min-height:48px;padding:0 17px 3px}
- #contrast-shell main{padding:15px 14px 18px}
- #contrast-shell main h1{font-size:32px}
- #contrast-shell #contrast-clock{border-top:1px solid var(--line);border-bottom:0}
-}
-#contrast-shell a.link,#contrast-shell a.quiet,#contrast-shell a.ghost,#contrast-shell a.primary,#contrast-shell a.outline,#contrast-shell a.dest,#contrast-shell a.goalline,#contrast-shell a.text{text-decoration:none;color:inherit}
-#contrast-shell a.primary{color:var(--on)}
-#contrast-shell a.link,#contrast-shell a.quick{color:var(--lav)}
+
+/* Navigation links inherit the same touch geometry as actions. */
+html[data-ui=contrast] { color-scheme: light dark; background: light-dark(#f2eff4,#100d15) }
+html[data-ui=contrast] body { margin: 0; background: none }
+html[data-ui=contrast] #root { max-width: none; padding: 0; margin: 0 }
+#contrast-shell { min-height:100dvh; border:0; border-radius:0 }
+#contrast-shell .shellGrid { min-height:100dvh }
+#contrast-shell .side { min-width:0 }
+#contrast-shell a { color:inherit; text-decoration:none }
+#contrast-shell a:is(.link,.quick) { color:var(--lav) }
+#contrast-shell a.primary { color:var(--on) }
+#contrast-shell a.quiet { color:var(--quiet) }
+#contrast-shell .homeTop{display:grid;grid-template-columns:fit-content(75%) auto;gap:0 9px;margin:0}
+#contrast-shell .homeTop>div{min-width:0;overflow-wrap:anywhere}
+#contrast-shell .homeTop .primary{grid-row:1/3;grid-column:2}
+#contrast-shell .homeTop .calendar{grid-column:1;flex-wrap:wrap;row-gap:0}
+#contrast-shell .board .task.dailyTask{padding:0;border-bottom:0;margin:0;font-size:14px;line-height:1.4}
+#contrast-shell .board .dailyTask .grow.text{border-radius:8px;gap:6px}
+#contrast-shell .badge{border:0}
+#contrast-shell .phone-brand.brand{min-height:0}
+#contrast-shell .board .text{line-height:1.32}
+#contrast-shell .board .goalline{line-height:1.32;font-weight:575}
+#contrast-shell .board .rowItem a.grow{font-size:13px;font-weight:575}
+#contrast-shell .board .rowItem a.rowAction{min-width:0}
+#contrast-shell .headLabel .phone-brand {line-height:1}
+#contrast-shell #contrast-head .headLabel{align-self:center}
+#contrast-shell #contrast-bar .brand { background:none }
+#contrast-shell #contrast-tabs {display:none}
+#contrast-shell .phone-brand {display:none}
+#contrast-shell .directory { display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) }
 #contrast-shell :focus-visible{outline:2px solid var(--lav);outline-offset:2px}
+#contrast-shell #main-content:focus {outline:0}
+#contrast-shell .entry:not(.stack) {display:block}
+#contrast-shell .entry.stack{display:grid}
+#contrast-shell button.back {text-decoration:none}
+#contrast-shell .headLabel .phone-brand.brand {display:inline-flex;align-items:center;justify-content:center;min-height:0;min-width:0}
+#contrast-shell [data-page=quick] .quickHabit{margin-top:12px}
+#contrast-shell [data-page=quick] .quickHabit .left{font-size:13px;font-weight:575}
+#contrast-shell [data-page=quick] .stack{gap:0}
+#contrast-shell [data-page=quick] .stack>.wrap{padding-top:12px}
+#contrast-shell [data-page=quick] .stack>.pair{gap:10px}
+#contrast-shell :is([data-page=quick],[data-page=ghost],[data-page=focus],[data-page=focus-detail]){max-width:calc(620px - 2 * clamp(14px,2.4cqw,30px));margin-inline:auto}
+#contrast-shell [data-page=ghost] .assistant-log:empty{display:none}
+#contrast-shell [data-page=ghost] .assistant-log{max-height:46dvh;overflow-y:auto;min-height:0}
+#contrast-shell [data-page=ghost] .assistant-compose{display:grid;gap:var(--g);margin-top:calc(12px + var(--g));padding:0;border:0;background:transparent}
+#contrast-shell [data-page=ghost] .assistant-compose textarea{min-height:39px}
+#contrast-shell [data-page=ghost] .assistant-compose + .stack{margin-top:var(--g)}
+@container(max-width:650px){
+ #contrast-shell [data-page=ghost] .assistant-compose textarea{min-height:44px}
+}
+#contrast-shell [data-page=checkin] .entry{padding:18px}
+#contrast-shell [data-page=checkin] .pick{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
+#contrast-shell [data-page=checkin] .pick button {padding:2px;min-width:0}
+#contrast-shell [data-page=checkin] .td-checkin__chain{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding:9px 0}
+#contrast-shell [data-page=checkin] .td-checkin__chain button{color:var(--lav)}
+#contrast-shell summary{cursor:pointer;min-height:38px;line-height:1.45;padding:8px 0;color:var(--lav)}
+#contrast-shell .board a.text:hover, #contrast-shell a.goalline:hover .goaltop b {text-decoration:underline}
+#contrast-shell .follow a:has(.provider) {flex:none}
+#contrast-shell .board .follow a .provider {display:grid}
+#contrast-shell [data-page] { min-width:0 }
+#contrast-shell main a.grow.left{justify-content:flex-start}
+#contrast-shell .board a.grow.left {min-height:36px}
+#contrast-shell #contrast-clock .stack {gap:0; max-height:26dvh; overflow-y:auto}
+#contrast-shell #contrast-clock { position:sticky; top:0; z-index:5 }
+#contrast-shell #contrast-clock .num { font-variant-numeric:tabular-nums }
+@media (max-width:650px){
+ #contrast-shell{--edge:15px;--g:13px;--zoneGap:12px;display:flex;flex-direction:column;height:100dvh;min-height:0}
+}
+@container(max-width:650px){
+ #contrast-shell .shellGrid{display:block;flex:1;min-height:0}
+ #contrast-shell [data-page=checkin] .entry{padding:14px}
+ #contrast-shell [data-page=quick] .pair{grid-template-columns:1fr}
+ #contrast-shell #contrast-scroll{display:flex;flex-direction:column;height:100%;min-height:0}
+ #contrast-shell main{flex:1;min-height:0;overflow:auto;scrollbar-width:none;scroll-padding-block:12px;overflow-anchor:none}
+ #contrast-shell .phone-brand{display:inline;color:var(--ink);font:400 25px/1 DeskPirata,Georgia,serif}
+ #contrast-shell .desktop-crumb{display:none}
+ #contrast-shell .directory,#contrast-shell .board,#contrast-shell .paneGrid,#contrast-shell .goalColumns,#contrast-shell .tiles,#contrast-shell .cols,#contrast-shell .editor{grid-template-columns:minmax(0,1fr)}
+ #contrast-shell .homeTop .primary{grid-row:1}
+ #contrast-shell .homeTop {margin-bottom:5px}
+ #contrast-shell #contrast-head {flex-shrink:0; margin-top:env(safe-area-inset-top)}
+ #contrast-shell #contrast-tabs{padding-bottom:env(safe-area-inset-bottom);flex:none}
+ #contrast-shell #contrast-clock {position:static; flex:none}
+ #contrast-shell #contrast-head .quick{padding-inline:0;font-size:12px}
+ #contrast-shell #contrast-head .ghost{gap:5px}
+#contrast-shell #contrast-head{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:0 17px 3px;background:var(--head);border-bottom:1px solid var(--line);min-height:48px}
+#contrast-shell #contrast-head .line{gap:12px}
+#contrast-shell #contrast-head .ghost{min-width:44px;border:0}
+#contrast-shell #contrast-head .ghost span{display:inline}
+#contrast-shell #contrast-head .ghost .glyph{width:24px;height:24px}
+#contrast-shell #contrast-tabs{display:grid;grid-template-columns:.94fr 1fr 1.3fr .93fr .88fr;padding:5px 9px env(safe-area-inset-bottom,0px);border-top:1px solid var(--line);background:var(--head)}
+#contrast-shell .entry .label{font-weight:680}
+#contrast-shell #contrast-tabs :is(button,a){min-height:51px;color:var(--soft);font-size:11px;gap:4px;flex-direction:column;letter-spacing:-.01em;font-weight:515;position:relative}
+#contrast-shell #contrast-tabs :is(button,a)[aria-current]{color:var(--lav);font-weight:705}
+#contrast-shell #contrast-tabs :is(button,a)[aria-current]::before{content:'';position:absolute;top:-6px;background:var(--lav);height:3px;border-radius:4px;width:33px}
+#contrast-shell #contrast-clock:not(:empty){border-top:1px solid var(--line);border-bottom:0;padding:1px 14px}
+#contrast-shell #contrast-clock .grow{overflow-wrap:anywhere;line-height:1.2}
+#contrast-shell main{padding:15px 14px 18px;width:100%}
+#contrast-shell main h1{font-size:32px}
+#contrast-shell main .topline{padding-bottom:12px}
+#contrast-shell :is(button,a):not(.text):not(.goalline):not(.dest){min-height:44px}
+#contrast-shell :is(button,a).text{min-height:44px}
+#contrast-shell input:not([type=checkbox]),#contrast-shell select,#contrast-shell textarea{min-height:44px;font-size:16px}
+#contrast-shell .homeTop{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 6px}
+#contrast-shell .homeTop .label{margin-bottom:4px;letter-spacing:.115em}
+#contrast-shell .homeTop .calendar{grid-column:1/-1;margin:0;font-size:12px;min-height:24px;gap:7px;flex-wrap:wrap}
+#contrast-shell .homeTop .primary{padding-inline:13px;white-space:nowrap}
+#contrast-shell .board>section{padding:5px 14px}
+#contrast-shell .board [data-zone]>.heading{margin-bottom:1px;min-height:43px;gap:5px}
+#contrast-shell .board [data-zone]>.heading h2,#contrast-shell .goalColumns [data-zone]>.heading h2{font-size:22px;gap:8px}
+#contrast-shell .board [data-zone]:nth-child(n+3)>.heading h2{font-size:21px}
+#contrast-shell .board [data-zone]>.heading .link{font-size:12px}
+#contrast-shell .board .dailyTask{min-height:46px}
+#contrast-shell .board .task>.text{padding:7px 0}
+#contrast-shell .board .pinned .goalline,#contrast-shell .goalColumns .pinned .goalline{padding:11px 0;gap:8px}
+#contrast-shell .board .pinned .goalline:last-child{padding-bottom:10px}
+#contrast-shell .pinned .goaltop b{font-size:14px}
+#contrast-shell .board .pinned .goalline .meta{font-size:12px}
+#contrast-shell .board .pinned .goalline .rail{height:6px}
+#contrast-shell .board .rowItem{min-height:48px;padding:1px 0}
+#contrast-shell .board .rowItem .tick{width:44px;min-width:44px;justify-content:flex-end}
+#contrast-shell .board .calendar.sep{min-height:38px;margin-top:1px;padding:2px 0;font-size:11.5px}
+#contrast-shell .board .pinned .dest{padding-top:10px}
+#contrast-shell .board .follow{min-height:60px}
+#contrast-shell .board .follow .text{font-size:13.5px}
+#contrast-shell .sectionBreak{gap:4px 12px;justify-content:space-evenly}
+#contrast-shell .sectionBreak :is(button,a):last-child{flex-basis:100%}
+#contrast-shell .goalsTop{display:grid;gap:10px}
+#contrast-shell .goalsTop .overview{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+#contrast-shell .goalsTop .group{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#contrast-shell .goalsTop .group :is(button,a){font-size:13px;gap:5px;padding:6px}
+#contrast-shell .goalColumns .stack{gap:12px}
+#contrast-shell .goalColumns>div.stack>[data-zone],#contrast-shell .goalColumns>section[data-zone]{padding:9px 14px 10px}
+#contrast-shell .goalColumns .heading{min-height:34px}
+#contrast-shell .goalColumns .goalcontext{font-size:12px}
+#contrast-shell .goalTabs{width:100%;margin-bottom:12px}
+#contrast-shell .goalTabs :is(button,a){padding-inline:8px}
+#contrast-shell .editor{gap:14px}
+#contrast-shell .editor .pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:10px}
+#contrast-shell .editor .sourceCheck{min-height:46px;font-size:14px}
+#contrast-shell .editor .sourceCheck input{width:20px;height:20px}
+#contrast-shell .editor label{font-size:13px}
+#contrast-shell .editor .previewLine{font-size:12px}
+#contrast-shell .editor .stack{gap:12px}
+#contrast-shell .editor .warn:empty{display:none}
+#contrast-shell .editor .sourceCheck small{font-variant-numeric:tabular-nums;white-space:nowrap}
+#contrast-shell .editorFooter{display:grid;grid-template-columns:1fr auto;padding-top:12px}
+#contrast-shell .editorFooter :is(button,a){font-size:14px}
+#contrast-shell .editTotal{display:grid;gap:3px;background:var(--hint);border-radius:11px;padding:11px 14px;color:var(--ink)}
+#contrast-shell .editTotal .numValue{font-size:23px}
+#contrast-shell .editTotal .rail{background:color-mix(in srgb,var(--lav) 22%,var(--hint))}
+#contrast-shell .sourceLine{gap:10px}
+#contrast-shell .sourceLine .link{min-width:46px}
+#contrast-shell .goalIntro{min-width:0;max-width:100%;flex:1 1 152px}
+#contrast-shell .goalIntro h1{overflow-wrap:anywhere}
+#contrast-shell .cols [data-zone] .heading{min-height:34px}
+#contrast-shell .cols [data-zone] .heading h2{font-size:21px}
+#contrast-shell .cols [data-zone] .entry{padding:12px}
+#contrast-shell .cols [data-zone] .entry .big{font-size:28px}
+#contrast-shell [data-zone] .pick :is(button,a){padding-inline:4px}
+#contrast-shell .directory [data-zone]{padding-top:8px}
+#contrast-shell .directory .heading{min-height:35px}
+#contrast-shell .week{grid-template-columns:repeat(7,minmax(0,1fr))}
+#contrast-shell .week :is(button,a){min-height:53px;min-width:0}
+#contrast-shell .paneGrid .pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+#contrast-shell [data-page=stats] .pair .entry{padding:10px}
+#contrast-shell .paneGrid .pair .big{font-size:21px}
+#contrast-shell .sectionBreak .ghost{gap:6px}
+}
+@container(max-width:361px){
+ #contrast-shell .brand{font-size:22px}
+ #contrast-shell #contrast-head .ghost span{display:none}
+ #contrast-shell #contrast-head .line{gap:7px}
+ #contrast-shell .status{padding-inline:19px}
+ #contrast-shell #contrast-tabs :is(button,a){font-size:10px}
+ #contrast-shell #contrast-tabs{padding-inline:2px}
+ #contrast-shell main{padding-inline:10px}
+ #contrast-shell .homeTop .label{font-size:9px;letter-spacing:.075em}
+ #contrast-shell .primary,#contrast-shell .outline,#contrast-shell .subtle{padding-inline:9px}
+ #contrast-shell .board .task .text{font-size:13px}
+ #contrast-shell .board>section{padding-inline:11px}
+ #contrast-shell .board .heading .link>.ico{display:none}
+ #contrast-shell .board [data-zone]>.heading h2{font-size:20px;gap:6px}
+ #contrast-shell .board .pinned .goalline .meta{font-size:11.5px}
+ #contrast-shell .goalsTop .group :is(button,a){font-size:12px;padding-inline:3px}
+ #contrast-shell .editor .pair,#contrast-shell .paneGrid .pair{grid-template-columns:minmax(0,1fr)}
+ #contrast-shell .sourceLine{gap:6px}
+ #contrast-shell .editor .sourceCheck{gap:6px}
+ #contrast-shell .editor .sourceCheck .ico{display:none}
+ #contrast-shell .focus{font-size:11px}
+ #contrast-shell .pick :is(button,a){font-size:11.5px}
+}
 @media (prefers-reduced-motion: reduce){
  #contrast-shell *{scroll-behavior:auto!important;transition:none!important}
 }

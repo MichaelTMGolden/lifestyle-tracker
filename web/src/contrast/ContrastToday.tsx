@@ -1,10 +1,12 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { habitIcon } from './present'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type Habit, type TodayBundle } from '../api'
 import { dateKey } from '../dailyPlanning'
 import { LOCALE } from '../lib'
-import { useOpenQuestions } from '../openQuestions'
+import { useOpenQuestions, openQuestionsApi, type OpenQuestionItem } from '../openQuestions'
+import { useToast } from '../ui/hooks'
 import { splitByFocus } from '../seasons'
 import { useSeasons } from '../pages/habits/useSeasons'
 import { useSkillGoals } from '../pages/habits/useSkillGoals'
@@ -62,9 +64,14 @@ export default function ContrastToday() {
     .map(provider => provider.lastCheckedAt)
     .filter((value): value is string => !!value)
     .sort()
-    .at(-1)
+    .at(0)
   const events = (bundle.data?.schedule.events ?? []).filter(event => !event.allDay).sort((a, b) => a.startsAt.localeCompare(b.startsAt))
-  const meeting = events.find(event => new Date(event.endsAt).getTime() >= Date.now()) ?? events[0]
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const meeting = events.find(event => new Date(event.endsAt).getTime() >= now)
   const qc = useQueryClient()
   const [taskError, setTaskError] = useState('')
 
@@ -72,11 +79,15 @@ export default function ContrastToday() {
     setTaskError('')
     if (kind === 'daily') {
       const item = bundle.data?.dailyTodos.find(row => row.id === id)
-      if (item) await writes.toggleDaily(item)
+      try {
+        if (item) await writes.toggleDaily(item)
+      } catch (reason) {
+        setTaskError(reason instanceof Error ? reason.message : 'Could not update that task.')
+      }
       return
     }
     const key = ['today-bundle', today] as const
-    const previous = qc.getQueryData<TodayBundle>(key)
+    const previous = qc.getQueryData<TodayBundle>(key)?.todos.find(t => t.id === id)
     qc.setQueryData<TodayBundle>(key, current => current ? {
       ...current,
       todos: current.todos.map(todo => todo.id === id ? { ...todo, completedAt: next ? new Date().toISOString() : null } : todo),
@@ -85,13 +96,15 @@ export default function ContrastToday() {
       const saved = await api.setTodoDone(id, next)
       qc.setQueryData<TodayBundle>(key, current => current ? { ...current, todos: current.todos.map(todo => todo.id === saved.id ? saved : todo) } : current)
     } catch (reason) {
-      qc.setQueryData(key, previous)
+      if (previous) qc.setQueryData<TodayBundle>(key, current => current ? { ...current, todos: current.todos.map(t => t.id === id ? previous : t) } : current)
       setTaskError(reason instanceof Error ? reason.message : 'Could not update that task.')
+    } finally {
+      for (const key of ['today-bundle', 'todos', 'day-plan', 'daily-pending']) void qc.invalidateQueries({ queryKey: [key] })
     }
   }
 
   return <div data-page="today">
-    <div className="homeTop">
+    <div className="space topline homeTop">
       <div>
         <div className="label">{dayHeading()}</div>
         <h1>Today</h1>
@@ -114,24 +127,28 @@ export default function ContrastToday() {
         </div>
       </section>
       <section className="pinned" data-zone="goals" aria-label="Pinned goals">
-        <div className="heading"><h2><Ico name="pin" size={20} />Pinned goals</h2><Link className="link" to="/goals">All goals <Ico name="arrow" size={14} /></Link></div>
+        <div className="heading"><h2><Ico name="pin" size={20} />Pinned goals</h2><Link className="link" to="/goals" state={{ detail: true }}>All goals <Ico name="arrow" size={14} /></Link></div>
         {pins.length ? pins.map(pin => <GoalLine key={pin.key} pin={pin} />) : <Link className="dest" to="/goals"><Ico name="pin" size={19} /><span className="grow">Pin goals from your library</span><Ico name="right" size={16} /></Link>}
       </section>
       <section data-zone="brief" aria-label="Follow-ups">
         <div className="heading"><div className="line"><h2><Ico name="chat" size={20} />Follow-ups</h2><span className="badge">{followUps.length}</span></div><Link className="link" to="/brief">Daily brief <Ico name="arrow" size={14} /></Link></div>
-        {followUps.slice(0, 2).map(item => <FollowUpRow key={item.id} item={item} onPromoted={() => { void questions.refetch(); void qc.invalidateQueries({ queryKey: ['today-bundle'] }) }} />)}
+        {followUps.slice(0, 2).map(item => <FollowUpRow key={item.id} item={item} onPromoted={() => {
+          for (const key of ['open-questions-bundle', 'today-bundle', 'day-plan', 'todos', 'work-brief', 'daily-pending']) void qc.invalidateQueries({ queryKey: [key] })
+        }} />)}
         {followUps.length === 0 && <div className="meta">{questions.isError ? "Couldn't load follow-ups." : 'No open replies.'}</div>}
         <div className="calendar sep"><Ico name="clock" size={13} />Slack &amp; Gmail{checked ? ' · Checked at ' + clock(checked) : ''}</div>
       </section>
       <section data-zone="habits" aria-label="Habits">
         <div className="heading"><h2><Ico name="habit" size={20} />Habits</h2><Link className="link" to="/habits">All habits <Ico name="arrow" size={14} /></Link></div>
-        {shown.map(habit => <HabitRow key={habit.id} habit={habit} onToggle={() => void writes.toggleHabit(habit)} />)}
+        {shown.map(habit => <HabitRow key={habit.id} habit={habit} onToggle={() => void writes.toggleHabit(habit).catch(reason => {
+          setTaskError(reason instanceof Error ? reason.message : 'Could not update that habit.')
+        })} />)}
         {shown.length === 0 && <div className="meta">No habits for this season.</div>}
       </section>
     </div>
     <div className="space rule sectionBreak">
-      <Link className="quiet" to="/?checkin=1&ui=classic"><Ico name="check" size={15} />Close the day</Link>
-      <Link className="ghost link" to="/ghostie/writing" aria-label="Ghostie Writing"><GhostMark />Ghostie Writing <Ico name="right" size={13} /></Link>
+      <Link className="quiet" to="/?checkin=1"><Ico name="check" size={15} />Close the day</Link>
+      <Link className="ghost link" to="/writing" aria-label="Ghostie Writing"><GhostMark />Ghostie Writing <Ico name="right" size={13} /></Link>
       <Link className="quiet" to="/settings?feedback=1">Give feedback</Link>
     </div>
   </div>
@@ -142,12 +159,14 @@ function TaskRow({ task, onComplete }: { task: ReturnType<typeof todayTaskRows>[
   const running = runningTimer?.kind === task.kind && runningTimer.taskId === task.id
   return <div className={'line rule task dailyTask' + (task.done ? ' done' : '')}>
     <button type="button" className="tick" role="checkbox" aria-checked={task.done} aria-label={task.title} onClick={() => onComplete(!task.done)}><span>{task.done ? <Ico name="check" size={15} /> : null}</span></button>
-    <Link className="grow text" to={task.kind === 'todo' ? '/tasks?edit=' + task.id : '/tasks'}>{task.title}{taskContext(task, dateKey()) ? <small>{taskContext(task, dateKey())}</small> : null}</Link>
+    <Link className="grow text" to={task.kind === 'todo' ? '/tasks?edit=' + task.id : '/?checkin=1'}>{task.title}{task.scope === 'Work' && <small>{taskContext(task, dateKey())}</small>}</Link>
     {!task.done && <button type="button" className="focus" aria-label={'Focus on ' + task.title} onClick={() => startTaskTimer({ kind: task.kind, taskId: task.id, title: task.title })}><Ico name="play" size={11} />{running ? 'In focus' : 'Focus'}</button>}
   </div>
 }
 
-function FollowUpRow({ item, onPromoted }: { item: { id: number; title: string; senderName: string; provider: string; askedAt: string; sourceUrl?: string | null }; onPromoted: () => void }) {
+function FollowUpRow({ item, onPromoted }: { item: OpenQuestionItem; onPromoted: () => void }) {
+  const toast = useToast()
+  const [requestId] = useState(() => crypto.randomUUID())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const mark = providerMark(item.provider)
@@ -157,28 +176,32 @@ function FollowUpRow({ item, onPromoted }: { item: { id: number; title: string; 
     if (busy) return
     setBusy(true); setError('')
     try {
-      await apiOpen(item.id)
+      const saved = await openQuestionsApi.promoteToday(item.id, { requestId, expectedUpdatedAt: item.updatedAt })
+      if (saved.outcome === 'created') toast.show({ message: 'Task added to today.', action: {
+        label: 'Undo', onClick: () => {
+          void openQuestionsApi.undoPromote(item.id, saved.todoId).then(onPromoted, reason => {
+            toast.show({ message: reason instanceof Error ? reason.message : 'Could not undo this task.', tone: 'error' })
+          })
+        },
+      } })
       onPromoted()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not add this to today.')
     } finally { setBusy(false) }
   }
   return <div className="line rule follow">
-    {mark === 'gmail' ? <GmailMark /> : <SlackMark />}
-    {item.sourceUrl ? <a className="grow text" href={item.sourceUrl}>{item.title}<small>{item.senderName} · {channel} · {when}</small></a> : <Link className="grow text" to={'/brief?question=' + item.id}>{item.title}<small>{item.senderName} · {channel} · {when}</small></Link>}
+    {item.sourceUrl && /^https:\/\//i.test(item.sourceUrl) ?
+      <a href={item.sourceUrl} target="_blank" rel="noopener noreferrer" aria-label={'Open source in ' + channel}>{mark === 'gmail' ? <GmailMark /> : <SlackMark />}</a>
+      : mark === 'gmail' ? <GmailMark /> : <SlackMark />}
+    <Link className="grow text" to={'/brief?question=' + item.id}>{item.title}<small>{item.senderName} · {channel} · {when} <Ico name="right" size={11} /></small></Link>
     <button type="button" className="link" aria-label={'Add to today · ' + item.title} disabled={busy} onClick={() => void promote()}><Ico name="plus" size={14} />Today</button>
     {error &&     <span className="warn" role="alert">{error}</span>}
   </div>
 }
 
-async function apiOpen(id: number) {
-  const { openQuestionsApi } = await import('../openQuestions')
-  return openQuestionsApi.promoteToday(id, { requestId: crypto.randomUUID() })
-}
-
 function HabitRow({ habit, onToggle }: { habit: Habit; onToggle: () => void }) {
   return <div className="line rule rowItem">
-    <span className="habitGlyph"><Ico name={habit.tracksTime ? 'clock' : 'check'} size={17} /></span>
+    <span className="habitGlyph"><Ico name={habitIcon(habit.name, habit.tracksTime)} size={17} /></span>
     <Link className="grow left" to={'/habits/' + habit.id}>{habit.name}</Link>
     {habit.tracksTime ? <><span className="meta num">{formatMinutes(habit.minutesToday)}</span><Link className="rowAction link" to={'/habits/' + habit.id + '?log=1'} aria-label={'Log ' + habit.name}><Ico name="plus" size={14} />Log</Link></> : <button type="button" className="tick" role="checkbox" aria-checked={habit.doneToday} aria-label={habit.name} onClick={onToggle}><span>{habit.doneToday ? <Ico name="check" size={15} /> : null}</span></button>}
   </div>

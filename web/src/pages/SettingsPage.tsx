@@ -1,13 +1,17 @@
 // Settings: targets and baselines shared across the dashboard, and a full data export.
 import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { Collapsible } from '../components/Collapsible'
 import { settingsApi, type DashboardSettings } from '../settings'
 import { Button, Card, ListRow } from '../ui'
-import { useContrast } from '../contrast/ContrastShell'
-import { setContrastEnabled } from '../contrast/release'
+import { useContrast, setContrastEnabled } from '../contrast/release'
+import { Ico } from '../contrast/icons'
+import { workResultKey } from '../workBrief'
+import { WorkFeedbackSheet } from './work/WorkFeedbackSheet'
 import { useToast } from '../ui/hooks'
 import './SettingsPage.css'
+import './contrastSettings.css'
 
 type Field = { key: keyof DashboardSettings; label: string; unit: string; min: number; max: number }
 type Group = { title: string; note: string; fields: Field[] }
@@ -41,7 +45,7 @@ const hidden: Group[] = [
   ] },
 ]
 
-function LayoutSwitch() {
+function LayoutSwitch({ disabled = false }: { disabled?: boolean }) {
   const on = useContrast()
   const navigate = useNavigate()
   const location = useLocation()
@@ -52,6 +56,7 @@ function LayoutSwitch() {
     navigate({ pathname: location.pathname, search: search ? `?${search}` : '', hash: location.hash }, { replace: true })
     setContrastEnabled(next)
   }
+  if (on) return <button type="button" className="outline" disabled={disabled} onClick={() => choose(false)}>Use the previous layout</button>
   return <Card title="Layout">
     <p className="st-muted">{on ? 'You are using the new layout. The previous one stays available.' : 'The previous layout is on. The new layout is ready to try.'}</p>
     <Button variant="quiet" onClick={() => choose(!on)}>{on ? 'Use the previous layout' : 'Try the new layout'}</Button>
@@ -59,7 +64,22 @@ function LayoutSwitch() {
 }
 
 export default function SettingsPage() {
+  const contrast = useContrast()
+  const location = useLocation()
+  const navigate = useNavigate()
+  const qc = useQueryClient()
+  if (contrast && new URLSearchParams(location.search).get('feedback') === '1') {
+    return <WorkFeedbackSheet inline context={{}}
+      onChange={() => void qc.invalidateQueries({ queryKey:workResultKey })}
+      onClose={() => window.history.state?.idx ? navigate(-1) : navigate('/', { replace:true })} />
+  }
+  return <SettingsForm contrast={contrast} />
+}
+
+function SettingsForm({ contrast }: { contrast: boolean }) {
   const toast = useToast()
+  const navigate = useNavigate()
+  const qc = useQueryClient()
   const [value, setValue] = useState<DashboardSettings | null>(null)
   const [savedValue, setSavedValue] = useState<DashboardSettings | null>(null)
   const [saving, setSaving] = useState(false)
@@ -74,9 +94,15 @@ export default function SettingsPage() {
 
   async function save(e: FormEvent) {
     e.preventDefault()
-    if (!value || saving) return
+    if (!value || saving || !dirty) return
     setSaving(true); setError(null)
-    try { const d = await settingsApi.save(value); setValue(d); setSavedValue(d); toast.show({ message: 'Settings saved.' }) }
+    try {
+      const d = await settingsApi.save(value)
+      setValue(d)
+      setSavedValue(d)
+      for (const key of ['settings', 'today-bundle', 'health-trajectory']) void qc.invalidateQueries({ queryKey:[key] })
+      toast.show({ message: 'Settings saved.' })
+    }
     catch (err) { setError(err instanceof Error ? err.message : String(err)) }
     finally { setSaving(false) }
   }
@@ -92,6 +118,66 @@ export default function SettingsPage() {
       <small>{f.unit}</small>
     </label>
   })}</div>
+
+  if (contrast) {
+    const destinations = [
+      ['/settings/connect', 'Connect', 'Accounts and data sources', 'chain'],
+      ['/schedule', 'Routine', 'Weekly template and protected time', 'cal'],
+      ['/settings/chat-audit', 'Chat audit', 'Weekly review and recent requests', 'chat'],
+    ] as const
+    const input = (f: Field, optional = false) => {
+      const raw = value?.[f.key]
+      const label = f.key === 'stepsTarget' ? 'Daily steps' : f.label + ' · ' + f.unit
+      return <label key={f.key}>{label}<input type="number" disabled={saving} inputMode={optional ? 'decimal' : 'numeric'}
+        required={!optional} min={f.min} max={f.max} step={optional ? 0.5 : 1} placeholder={optional ? 'Auto' : undefined}
+        value={typeof raw === 'number' && !Number.isNaN(raw) ? raw : ''}
+        onChange={event => value && setValue({ ...value, [f.key]:event.target.value === '' ? optional ? null : NaN : Number(event.target.value) })} /></label>
+    }
+    return <div data-page="settings" className="settings-view">
+      <div className="heading"><h1>Settings</h1></div>
+      <form className="cols paneGrid sep" onSubmit={save} onInvalid={event => {
+        const details = (event.target as HTMLElement).closest('details')
+        if (details) details.open = true
+      }}>
+        <section data-zone="plan" aria-label="Settings destinations">
+          <div className="sep">{destinations.map(([to, label, detail, icon]) =>
+            <button type="button" key={to} className="dest" onClick={() => navigate(to)}>
+              <Ico name={icon} size={19} /><span className="grow">{label}<small>{detail}</small></span><Ico name="right" />
+            </button>)}</div>
+        </section>
+        <section data-zone="habits" aria-label="Activity & recovery">
+          <div className="heading section"><h2><Ico name="heart" size={20} />Activity &amp; recovery</h2></div>
+          {error && <p className="warn" role="alert">{error} {!value && <button className="link" type="button" onClick={() => void load()}>Try again</button>}</p>}
+          {!value && !error && <div className="meta" role="status">Loading settings…</div>}
+          {value && <>
+            <div className="stack sep">
+              {active.fields.map(f => input(f))}
+              <button type="submit" className="primary block" disabled={saving} aria-disabled={!dirty}>{saving ? 'Saving…' : 'Save settings'}</button>
+            </div>
+            <button className="quiet block" type="button" disabled={saving} aria-disabled={!dirty} onClick={() => { setValue(savedValue); setError(null) }}>Undo changes</button>
+            <span className="ui-sr-only" role="status">{dirty ? 'Unsaved changes' : ''}</span>
+          </>}
+        </section>
+        <details className="settings-advanced">
+          <summary>Layout, baselines &amp; data</summary>
+          <div className="stack">
+            <LayoutSwitch disabled={saving || dirty} />
+            {dirty && <small>Save or undo changes before switching layout.</small>}
+            <a className="link" href="/api/export" download>Download my data (JSON)</a>
+            {value && <>
+              <h3>Where I Was → Goal</h3>
+              <div className="meta">Leave blank to use your earliest readings.</div>
+              {optionalFields.map(f => input(f, true))}
+              <h3>Hidden features</h3>
+              {hidden.map(group => <div className="stack sep" key={group.title}>
+                <b>{group.title}</b><div className="meta">{group.note}</div>{group.fields.map(f => input(f))}
+              </div>)}
+            </>}
+          </div>
+        </details>
+      </form>
+    </div>
+  }
 
   return <div className="st-page">
     <header className="st-head">

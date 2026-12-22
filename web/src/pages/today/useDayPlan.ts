@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { api, get, send, type TodayBundle } from '../../api'
 import { dateKey } from '../../dailyPlanning'
+import { useContrast } from '../../contrast/release'
 import { useToast } from '../../ui/hooks'
 import { openQuestionsApi, openQuestionsKey } from '../../openQuestions'
 import { workBriefApi, workResultKey, type WorkBrief } from '../../workBrief'
@@ -33,6 +34,7 @@ export function useDayPlan(bundle: TodayBundle | undefined, brief?: WorkBrief | 
   const toast = useToast()
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const contrast = useContrast()
   const { start, timers } = useTimer()
   const tick = useBriefCompletion()
   const [panel, show] = useState<Panel | null>(null)
@@ -106,7 +108,7 @@ export function useDayPlan(bundle: TodayBundle | undefined, brief?: WorkBrief | 
     }
     await start(habit.id, habit.name, item.goalId ?? undefined, item.minutes)
     show(null)
-    navigate(`/focus/${habit.id}`)
+    if (!contrast) navigate(`/focus/${habit.id}`)
   })
   const complete = (item: DayItem) => {
     const id = Number(item.sourceId)

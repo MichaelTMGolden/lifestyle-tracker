@@ -1,0 +1,16 @@
+#contrast-shell .writing-grid .writing-manage { min-height: 0 !important; color: inherit; font: inherit; text-align: left; letter-spacing: inherit }
+#contrast-shell .writing-grid .writing-manage:hover { text-decoration: underline }
+#contrast-shell .writing-grid .entry .pick button { min-width: 0 }
+#contrast-shell .writing-grid .entry { min-width: 0 }
+#contrast-shell .gw-banner {
+  color: var(--warm);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+#contrast-shell .gw-banner button { color: var(--lav) }
+@container (max-width: 650px) {
+  #contrast-shell .writing-grid .entry .pick button { min-width: 0; padding-inline: 4px }
+}

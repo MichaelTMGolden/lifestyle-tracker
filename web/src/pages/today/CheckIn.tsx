@@ -12,6 +12,10 @@ import { haptic } from '../../ui/feedback'
 import { useToast } from '../../ui/hooks'
 
 import { EVENING_HOUR, MOODS } from './mood'
+import { Link } from 'react-router-dom'
+import { useContrast } from '../../contrast/release'
+import { Ico } from '../../contrast/icons'
+import { habitIcon, formatMinutes } from '../../contrast/present'
 
 export function CheckIn({ openHabits, tasks, daily, busy, onAction, onTapHabit, forced, chains = [], onSetChain }: {
   /** Focus habits not done yet today. */
@@ -30,16 +34,18 @@ export function CheckIn({ openHabits, tasks, daily, busy, onAction, onTapHabit, 
   onSetChain?: (c: Challenge, state: 'done' | 'clean' | 'slip' | 'none') => void
 }) {
   const day = dateKey()
+  const contrast = useContrast()
   const qc = useQueryClient()
   const notes = useQuery({ queryKey: ['day-notes', 14], queryFn: () => api.dayNotes(14) })
   const saved = notes.data?.find(n => n.date === day)
   const [editing, setEditing] = useState(false)
   const toast = useToast()
   const evening = new Date().getHours() >= EVENING_HOUR
-  if (!notes.isSuccess) return null
+  if (!notes.isSuccess) return contrast ? <p role="status">{notes.isPending ? 'Loading check-in…' :
+    <button className="link" onClick={() => void notes.refetch()}>Check-in unavailable. Retry</button>}</p> : null
   if (!evening && !forced && !saved) return null
 
-  if (saved && !editing) return <section className="td-checkin td-checkin--done" aria-label="Today's check-in">
+  if (saved && !editing && !contrast) return <section className="td-checkin td-checkin--done" aria-label="Today's check-in">
     <p><span className="td-checkin__eyebrow">Checked in</span>
       {saved.mood && <b>{MOODS[saved.mood - 1]}</b>}{saved.note && <span className="td-checkin__line">“{saved.note}”</span>}</p>
     <Button size="sm" variant="quiet" onClick={() => setEditing(true)}>Edit</Button>
@@ -66,6 +72,32 @@ export function CheckIn({ openHabits, tasks, daily, busy, onAction, onTapHabit, 
     if (unpinned) toast.show({ message: `${unpinned} moved without priority: tomorrow already has three.` })
   }
 
+  if (contrast) return <div className="cols sep"><div>
+    <NoteForm key={saved ? `${saved.mood}:${saved.note}` : 'new'} day={day} mood={saved?.mood ?? null} note={saved?.note ?? ''}
+      onSaved={async () => { await qc.invalidateQueries({queryKey: ['day-notes']}); toast.show({ message: 'Check-in saved.' }) }} />
+    <div className="heading section"><h2>Today’s tasks</h2><span className="badge">{leftover}</span></div>
+    {tasks.map(t => <div key={t.id} className="rule line">
+      <button className="tick" disabled={busy} aria-label={'Complete ' + t.title}
+        onClick={() => void onAction(() => api.setTodoDone(t.id, true), 'Task done.')}><span/></button>
+      <span className="grow">{t.title}</span></div>)}
+    {daily.map(d => <div key={d.id} className="rule line">
+      <button className="tick" disabled={busy} aria-label={'Complete ' + d.title}
+        onClick={() => void onAction(() => api.toggleDailyTodo(d.id), 'Task done.')}><span/></button>
+      <span className="grow">{d.title}</span></div>)}
+    {!leftover && <p className="meta">Nothing left on today’s list.</p>}
+    {leftover > 0 && <button className="subtle sep" disabled={busy} onClick={() => void moveAll()}>Move to tomorrow</button>}
+  </div>
+  <div className="split">
+    <div className="heading section"><h2>Habits</h2><span className="badge">{openHabits.filter(h => h.doneToday).length} / {openHabits.length}</span></div>
+    {openHabits.map(h => <div className="rule space row" key={h.id}>
+      <span className="line"><Ico name={habitIcon(h.name,h.tracksTime)} />{h.name}</span>
+      {h.tracksTime
+        ? <Link className="link" to={'/habits/' + h.id + '?log=1'}>{h.minutesToday ? formatMinutes(h.minutesToday) + ' logged' : 'Log time'}</Link>
+        : <button className="link" disabled={busy} onClick={() => onTapHabit(h)}>{h.doneToday ? <><Ico name="check" size={14}/>Done · Undo</> : 'Mark done'}</button>}</div>)}
+    {chains.length > 0 && onSetChain && <>
+      <div className="heading section"><h2>Chains</h2></div>
+      {chains.map(c => <ChainRow key={c.id} c={c} day={day} onSet={s => onSetChain(c, s)} />)}</>}
+  </div></div>
   return <section className="td-checkin" aria-labelledby="td-checkin-title">
     <h2 id="td-checkin-title" className="td-checkin__title">Close the day</h2>
 
@@ -112,6 +144,7 @@ function ChainRow({ c, day, onSet }: { c: Challenge; day: string; onSet: (s: 'do
 
 function NoteForm({ day, mood: savedMood, note: savedNote, onSaved }: { day: string; mood: number | null; note: string; onSaved: () => Promise<void> }) {
   const existing = savedMood != null || savedNote !== ''
+  const contrast = useContrast()
   const [mood, setMood] = useState<number | null>(savedMood)
   const [note, setNote] = useState(savedNote)
   const [state, setState] = useState<'idle' | 'saving' | string>('idle')
@@ -124,6 +157,18 @@ function NoteForm({ day, mood: savedMood, note: savedNote, onSaved }: { day: str
     try { await api.saveDayNote(day, { mood, note: note.trim() || null }); setState('idle'); await onSaved() }
     catch (err) { setState(err instanceof Error ? err.message : String(err)) }
   }
+  if (contrast) return <form className="entry stack" onSubmit={save}>
+    <span className="label"><Ico name="cal" size={14}/>{new Date(day + 'T12:00:00').toLocaleDateString('en-GB',{weekday:'long'})} · {new Date(day + 'T12:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'long'})}</span>
+    <h2>How was today?</h2>
+    <div className="pick" role="group" aria-label="How was today?">
+      {MOODS.map((m,i) => <button key={m} type="button" aria-pressed={mood === i+1} onClick={() => setMood(mood === i+1 ? null : i+1)}>{m}</button>)}
+    </div>
+    <label>One line about today (optional)<textarea value={note} rows={3} maxLength={500} onChange={event => setNote(event.target.value)} /></label>
+    {state !== 'saving' && state !== 'idle' && <p role="alert">{state}</p>}
+    <div className="line"><button className="primary" type="submit" disabled={state==='saving' || (!mood && !note.trim() && !existing)}>
+      {state === 'saving' ? 'Saving…' : existing && !mood && !note.trim() ? 'Clear check-in' : 'Save check-in'}
+    </button><Link className="quiet" to="/">Cancel</Link></div>
+  </form>
   return <form className="td-checkin__part" onSubmit={save}>
     <span className="td-checkin__label" id="td-mood">How was today?</span>
     <div className="td-mood" role="radiogroup" aria-labelledby="td-mood">

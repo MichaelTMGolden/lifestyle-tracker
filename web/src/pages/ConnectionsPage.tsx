@@ -1,7 +1,7 @@
 // Connect: where the dashboard's data comes from. Workouts (Hevy, Apple Health), Garmin (live sync or CSV),
 // Google Calendar (secret iCal feeds, read-only), and the remaining sources.
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router-dom'
 import { api, type Connection } from '../api'
 import { Button, Card, Icon, Pill } from '../ui'
@@ -10,7 +10,12 @@ import { HealthCard, HevyCard, StravaCard, WorkoutHabitsCard } from './connect/W
 import { PractiseHubCard } from './connect/PractiseHubCard'
 import { WhatsAppCard } from './connect/WhatsAppCard'
 import { WorkConnectionsCard } from './work/WorkConnectionsCard'
+import { useContrast } from '../contrast/release'
+import { Ico } from '../contrast/icons'
+import { useWorkSetup, workSources } from '../workBrief'
+import { openQuestionsApi, whatsAppStatusKey } from '../openQuestions'
 import './connect/connect.css'
+import './contrastSettings.css'
 
 /** "Synced 12 Jun, 18:53 · 3h ago"; "Never synced" when it hasn't run. */
 const ago = (iso: string | null) => {
@@ -43,12 +48,13 @@ function useRunner(reload: () => void) {
 }
 
 export default function ConnectionsPage() {
+  const contrast = useContrast()
   const { hash } = useLocation()
   // A bookmarked OAuth result can arrive before this lazy-loaded page mounts.
   useEffect(() => {
-    if (hash === '#work-brief' || hash === '#personal-gmail' || hash === '#whatsapp')
+    if (!contrast && (hash === '#work-brief' || hash === '#personal-gmail' || hash === '#whatsapp'))
       document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
-  }, [hash])
+  }, [hash, contrast])
   const [conns, setConns] = useState<Connection[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const load = () => { api.connections().then(c => { setConns(c); setError(null) }, e => setError(e instanceof Error ? e.message : String(e))) }
@@ -56,6 +62,25 @@ export default function ConnectionsPage() {
   const { busy, run } = useRunner(load)
   const others = (conns ?? []).filter(c => !['Garmin', 'GoogleCalendar', 'Hevy', 'AppleHealth', 'Strava', 'PractiseHub'].includes(c.kind))
 
+  const additional = <>
+    {error && <p className="cn-error" role="alert">Couldn't load the other sources ({error}). <Button size="sm" onClick={load}>Retry</Button></p>}
+    {others.length > 0 && <Card title="Other sources" flush>
+      <ul className="cn-others">
+        {others.map(c => <li key={c.kind}>
+          <div className="cn-others__text">
+            <span className="cn-others__name">{c.name}</span>
+            <span className="cn-muted">{c.status} · {c.records.toLocaleString()} records · {ago(c.lastSyncedAt)}</span>
+          </div>
+          {c.configured && c.kind !== 'Manual'
+            ? <Button size="sm" disabled={busy === c.kind} onClick={() => void run(c.kind, async () => (await api.syncConnection(c.kind)).message)}>{busy === c.kind ? 'Syncing…' : 'Sync'}</Button>
+            : <Pill>{c.kind === 'Manual' ? 'Manual' : 'Not connected'}</Pill>}
+        </li>)}
+      </ul>
+    </Card>}
+  </>
+  if (contrast) return <ConnectionDirectory connections={conns} reload={load}>
+    {others.length > 0 || error ? additional : null}
+  </ConnectionDirectory>
   return <div className="cn-page">
     <header className="cn-head">
       <Link to="/settings" className="cn-back"><Icon name="chevron" size={16} />Settings</Link>
@@ -71,20 +96,66 @@ export default function ConnectionsPage() {
     <PractiseHubCard />
     <GarminCard />
     <GoogleCard />
-    {error && <p className="cn-error" role="alert">Couldn't load the other sources ({error}).</p>}
-    {others.length > 0 && <Card title="Other sources" flush>
-      <ul className="cn-others">
-        {others.map(c => <li key={c.kind}>
-          <div className="cn-others__text">
-            <span className="cn-others__name">{c.name}</span>
-            <span className="cn-muted">{c.status} · {c.records.toLocaleString()} records · {ago(c.lastSyncedAt)}</span>
-          </div>
-          {c.configured && c.kind !== 'Manual'
-            ? <Button size="sm" disabled={busy === c.kind} onClick={() => void run(c.kind, async () => (await api.syncConnection(c.kind)).message)}>{busy === c.kind ? 'Syncing…' : 'Sync'}</Button>
-            : <Pill>{c.kind === 'Manual' ? 'Manual' : 'Not connected'}</Pill>}
-        </li>)}
-      </ul>
-    </Card>}
+    {additional}
+  </div>
+}
+
+function ConnectionDirectory({ connections, reload, children }: { connections: Connection[] | null; reload: () => void; children: ReactNode }) {
+  const { hash, search, key } = useLocation()
+  const params = new URLSearchParams(search)
+  const source = params.get('work_source')
+  const target = hash.slice(1) || (source === 'personal-gmail' ? 'personal-gmail' : source ? 'work-brief' : '')
+  const setup = useWorkSetup()
+  const work = setup.data?.connections
+  const whatsApp = useQuery({ queryKey:whatsAppStatusKey, queryFn:({signal}) => openQuestionsApi.whatsAppStatus(signal), staleTime:10_000 })
+  const groups = [
+    { name:'Messages & calendars', zone:'brief', rows:[
+      { id:'work-brief', label:'Work brief', connected:work && workSources.some(s => work[s]?.connected), card:<WorkConnectionsCard only="work-brief" /> },
+      { id:'personal-gmail', label:'Personal Gmail', connected:work?.['personal-gmail']?.connected, card:<WorkConnectionsCard only="personal-gmail" /> },
+      { id:'whatsapp', label:'WhatsApp', connected:whatsApp.data?.loggedIn, card:<WhatsAppCard /> },
+      { id:'GoogleCalendar', label:'Google Calendar', card:<GoogleCard /> },
+    ] },
+    { name:'Health & fitness', zone:'habits', rows:[
+      { id:'Hevy', label:'Hevy', card:<HevyCard /> },
+      { id:'Strava', label:'Strava', card:<StravaCard /> },
+      { id:'AppleHealth', label:'Apple Health', card:<HealthCard /> },
+      { id:'Garmin', label:'Garmin', card:<GarminCard /> },
+    ] },
+    { name:'Habit mapping', zone:'goals', rows:[
+      { id:'PractiseHub', label:'Practise Hub', card:<PractiseHubCard /> },
+      { id:'workout-mapping', label:'Workout mapping', card:<WorkoutHabitsCard /> },
+    ] },
+  ]
+  useEffect(() => {
+    if (!target) return
+    const panel = document.getElementById('connection-' + target)
+    if (!(panel instanceof HTMLDetailsElement)) return
+    panel.open = true
+    const frame = requestAnimationFrame(() => {
+      panel.scrollIntoView({ block:'start' })
+      panel.querySelector('summary')?.focus({ preventScroll:true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [target, key])
+  return <div data-page="connect" className="settings-view">
+    <div className="heading"><h1>Connect</h1></div>
+    <div className="meta">Accounts and data sources</div>
+    <div className="directory sep">
+      {groups.map(group => <section key={group.zone} data-zone={group.zone} aria-label={group.name}>
+        <div className="heading"><h2>{group.name}</h2></div>
+        {group.rows.map(row => {
+          const configured = 'connected' in row ? row.connected : connections?.find(c => c.kind === row.id)?.configured
+          return <details key={row.id} className="provider-settings" id={'connection-' + row.id}
+            onToggle={event => { if (!event.currentTarget.open) reload() }}>
+            <summary className="dest">
+              <Ico name="chain" size={19} /><span className="grow">{row.label}<small>{configured === false ? 'Not connected' : 'Details'}</small></span><Ico name="right" />
+            </summary>
+            <div className="provider-body">{row.card}</div>
+          </details>
+        })}
+      </section>)}
+      {children && <div className="provider-body">{children}</div>}
+    </div>
   </div>
 }
 

@@ -7,6 +7,7 @@ import { CarryForwardPanel, type PlanningAction } from '../components/DailyPlann
 import { Collapsible } from '../components/Collapsible'
 import { dailyPlanning, dateKey, nextDateKey } from '../dailyPlanning'
 import { useNowMinutes } from '../hooks'
+import { useContrast } from '../contrast/release'
 import { fmtMinutes, LOCALE } from '../lib'
 import { taskIsOverdue } from '../taskViews'
 import { useTimer } from '../timer/useTimer'
@@ -47,6 +48,7 @@ const message = (e: unknown) => e instanceof Error ? e.message : String(e)
 const clock = (iso: string) => new Date(iso).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })
 
 export default function TodayPage() {
+  const contrast = useContrast()
   const [params] = useSearchParams()
   const forcedCheckIn = params.get('checkin') === '1'
   const quickParams = new URLSearchParams(params)
@@ -166,7 +168,7 @@ export default function TodayPage() {
   })
   const setChainToday = (c: { id: number }, state: 'done' | 'clean' | 'slip' | 'none') =>
     quick(async () => { challengeCache.put(await api.setChallengeDay(c.id, day, state)) })
-  const checkIn = <CheckIn openHabits={focus.filter(h => !h.doneToday)} tasks={planned.filter(t => !t.completedAt)} daily={daily.filter(d => !d.done)}
+  const checkIn = <CheckIn openHabits={contrast ? focus : focus.filter(h => !h.doneToday)} tasks={planned.filter(t => !t.completedAt)} daily={daily.filter(d => !d.done)}
     chains={runningChains} onSetChain={setChainToday}
     busy={busy} onAction={onAction} onTapHabit={tapHabit} forced={forcedCheckIn} />
   const focusSection = <section key="focus" className="td-focus" aria-label="Focus">
@@ -181,6 +183,25 @@ export default function TodayPage() {
     </button>}
   </section>
   const planSection = <AdaptiveList key="plan" plan={plan} data={data} onAdd={addDaily} />
+
+  if (contrast && forcedCheckIn) return <div data-page="checkin">
+    <div className="heading"><h1>Close the day</h1></div>
+    {retry}
+    {checkIn}
+    <Alerts alerts={alerts} onDismiss={id => quick(() => writes.dismissAlert(id))} />
+    <CarryForwardPanel items={pending} busy={busy} onAction={onAction} />
+    <details className="sep">
+      <summary>Manage today’s tasks</summary>
+      <TodayList planned={planned} daily={daily} busy={busy} onAction={onAction}
+        onCompleteTask={completeTask} onToggleDaily={d => quick(() => writes.toggleDaily(d))}
+        onRemoveDaily={d => quick(() => writes.removeDaily(d))} onLaterDaily={laterDaily}
+        onReorderDaily={ids => quick(() => writes.reorderDaily(ids))} onAdd={addDaily} />
+      <ComingUp agenda={[]} tasks={candidates} busy={busy} onAction={onAction} />
+    </details>
+    {logging !== null && <LogTimeSheet initialHabit={logging} habits={habits} onClose={() => setLogging(null)} onLog={logPast}
+      onStart={h => { setLogging(null); void start(h.id, h.name).catch(() => undefined) }} />}
+    {celebration}
+  </div>
 
   return <div className="td-page ct-page">
     <header className="td-head">

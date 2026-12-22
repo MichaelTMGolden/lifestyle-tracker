@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Link, useOutletContext } from 'react-router-dom'
+import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
+import { useContrast } from '../contrast/release'
+import ContrastBrief from './work/ContrastBrief'
 import { Button, Card, Icon } from '../ui'
 import { openQuestionsKey } from '../openQuestions'
 import { workBriefApi, workResultKey, type FeedbackContext } from '../workBrief'
@@ -20,6 +22,12 @@ const longDate = new Intl.DateTimeFormat('en-IE', {
 })
 
 export default function BriefPage() {
+  const contrast = useContrast()
+  const [params] = useSearchParams()
+  return contrast && params.get('view') !== 'full' ? <ContrastBrief /> : <FullBrief />
+}
+
+function FullBrief() {
   const { feedbackRevision, openFeedback, openChat } = useOutletContext<{
     feedbackRevision: number
     openFeedback?: (context?: FeedbackContext) => void

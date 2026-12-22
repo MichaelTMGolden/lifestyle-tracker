@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Domain;
 
@@ -10,11 +11,45 @@ public record GoalPreviewResult(
     int TotalMinutes, int RecentMinutes, int RemainingMinutes, double Progress,
     List<GoalSourceDto> Sources);
 
+// Compare the editable fields, not pace or logged minutes. Logging a new session
+// while the form is open must not make an otherwise valid edit stale.
+public record GoalEditSnapshot(string Name, int TargetMinutes, string? ColorHex, DateOnly? StartDate,
+    DateOnly? TargetDate, bool CountAllTime, bool SetupPending, bool Archived, List<int>? SourceHabitIds)
+{
+    public bool Matches(Goal goal) => Name == goal.Name && TargetMinutes == goal.TargetMinutes
+        && ColorHex == goal.ColorHex && StartDate == goal.StartDate && TargetDate == goal.TargetDate
+        && CountAllTime == goal.CountAllTime && SetupPending == goal.SetupPending && Archived == goal.Archived
+        && SourceHabitIds is not null && SourceHabitIds.ToHashSet().SetEquals(goal.Sources.Select(s => s.HabitId));
+}
+
+public static class HourGoalWrites
+{
+    // Keep comparison and mutation in the same transaction across devices.
+    // The test provider has no transactions.
+    internal static async Task<IDbContextTransaction?> LockAsync(AppDbContext db, CancellationToken ct = default)
+    {
+        if (!db.Database.IsRelational()) return null;
+        var tx = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync(ct) : null;
+        try
+        {
+            if (db.Database.IsNpgsql())
+                await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(71520927)", ct);
+            return tx;
+        }
+        catch
+        {
+            if (tx != null) await tx.DisposeAsync();
+            throw;
+        }
+    }
+}
+
 public static class HourGoalPins
 {
     public static async Task<bool> SetAsync(AppDbContext db, int goalId, bool pinned, CancellationToken ct = default)
     {
-        if (!await db.Goals.AsNoTracking().AnyAsync(g => g.Id == goalId, ct)) return false;
+        await using var tx = await HourGoalWrites.LockAsync(db, ct);
+        if (!await db.Goals.AsNoTracking().AnyAsync(g => g.Id == goalId && (!pinned || (!g.SetupPending && !g.Archived)), ct)) return false;
         var pin = await db.HourGoalPins.FirstOrDefaultAsync(p => p.GoalId == goalId, ct);
         if (pinned && pin == null)
         {
@@ -26,6 +61,7 @@ public static class HourGoalPins
             db.HourGoalPins.Remove(pin);
         }
         await db.SaveChangesAsync(ct);
+        if (tx != null) await tx.CommitAsync(ct);
         return true;
     }
 }
@@ -38,7 +74,10 @@ public static class GoalPreview
     /// </summary>
     public static async Task<GoalPreviewResult> ComputeAsync(AppDbContext db, GoalPreviewRequest input, DateOnly today, CancellationToken ct = default)
     {
-        var ids = (input.HabitIds ?? []).Where(id => id > 0).Distinct().ToList();
+        if (input.GoalId is int goalId && !await db.Goals.AsNoTracking().AnyAsync(g => g.Id == goalId, ct))
+            throw new ArgumentException("This target is no longer available.");
+        var ids = (input.HabitIds ?? []).Distinct().ToList();
+        if (ids.Any(id => id <= 0)) throw new ArgumentException("Choose habits from this dashboard.");
         var habits = ids.Count == 0
             ? []
             : await db.Habits.AsNoTracking().Where(h => ids.Contains(h.Id)).Select(h => new { h.Id, h.Name }).ToListAsync(ct);

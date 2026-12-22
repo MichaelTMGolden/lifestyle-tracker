@@ -3,7 +3,8 @@
 // /focus alone opens the running timer, or offers Work, a dice roll (random
 // habit and length) and every timed habit. A session can have a length: the
 // clock counts down, then chimes, vibrates and (in the background) notifies.
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { stopTaskTimer, subscribeTaskTimer, taskElapsedMs, taskTimerSnapshot } from '../contrast/taskTimer'
 import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Navigate, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
@@ -21,10 +22,11 @@ import { useSkillGoals, SKILL_GOALS_KEY } from './habits/useSkillGoals'
 import { useSeasons } from './habits/useSeasons'
 import { splitByFocus } from '../seasons'
 import { skillProgressApi } from '../skillProgressApi'
-import { useContrast } from '../contrast/ContrastShell'
+import { useContrast } from '../contrast/release'
 import { loadTarget, saveTarget, type Target } from './focus/alerts'
 import { countdown, isWork, PRESETS, rollMinutes, rollOne, WORK } from './focus/session'
 import './focus.css'
+import { Ico } from '../contrast/icons'
 
 const message = (e: unknown) => e instanceof Error ? e.message : String(e)
 
@@ -69,8 +71,31 @@ function Screen({ children }: { children: ReactNode }) {
 
 export default function FocusPage() {
   const contrast = useContrast()
+  const task = useSyncExternalStore(subscribeTaskTimer, taskTimerSnapshot, () => null)
+  const { pathname, search } = useLocation()
+  if (contrast && task && pathname === '/focus' && new URLSearchParams(search).get('task') === '1') return <TaskClock title={task.title} />
   if (contrast) return <Focus />
   return <Screen><Focus /></Screen>
+}
+
+function TaskClock({title}: {title: string}) {
+  const navigate = useNavigate()
+  const [elapsed, setElapsed] = useState(() => taskElapsedMs())
+  useEffect(() => {
+    const interval = setInterval(() => setElapsed(taskElapsedMs()), 1000)
+    return () => clearInterval(interval)
+  }, [])
+  const back = () => window.history.state?.idx > 0 ? navigate(-1) : navigate('/', {replace:true})
+  return <div data-page="focus">
+    <div className="heading"><h1>Focus</h1></div>
+    <div className="stack entry sep">
+      <div className="label">{title}</div>
+      <div className="big num" role="timer">{fmtElapsed(elapsed)}</div>
+      <span className="meta">Open timer</span>
+      <button className="primary" onClick={() => { stopTaskTimer(); back() }}><Ico name="stop" size={13}/>Stop timer</button>
+      <button className="outline" onClick={back}>Keep running and go back</button>
+    </div>
+  </div>
 }
 
 function FocusChatButton() {
@@ -88,6 +113,7 @@ function FocusControls({ onClose }: { onClose: () => void }) {
 }
 
 function Focus() {
+  const contrast = useContrast()
   const param = useParams().id
   const id = param ? Number(param) : null
   const { timers, isRunning, elapsedMs, start, stop } = useTimer()
@@ -142,6 +168,7 @@ function Focus() {
     return <Picker habits={habits.data} error={habits.error} onClose={close} />
   }
 
+  if (!habit && contrast) return <div role="status">{habits.isPending ? 'Loading…' : <>Habit unavailable. <Link className="link" to="/focus">Pick another</Link></>}</div>
   if (!habit) return <div className="fx" role="dialog" aria-modal="true" aria-label="Focus">
     <div className="fx__top"><span /><FocusControls onClose={close} /></div>
     <div className="fx__center">
@@ -165,6 +192,8 @@ const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce
 
 /** Pick what to focus on: Work, a roll of the dice, or any timed habit. */
 function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error: unknown; onClose: () => void }) {
+  const contrast = useContrast()
+  const { start } = useTimer()
   const navigate = useNavigate()
   const { openGoalChat } = useOutletContext<{ openGoalChat: (habitId: number) => void }>()
   const qc = useQueryClient()
@@ -201,7 +230,7 @@ function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error
   }
   // Work is a timed habit like any other, made on first use (5 days a week, so
   // weekends don't count as missed).
-  async function openWork() {
+  async function openWork(length?: number) {
     if (workState === 'saving') return
     try {
       setWorkState('saving')
@@ -214,10 +243,17 @@ function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error
       }
       // Refresh either way: a stale copy could toggle tracking back off next time.
       await qc.invalidateQueries({ queryKey: ['habits'] })
+      if (length !== undefined) {
+        saveTarget(w.id, length ? { minutes:length, rolled:false } : null)
+        await start(w.id, w.name)
+      }
       navigate(`/focus/${w.id}`, { replace: true })
     } catch (e) { setWorkState(message(e)) }
   }
 
+  if (contrast) return <FocusPicker habits={timed} pool={pool}
+    disabled={workState === 'saving' || !habits} onWork={n => void openWork(n)}
+    error={error ? message(error) : ['idle','saving'].includes(workState) ? '' : workState} />
   return <div className="fx" role="dialog" aria-modal="true" aria-labelledby="fx-pick">
     <div className="fx__top"><span /><FocusControls onClose={onClose} /></div>
     <div className="fx__pick">
@@ -258,11 +294,61 @@ function Picker({ habits, error, onClose }: { habits: Habit[] | undefined; error
   </div>
 }
 
+function FocusPicker({habits, pool, disabled, onWork, error, selected, onRun}: {
+  habits: Habit[]; pool: Habit[]; disabled: boolean; error: string
+  selected?: Habit; onWork?: (minutes: number) => void; onRun?: (target: Target | null) => void
+}) {
+  const navigate = useNavigate()
+  const rolledMinutes = useLocation().state?.rolledMinutes as number | undefined
+  const remembered = rolledMinutes ? { minutes: rolledMinutes, rolled: true } : selected ? loadTarget(selected.id) : null
+  const [length, setLength] = useState<number>(() => remembered?.minutes ?? 25)
+  const [custom, setCustom] = useState(() => remembered && !(PRESETS as readonly number[]).includes(remembered.minutes) ? String(remembered.minutes) : '')
+  const [rolled, setRolled] = useState(!!remembered?.rolled)
+  const minutes = custom !== '' ? Number(custom) : length
+  const valid = Number.isInteger(minutes) && minutes >= 0 && minutes <= MAX_MINUTES && (length !== -1 || minutes > 0)
+  const workHabit = habits.find(h => isWork(h.name))
+  const choose = (id: string) => navigate(id ? '/focus/' + id : '/focus', { replace: true })
+  return <div data-page="focus">
+    <div className="heading"><h1>Focus</h1></div>
+    <div className="stack sep">
+      <label>What are you working on?
+        <select value={selected?.id ?? ''} disabled={disabled} onChange={event => choose(event.target.value)}>
+          <option value={selected && workHabit ? workHabit.id : ''}>Work</option>
+          {habits.filter(h => !isWork(h.name)).map(h => <option key={h.id} value={h.id}>{h.name}</option>)}
+        </select>
+      </label>
+      <div><div className="label">Minutes</div>
+        <div className="wrap tight sep">{[0, ...PRESETS, -1].map(n => {
+          const chosen = n === -1 ? length === -1 || !!custom : length === n && !custom
+          return <button key={n} className={chosen ? 'subtle' : 'outline'} aria-pressed={chosen}
+            onClick={() => {setLength(n); setCustom(n === -1 ? '20' : ''); setRolled(false)}}>{n === 0 ? 'Open' : n === -1 ? 'Custom' : n}</button>
+        })}</div>
+      </div>
+      {(length === -1 || !!custom) && <label>Minutes<input type="number" min={1} max={MAX_MINUTES} value={custom} required onChange={e => {setCustom(e.target.value); setLength(-1); setRolled(false)}}/></label>}
+      <button className="primary" disabled={!valid || disabled} onClick={() => {
+        if (selected) onRun?.(minutes ? { minutes, rolled } : null)
+        else onWork?.(minutes)
+      }}><Ico name="play" size={13}/>Start {minutes > 0 ? minutes + ' min' : 'timer'}</button>
+      <button className="link" disabled={!pool.length || disabled} onClick={() => {
+        const h = rollOne(pool)
+        if (!h) return
+        const n = rollMinutes()
+        if (h.id === selected?.id) {setLength(n); setCustom((PRESETS as readonly number[]).includes(n) ? '' : String(n));setRolled(true)}
+        else navigate('/focus/' + h.id, {replace:true, state:{rolledMinutes:n}})
+      }}>Pick a random habit and duration</button>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  </div>
+}
+
 function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error, onClose, onStart, onStop }: {
   habit: Habit; running: boolean; ms: number; goal: Goal | undefined; goalLiveMs: number
   busy: boolean; note: string; error: string; onClose: () => void; onStart: (target?: number | null) => void; onStop: () => void
 }) {
   const { timers } = useTimer()
+  const contrast = useContrast()
+  const habits = useQuery({ queryKey: ['habits'], queryFn: api.habits, enabled: contrast })
+  const { current: season } = useSeasons()
   const { openGoalChat } = useOutletContext<{ openGoalChat: (habitId: number) => void }>()
   const planner = useSkillGoals()
   const active = planner.all.find(g => g.habitId === h.id && g.placement === 'focus' && !g.doneOn)
@@ -294,6 +380,37 @@ function FocusView({ habit: h, running, ms, goal, goalLiveMs, busy, note, error,
   // The chime and notification come from SessionWatcher (app-wide), so they
   // still fire with Focus closed.
   const done = running && !!cd?.over
+
+  if (contrast) {
+    const timed = (habits.data ?? []).filter(x => x.tracksTime)
+    const practice = timed.filter(x => !isWork(x.name))
+    const focused = splitByFocus(practice, season).focus
+    return <div data-page="focus-detail">
+      {running ? <>
+        <div className="heading"><h1>Focus</h1></div>
+        <div className="stack entry sep">
+          <div className="label">{h.name}</div>
+          <div className="big num" role="timer">{cd ? cd.text : fmtElapsed(ms)}</div>
+          <span className="meta">{target ? (done ? 'Over target · ' : 'Timer · ') + target.minutes + ' min' : 'Open timer'}</span>
+          {error && <p role="alert">{error}</p>}
+          <button className="primary" disabled={busy} onClick={onStop}><Ico name="stop" size={13}/>Stop &amp; log</button>
+          <button className="outline" onClick={onClose}>Keep running and go back</button>
+        </div>
+      </> : <FocusPicker selected={h} habits={timed} pool={focused.length ? focused : practice} disabled={busy} error={error}
+        onRun={next => { setTarget(next); onStart(startTarget) }} />}
+      {note && <p role="status">{note}</p>}
+      <Link to={'/habits/' + h.id} className="dest sep"><Ico name="habit"/><span className="grow">View {h.name}</span><Ico name="right"/></Link>
+      <div className="space rule row"><span>Today</span><b>{fmtHours(Math.floor(today))}</b></div>
+      <div className="space rule row"><span>All time</span><b>{fmtHours(Math.floor(h.totalMinutes + live))}</b></div>
+      <div className="space rule row"><span>Streak</span><b>{h.currentStreak} {h.cadence === 'weekly' ? 'weeks' : 'days'}</b></div>
+      {goal && <Link className="dest" to={'/goals/hours/' + goal.id}><span className="grow">{goal.name}</span>
+        {fmtHours(Math.floor(goalNow))} / {fmtHours(goal.targetMinutes)}<Ico name="right"/></Link>}
+      <FocusPractice habit={h} goal={workingGoal} active={active} goalId={goalId} running={running}
+        snapshotTitle={timer?.goalTitle} general={general} onGeneral={yes => setGeneralFor(yes ? active?.id ?? null : null)}
+        loaded={planner.loaded} loadError={planner.error} retry={() => void planner.refetch()} />
+      <button className="link" onClick={() => openGoalChat(h.id)}>Goal chat</button>
+    </div>
+  }
 
   return <div className={`fx${running ? ' fx--running' : ''}${done ? ' fx--done' : ''}`} role="dialog" aria-modal="true" aria-labelledby="fx-name" style={habitStyle(h)}>
     <div className="fx__top">

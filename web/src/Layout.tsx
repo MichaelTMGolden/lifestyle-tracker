@@ -12,8 +12,8 @@ import { MobileActionBar } from './components/MobileActionBar'
 import { AssistantLauncher, DashboardChat } from './components/DashboardChat'
 import { QuickLogSheet } from './components/QuickLog'
 import { RouteErrorBoundary } from './components/RouteErrorBoundary'
-import ContrastShell, { useContrast } from './contrast/ContrastShell'
-import { applyContrastAttribute } from './contrast/release'
+import ContrastShell from './contrast/ContrastShell'
+import { applyContrastAttribute, useContrast } from './contrast/release'
 import { Icon, ListRow, Sheet, ToastProvider } from './ui'
 import { useToast, type IconName } from './ui/hooks'
 import { pendingWrites, startHabitSync, subscribe } from './offline/habitSync'
@@ -52,6 +52,9 @@ export default function Layout() {
   const contrast = useContrast()
   useEffect(() => {
     const goalChanged = (event: StorageEvent) => {
+      if (event.key === 'pd:hour-goals-changed') {
+        void queryClient.invalidateQueries({ queryKey: ['goals'] })
+      }
       if (event.key === SKILL_GOALS_CHANGED) {
         void queryClient.invalidateQueries({ queryKey: SKILL_GOALS_KEY })
         void queryClient.invalidateQueries({ queryKey: ['focus-goals'] })
@@ -85,6 +88,22 @@ export default function Layout() {
 
   // The app icon's Quick log shortcut opens /?quick=1; closing the sheet tidies the address.
   const quickFromUrl = new URLSearchParams(location.search).get('quick') === '1'
+  const askFromUrl = new URLSearchParams(location.search).get('ask') === '1'
+  const openTool = (tool: 'ask' | 'quick') => {
+    const params = new URLSearchParams(location.search)
+    if (params.get(tool) === '1') return
+    params.delete('ask')
+    params.delete('quick')
+    params.set(tool, '1')
+    navigate({ search: params.toString(), hash: location.hash }, { state: { tool } })
+  }
+  const closeTool = () => {
+    if (location.state?.tool && window.history.state?.idx > 0) { navigate(-1); return }
+    const params = new URLSearchParams(location.search)
+    params.delete('ask')
+    params.delete('quick')
+    navigate({ search: params.toString(), hash: location.hash }, { replace: true })
+  }
   const closeQuick = useCallback(() => {
     setQuickOpen(false)
     const params = new URLSearchParams(location.search)
@@ -102,7 +121,10 @@ export default function Layout() {
     // Child effects run first, so a section already on screen is found here.
     const target = location.hash ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null
     if (target) target.scrollIntoView({ block: 'start' })
-    else window.scrollTo({ top: 0 })
+    else {
+      window.scrollTo({ top: 0 })
+      if (content) content.scrollTop = 0
+    }
   }, [location.pathname, location.hash, current?.label])
 
   // Focus the search box once the sheet has opened (desktop keyboard users).
@@ -122,7 +144,7 @@ export default function Layout() {
   }, [openMore, contrast])
 
   const sheets = <>
-      <DashboardChat open={chatOpen && !scope} onClose={() => setChatOpen(false)} onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />
+      {!contrast && <DashboardChat open={chatOpen && !scope} onClose={() => setChatOpen(false)} onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />}
       {scope?.kind === 'owe' && <DashboardChat key={scope.key} oweItemKey={scope.key} open={chatOpen} onClose={() => setChatOpen(false)}
         onOpenFeedback={ctx => { setChatOpen(false); openFeedback(ctx) }}
         onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />}
@@ -130,7 +152,7 @@ export default function Layout() {
         onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />}
       {feedback && <WorkFeedbackSheet context={feedback} onChange={() => setFeedbackRevision(version => version + 1)}
         onClose={() => setFeedback(current => current === feedback ? null : current)}/>}
-      <QuickLogSheet open={quickOpen || quickFromUrl} onClose={closeQuick} />
+      {!contrast && <QuickLogSheet open={quickOpen || quickFromUrl} onClose={closeQuick} />}
       <HabitSync />
       <UpdatePrompt />
   </>
@@ -138,8 +160,12 @@ export default function Layout() {
   if (contrast) return <TimerProvider>
     <SessionWatcher />
     <ToastProvider>
-      <ContrastShell onQuick={() => setQuickOpen(true)} onChat={openChat}>
-        <RouteErrorBoundary key={location.pathname}><Outlet context={{ feedbackRevision, openChat, openOweChat, openGoalChat, openFeedback }} /></RouteErrorBoundary>
+      <ContrastShell onQuick={() => openTool('quick')} onChat={() => openTool('ask')}>
+        <div hidden={quickFromUrl || askFromUrl}>
+          <RouteErrorBoundary key={location.pathname}><Outlet context={{ feedbackRevision, openChat: () => openTool('ask'), openOweChat, openGoalChat, openFeedback }} /></RouteErrorBoundary>
+        </div>
+        <DashboardChat inline open={askFromUrl && !quickFromUrl} onClose={closeTool} onFeedbackSaved={() => setFeedbackRevision(version => version + 1)} />
+        <QuickLogSheet inline open={quickFromUrl} onClose={closeTool} />
       </ContrastShell>
       {sheets}
     </ToastProvider>

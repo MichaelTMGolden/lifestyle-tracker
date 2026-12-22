@@ -6,6 +6,9 @@ import type { Challenge } from '../../api'
 import type { SkillGoal } from '../../skillGoals'
 import { chainColumns, chainOf, dayName, isAvoid, type BeadState } from '../../challengeChain'
 import { Button, Card, Tabs } from '../../ui'
+import { Meter } from '../progress/Progress'
+import { Ico } from '../../contrast/icons'
+import { addDays } from '../habits/insights'
 
 export type DayState = 'done' | 'clean' | 'slip' | 'none'
 export type SetDay = (date: string, state: DayState, label?: string | null) => Promise<void>
@@ -18,7 +21,8 @@ function join(prev: BeadState | undefined, cur: BeadState) {
   return 'var(--rite-border)'
 }
 
-export function ChainCard({ c, today, linkedGoals, onSet, onDelete }: {
+export function ChainCard({ c, today, linkedGoals, onSet, onDelete, compact = false }: {
+  compact?: boolean
   c: Challenge
   today: string
   linkedGoals?: SkillGoal[]
@@ -30,6 +34,7 @@ export function ChainCard({ c, today, linkedGoals, onSet, onDelete }: {
   const cols = chainColumns(c.target)
   const [selected, setSelected] = useState<string | null>(null)
   const [slipping, setSlipping] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [trigger, setTrigger] = useState('')
   const [busy, setBusy] = useState(false)
   const triggers = new Map(c.entries.filter(e => e.isSlip && e.label).map(e => [e.date, e.label!]))
@@ -48,7 +53,7 @@ export function ChainCard({ c, today, linkedGoals, onSet, onDelete }: {
     : `${chain.toGo} to go`
   const selBead = selected ? chain.beads.find(b => b.date === selected) : undefined
 
-  return <Card className="ch-card">
+  const full = <Card className="ch-card">
     <div className="ch-head">
       <h3>{c.name}</h3>
       <Button size="sm" variant="quiet" icon="close" className="ch-danger" aria-label={`Delete ${c.name}`} onClick={onDelete} />
@@ -93,6 +98,46 @@ export function ChainCard({ c, today, linkedGoals, onSet, onDelete }: {
       {linkedGoals.map(g => <li key={g.id}><Link to={`/goals/${g.id}`}>{g.title}</Link></li>)}
     </ul>}
   </Card>
+  if (!compact) return full
+  const value = avoid || c.strict ? c.currentStreak : c.daysDone
+  const lastWeek = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6))
+  const beadMap = new Map(chain.beads.map(b => [b.date,b.state]))
+  const entered = chain.today === 'clean'
+  const slip = chain.today === 'slip'
+  const todayLabel = slip ? 'Slip recorded' : entered ? avoid ? 'Clean today' : 'Done today' : 'Today'
+  function tapToday() {
+    if (avoid && !slip) { setSelected(today); setSlipping(true); return }
+    void run(today, entered || slip ? 'none' : 'done')
+  }
+  return <div className="section entry" id={`challenge-${c.id}`} data-zone={avoid ? 'brief' : 'habits'}>
+    <div className="label">{avoid ? 'Avoid it' : 'Do it'}</div>
+    <div className="heading">
+      <h2><button className="pd-heading-btn" aria-expanded={expanded}
+        onClick={() => { setExpanded(!expanded); setSelected(null); setSlipping(false) }}>{c.name}</button></h2>
+      <b className="pd-counter">{value} / {c.target}</b>
+    </div>
+    <Meter label={c.name} value={value} max={c.target} />
+    <div className="days">
+      {lastWeek.map(date => {
+        const state = beadMap.get(date)
+        const what = !state ? 'before start' : state === 'clean' ? avoid ? 'clean' : 'done' : state === 'slip' ? 'slipped' : state === 'miss' ? 'missed' : 'not logged'
+        return <span key={date}><button type="button" disabled={!state || busy} onClick={() => pick(date)}
+          aria-pressed={selected === date} aria-label={longDate(date) + ' · ' + what}>
+          {new Date(date + 'T12:00:00').toLocaleDateString('en-IE', { weekday: 'narrow' })}
+          <i className={state === 'clean' ? 'yes' : undefined}>{state === 'clean' ? <Ico name="check" size={14} /> : state === 'slip' ? '×' : '·'}</i>
+        </button></span>
+      })}
+    </div>
+    <div className="space">
+      <div className="meta">{todayLabel}</div>
+      <button type="button" className="link" disabled={busy} onClick={tapToday}>{avoid ? slip ? 'Undo slip' : 'I slipped' : entered ? 'Undo' : 'Mark done'}</button>
+    </div>
+    {expanded ? <div className="pd-extra pd-expanded">{full}</div> : selBead &&
+      <div className="pd-extra"><DayPanel date={selBead.date} state={selBead.state} today={today} avoid={avoid} busy={busy}
+        trigger={trigger} slipping={slipping || selBead.state === 'slip'}
+        onTrigger={setTrigger} onSlipMode={() => setSlipping(true)}
+        onSet={(state, label) => void run(selBead.date, state, label)} onClose={() => { setSelected(null); setSlipping(false) }} /></div>}
+  </div>
 }
 
 function TodayActions({ avoid, state, busy, trigger, onSlip, onSet }: {

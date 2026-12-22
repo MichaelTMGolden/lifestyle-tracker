@@ -11,7 +11,7 @@ const returnMessages: Record<string, string> = {
   'wrong-account': 'Choose the Google account or Slack workspace configured for this connection.',
 }
 
-export function WorkConnectionsCard() {
+export function WorkConnectionsCard({ only }: { only?: 'personal-gmail' | 'work-brief' } = {}) {
   const setup = useWorkSetup(), qc = useQueryClient()
   const { openChat } = useOutletContext<{ openChat: () => void }>()
   const personal = setup.data?.connections['personal-gmail']
@@ -44,7 +44,7 @@ export function WorkConnectionsCard() {
     finally { setBusy(null) }
   }
   return <>
-  <section id="personal-gmail" aria-labelledby="personal-gmail-title">
+  {only !== 'work-brief' && <section id="personal-gmail" aria-labelledby="personal-gmail-title">
     <Card title={<span id="personal-gmail-title">Personal Gmail</span>} as="div"
       aside={personal?.connected && <Pill tone="good">Connected</Pill>}>
       <p className="cn-muted">Use your personal Google account to check important unread mail and review subscriptions in chat. Google asks for permission to manage mail so you can archive selected messages after a preview.</p>
@@ -65,8 +65,8 @@ export function WorkConnectionsCard() {
         </div>}
       {error?.source === 'personal-gmail' && <p className="cn-error" role="alert">{error.message}</p>}
     </Card>
-  </section>
-  <section id="work-brief" aria-labelledby="wb-connect-title">
+  </section>}
+  {only !== 'personal-gmail' && <section id="work-brief" aria-labelledby="wb-connect-title">
     <Card title={<span id="wb-connect-title">Work brief</span>} as="div">
       <p className="cn-muted">The daily brief checks connected work sources at 8 am Dublin time every day and when you refresh. OpenAI receives selected work message excerpts, work meeting details, work-item titles and statuses, and relevant saved feedback. The dashboard builds the personal section directly from your records.</p>
       {returned && returnResult && Object.hasOwn(returnMessages,returnResult) && <p className="cn-p" role="status">{workSourceNames[returned]} · {returnMessages[returnResult]}</p>}
@@ -105,6 +105,6 @@ export function WorkConnectionsCard() {
         <a href="/work-brief/terms.html">Terms</a>
       </nav>
     </Card>
-  </section>
+  </section>}
   </>
 }

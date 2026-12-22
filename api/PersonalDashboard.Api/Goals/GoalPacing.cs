@@ -37,6 +37,8 @@ public static class GoalPacingService
     /// </summary>
     public static async Task<List<GoalPacing>> ComputeAsync(AppDbContext db, DateOnly today)
     {
+        // Reads can stamp or clear CompletedOn. Serialize with edits and retirement.
+        await using var tx = await HourGoalWrites.LockAsync(db);
         var since28 = today.AddDays(-28);
         // Seven local dates including today.
         var weekAgo = today.AddDays(-6);
@@ -97,9 +99,9 @@ public static class GoalPacingService
             var daysActive = Math.Max(1, today.DayNumber - rateStart.DayNumber);
             var lifetimeDailyRate = accumulated / (double)daysActive;
 
+            var daysToGo = dailyRate > 0 ? Math.Ceiling(remaining / dailyRate) : double.PositiveInfinity;
             DateOnly? projectedDate = remaining == 0 ? today
-                : dailyRate > 0 ? today.AddDays((int)Math.Ceiling(remaining / dailyRate))
-                : null;
+                : daysToGo <= DateOnly.MaxValue.DayNumber - today.DayNumber ? today.AddDays((int)daysToGo) : null;
 
             double? requiredDaily = null, paceDelta = null, expectedFraction = null;
             string? paceStatus = null;
@@ -145,6 +147,7 @@ public static class GoalPacingService
                 state, g.CompletedOn, g.Archived, g.CountAllTime, sources, g.SetupPending, pinnedIds.Contains(g.Id)));
         }
         if (newlyCompleted) await db.SaveChangesAsync();
+        if (tx != null) await tx.CommitAsync();
         return result;
     }
 }

@@ -7,6 +7,9 @@ import { habitStyle } from '../../habitColor'
 import { Button, Sheet, Tabs } from '../../ui'
 import { todayKey } from './stats'
 import { seasonEnd } from '../../seasons'
+import { PageTitle } from '../progress/Progress'
+import { Ico } from '../../contrast/icons'
+import { habitIcon } from '../../contrast/present'
 
 const fmt = (k: string) => new Date(`${k}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: k.slice(0, 4) === todayKey().slice(0, 4) ? undefined : 'numeric' })
 const monthsFromToday = (n: number) => seasonEnd(todayKey(), n)
@@ -36,7 +39,7 @@ export function SeasonSheet({ open, habits, current, onClose }: { open: boolean;
   </Sheet>
 }
 
-function SeasonForm({ habits, current, onDone }: { habits: Habit[]; current: SeasonRow | null; onDone: () => void }) {
+export function SeasonForm({ habits, current, onDone, compact = false }: { habits: Habit[]; current: SeasonRow | null; onDone: () => void; compact?: boolean }) {
   const qc = useQueryClient()
   const [name, setName] = useState(current?.name ?? '')
   const [picked, setPicked] = useState<number[]>(() => current ? current.habitIds.filter(id => habits.some(h => h.id === id)) : [])
@@ -53,7 +56,8 @@ function SeasonForm({ habits, current, onDone }: { habits: Habit[]; current: Sea
   }
   async function save(e: FormEvent) {
     e.preventDefault()
-    if (picked.length === 0 || state === 'saving') return
+    if (state === 'saving') return
+    if (picked.length === 0) { setState('Choose at least one habit.'); return }
     setState('saving')
     try { await api.setSeason({ name: name.trim() || null, habitIds: picked, endsOn }); await done() }
     catch (err) { setState(err instanceof Error ? err.message : String(err)) }
@@ -64,6 +68,38 @@ function SeasonForm({ habits, current, onDone }: { habits: Habit[]; current: Sea
     try { await api.endSeason(); await done() }
     catch (err) { setState(err instanceof Error ? err.message : String(err)) }
   }
+
+  if (compact) return <div className="pd-progress" data-page="season">
+    <PageTitle title={current ? 'Change season' : 'New season'} />
+    <form className="editor sep pd-season" onSubmit={save}>
+      <fieldset>
+        <legend>Which habits are in focus?</legend>
+        {habits.map(h => <label key={h.id} className="sourceCheck">
+          <input type="checkbox" checked={picked.includes(h.id)} onChange={() => toggle(h.id)} />
+          <Ico name={habitIcon(h.name,h.tracksTime)} />{h.name}<small>{h.tracksTime ? 'Minutes' : 'Check off'}</small>
+        </label>)}
+        <p className="deskHelp">{habits.length ? 'You can still log all your other habits.' : 'Add a habit before starting a season.'}</p>
+      </fieldset>
+      <div className="entry stack">
+        <div className="label"><Ico name="cal" size={15} />Starts today · {new Date().toLocaleDateString('en-IE', { day: 'numeric', month: 'long' })}</div>
+        <label>Name (optional)<input maxLength={80} value={name} onChange={e => setName(e.target.value)} placeholder="Winter practice" /></label>
+        <label>How long?<select value={length} onChange={e => setLength(e.target.value as Length)}>
+          {lengths.map(l => <option key={l.value} value={l.value}>{l.label.replace(' mo', l.value === '1' ? ' month' : ' months')}</option>)}
+        </select></label>
+        {length === 'date' && <label>Last day<input type="date" min={todayKey()} required value={date} onChange={e => setDate(e.target.value)} /></label>}
+        <div className="deskHelp" aria-live="polite">
+          {current && !startsToday && 'Saving starts a new season today and keeps the previous season in your history. '}
+          {endsOn && `Ends after ${fmt(endsOn)}.`}
+        </div>
+        {!['idle', 'saving'].includes(state) && <p role="alert">{state}</p>}
+        <div className="wrap">
+          <button type="submit" className="primary" disabled={state === 'saving'}>{state === 'saving' ? 'Saving…' : 'Save season'}</button>
+          <button type="button" className="quiet" onClick={onDone} disabled={state === 'saving'}>Cancel</button>
+        </div>
+        {current && <button type="button" className="link" disabled={state === 'saving'} onClick={() => void end()}>End season</button>}
+      </div>
+    </form>
+  </div>
 
   return <form className="hb-sheet" onSubmit={save}>
     <fieldset className="hb-field hb-fieldset">

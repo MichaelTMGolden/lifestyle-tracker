@@ -1,8 +1,28 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ageDays, ago, daily, trend, validReading } from '../src/pages/health/data.ts'
+import { ageDays, ago, daily, trend, trendIntervals, validReading } from '../src/pages/health/data.ts'
+import { addDays } from '../src/pages/habits/insights.ts'
 
 const p = (recordedAt, value, extra = {}) => ({ recordedAt, value, unit: null, ...extra })
+
+test('compact trend covers each date in the selected window exactly once', () => {
+  const today = '2026-04-04'
+  const points = Array.from({ length: 92 }, (_, i) => ({ date: addDays(today, 1 - i), value: i }))
+  for (const days of [14, 30, 90]) {
+    const parts = trendIntervals(points, days, today)
+    assert.equal(parts.length, 7)
+    assert.equal(parts[0].start, days - 1)
+    assert.equal(parts.at(-1).end, 0)
+    assert.equal(parts.reduce((n, r) => n + r.count, 0), days)
+    assert.equal(parts.reduce((n, r) => n + r.value * r.count, 0), days * (days + 1) / 2)
+  }
+})
+
+test('compact health bars keep a recorded zero separate from missing dates', () => {
+  const data = trendIntervals([{ date: '2026-12-01', value: 0 }], 30, '2026-12-01')
+  assert.equal(data.at(-1).value, 0)
+  assert.equal(data[0].value, null)
+})
 
 test('one value per day: real readings beat derived or sample ones, then latest wins', () => {
   const pts = [

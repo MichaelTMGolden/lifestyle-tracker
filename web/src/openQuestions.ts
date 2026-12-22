@@ -39,6 +39,8 @@ export {
 }
 
 export type OpenQuestionItem = {
+  promotedTodoId?: number | null
+  updatedAt?: string
   id: number
   questionKey: string
   provider: QuestionProvider
@@ -151,9 +153,9 @@ export const openQuestionsApi = {
   promoteToday: (id: number, body: { requestId: string; expectedUpdatedAt?: string | null }) =>
     send<{ outcome: string; questionId: number; todoId: number | null; plannedFor: string | null; questionStatus: string | null }>(
       'POST', `/api/open-questions/${id}/promote-today`, body, noStore),
-  undoPromote: (id: number) =>
+  undoPromote: (id: number, expectedTodoId?: number | null) =>
     send<{ outcome: string; questionId: number; todoId: number | null; plannedFor: string | null; questionStatus: string | null }>(
-      'POST', `/api/open-questions/${id}/promote-today/undo`, undefined, noStore),
+      'POST', `/api/open-questions/${id}/promote-today/undo${expectedTodoId != null ? '?expectedTodoId=' + expectedTodoId : ''}`, undefined, noStore),
   flag: (id: number, body: { kind: FlagFeedbackKind; resolutionChannel?: string | null; customRule?: string | null }) =>
     send<OpenQuestionItem>('POST', `/api/open-questions/${id}/flag`, body, noStore),
   deleteFeedback: (id: number) =>

@@ -30,4 +30,9 @@ public class OpenQuestionPromotion
     public string? CreatedNotes { get; set; }
     public int CreatedPriority { get; set; } = 2;
     public string CreatedScope { get; set; } = "personal";
+    // Missing on receipts written before the undo snapshot was introduced.
+    public int? CreatedSortOrder { get; set; }
+    public DateTimeOffset? PreviousOwnerAckAt { get; set; }
+    public string? PreviousOwnerAckNote { get; set; }
+    public DateOnly? PreviousSnoozedUntil { get; set; }
 }

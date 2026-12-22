@@ -6,13 +6,15 @@ import { dateKey } from '../dailyPlanning'
 import { habitStyle } from '../habitColor'
 import { addMinutes, pendingWrites, QUEUED, setDone, subscribe } from '../offline/habitSync'
 import { describe, parseQuickLog, resolveChoice, type Intent } from '../quickLog'
-import { confirmLabel, dayLimit, groupTaps, increments, saveDraft, type Tap } from '../quickLogDraft'
+import { confirmLabel, dayLimit, groupTaps, increments, quickMinutes, saveDraft, type Tap } from '../quickLogDraft'
 import { useTimer } from '../timer/useTimer'
 import { useSkillGoals } from '../pages/habits/useSkillGoals'
 import { applyHabitRow } from '../todayData'
 import { Button, Icon, Sheet } from '../ui'
 import { useToast } from '../ui/hooks'
 import './QuickLog.css'
+import { Ico } from '../contrast/icons'
+import { habitIcon } from '../contrast/present'
 
 const OFFLINE = 'saved on this device · syncs when you are back online'
 const HABITS_KEY = 'pd:quick-log-habits'
@@ -26,12 +28,12 @@ function saveHabits(day: string, habits: Habit[]) {
   try { localStorage.setItem(HABITS_KEY, JSON.stringify({ day, habits })) } catch { /* optional */ }
 }
 
-export function QuickLogSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function QuickLogSheet({ open, onClose, inline }: { open: boolean; onClose: () => void; inline?: boolean }) {
   // Closing (including Escape and the backdrop) discards the in-memory draft.
-  return open ? <QuickLog onClose={onClose} /> : null
+  return open ? <QuickLog onClose={onClose} inline={inline} /> : null
 }
 
-function QuickLog({ onClose }: { onClose: () => void }) {
+function QuickLog({ onClose, inline }: { onClose: () => void; inline?: boolean }) {
   const toast = useToast()
   const { timers, start, notifyChange } = useTimer()
   const skillGoals = useSkillGoals().all
@@ -173,6 +175,46 @@ function QuickLog({ onClose }: { onClose: () => void }) {
   const asTodo = intent && intent.kind !== 'todo' && text.trim() ? { kind: 'todo' as const, title: text.trim() } : null
   const timerShortcuts = quickHabits.filter(h => h.tracksTime && !running(h.id))
   const timedConflict = [...changes.values()].some(change => 'minutes' in change && running(change.id))
+
+  if (inline && mode === 'presets') return <div data-page="quick" className="pageWidth">
+    <div className="heading"><h1>Quick log</h1></div>
+    <div className="stack sep">
+      {!editing && <div className="pair">
+        <button className="outline" disabled={busy} onClick={() => switchMode('custom')}><Ico name="pen" />Custom entry</button>
+        <button className="primary" disabled={busy} onClick={() => switchMode('todo')}><Ico name="plus" />To-do</button>
+      </div>}
+      {editing && <div className="wrap">
+        <button className="primary grow" disabled={busy || timedConflict} onClick={() => void confirm()}>{busy ? 'Saving…' : confirmLabel(changes)}</button>
+        <button className="link" disabled={busy} onClick={() => { setError(null); setTaps(taps.slice(0, -1)) }}>Undo</button>
+        <button className="quiet" disabled={busy} onClick={() => { setError(null); setTaps([]) }}>Clear</button>
+      </div>}
+      {(error || timedConflict) && <p role="alert">{timedConflict ? 'A selected habit has a running timer. Undo its entry or clear the draft.' : error}</p>}
+      {!quickHabits.length && <p className="meta">{loading ? 'Loading habits…' : loadFailed ? 'Habits unavailable.' : 'Choose quick actions in Habits.'}</p>}
+      <div>{quickHabits.map(h => {
+        const change = changes.get(h.id)
+        const extra = change && 'minutes' in change ? change.minutes : 0
+        const queued = queue.findLast(w => w.habitId === h.id && w.date === day)
+        const done = change && 'done' in change ? change.done : queued?.kind === 'done' ? queued.done : h.doneToday
+        const active = running(h.id)
+        return <div key={h.id} className="rule quickHabit">
+          <div className="space"><Link className="left" to={'/habits/' + h.id}><Ico name={habitIcon(h.name,h.tracksTime)} />{h.name}</Link>
+            {queued && <small>Sync pending</small>}
+            {extra > 0 && <span className="accent">+{extra} min</span>}
+            {h.tracksTime ? (active ? <Link className="link" to={'/focus/' + h.id}>In focus</Link> :
+              <button className="link" disabled={busy || editing} onClick={() => void run({ kind: 'timer', habit: h })}><Ico name="play" size={12}/>Timer</button>)
+            : <button className="tick" role="checkbox" aria-label={h.name} aria-checked={done} disabled={busy}
+                onClick={() => addTap({id:h.id, done: !done})}><span>{done && <Ico name="check" size={15}/>}</span></button>}
+          </div>
+          {h.tracksTime && <div className="wrap tight">
+            {quickMinutes.map(minutes => <button key={minutes} className="subtle"
+              disabled={busy || active || h.minutesToday + extra + minutes > dayLimit}
+              onClick={() => addTap({ id:h.id, minutes })}>+{minutes}</button>)}
+            <button disabled={busy || active || editing} onClick={() => switchMode('custom', h.name + ' ')} className="link">Other</button>
+          </div>}
+        </div>
+      })}</div>
+    </div>
+  </div>
 
   if (mode === 'presets') return <Sheet open onClose={close} busy={busy} className="ql-sheet" labelledBy="quick-log-title"
     title="Quick log" headerAction={editing && <Button variant="quiet" className="ql-clear" disabled={busy}

@@ -1,0 +1,34 @@
+#contrast-shell .plan-row { position: relative; overflow: clip; overflow-clip-margin: 4px }
+#contrast-shell .plan-row .swipe-label { position: absolute; top: 50%; transform: translateY(-50%) }
+#contrast-shell .plan-row .task > button { touch-action: pan-y }
+#contrast-shell .plan-row .task > .link { max-width: 39% }
+#contrast-shell .paneGrid .task { padding: 0; border-bottom: 0; font-size: 14px }
+#contrast-shell .plan-row .task > .drag-handle { margin-right: 7px }
+#contrast-shell .week .drop-target { outline: 2px solid var(--lav) }
+#contrast-shell .plan-width { max-width: calc(620px - 2 * clamp(14px, 2.4cqw, 30px)) }
+#contrast-shell .plan-width textarea { resize: none; min-height: 39px }
+#contrast-shell .plan-width form textarea { font-size: 14px; line-height: 1.32 }
+#contrast-shell .week.plan-days { grid-template-columns: repeat(7,minmax(0,1fr)) }
+#contrast-shell .plan-days button { min-height: 53px }
+#contrast-shell .plan-width .pair { grid-template-columns: repeat(2, minmax(0,1fr)) }
+#contrast-shell .paneGrid .heading.section:first-child { margin-top: 0 }
+#contrast-shell [data-zone] .plan-row .task > .text { font-size: 14px }
+#contrast-shell .plan-width .heading { margin-top: 0 }
+#contrast-shell .paneGrid .follow > .text { padding-block: 6px }
+#contrast-shell .paneGrid .follow .ico { vertical-align: middle }
+#contrast-shell .paneGrid .dest > span { min-width: 0 }
+#contrast-shell button.plan-label,
+#contrast-shell button.brief-time { min-height: 0 !important; height: auto; font: inherit; letter-spacing: inherit; color: inherit; text-align: left; justify-content: flex-start }
+#contrast-shell button.plan-label:hover, #contrast-shell button.brief-time:hover { text-decoration: underline }
+#contrast-shell .plan-width p.message-quote { font-family: -apple-system-body, ui-sans-serif, -apple-system, system-ui, 'Segoe UI', Helvetica, 'Apple Color Emoji', Arial, sans-serif, 'Segoe UI Emoji', 'Segoe UI Symbol' }
+#contrast-shell .plan-width p.message-quote { color: inherit }
+#contrast-shell .routine-days .entry .space > button.left { font: inherit }
+#contrast-shell .plan-width input[hidden], #contrast-shell input[type=file][hidden] { display:none !important }
+#contrast-shell main button.calendar.left { justify-content: flex-start; text-align: left; gap: 8px; font-size: 12px; font-weight: 450; line-height: 1.4; color: var(--quiet); min-height: 34px !important }
+@container (max-width: 650px) {
+  #contrast-shell .plan-width .pair { grid-template-columns: minmax(0, 1fr) }
+  #contrast-shell .plan-width form :is(input:not([type=checkbox]), textarea, select) { font-size: 16px; min-height: 44px }
+  #contrast-shell .paneGrid.cols { grid-template-columns: minmax(0,1fr); gap: 12px }
+  #contrast-shell .paneGrid.cols [data-zone] > .heading h2 { font-size: 21px }
+  #contrast-shell .plan-days button { min-height: 54px }
+}
