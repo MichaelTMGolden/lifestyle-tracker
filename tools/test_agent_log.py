@@ -1,8 +1,9 @@
 """Run with: python -m unittest discover -s tools -p test_agent_log.py"""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, redirect_stdout
+from contextlib import closing, contextmanager, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import gzip
 import io
 import json
 import os
@@ -45,17 +46,35 @@ def receiver():
             self.end_headers()
 
         def do_GET(self):
+            if self.headers.get("Accept") == "text/event-stream":
+                self.send_response(200)
+                self.send_header("Content-Type","text/event-stream")
+                self.end_headers()
+                self.wfile.write(b"data: ready\n\n: keepalive\n\ndata: changed\n\n")
+                return
             self.server.fetched.append(self.path)
+            self.server.headers_seen.append((self.headers.get("If-None-Match"), self.headers.get("Accept-Encoding")))
+            if self.server.tag and self.headers.get("If-None-Match") == self.server.tag:
+                self.send_response(304)
+                self.send_header("ETag", self.server.tag)
+                self.end_headers()
+                return
             self.send_response(200)
             self.send_header("Content-Type","application/json")
+            data = json.dumps(feed(list(self.server.events.values()))).encode()
+            if self.server.tag:
+                self.send_header("ETag", self.server.tag)
+                self.send_header("Content-Encoding","gzip")
+                data = self.server.override or gzip.compress(data)
             self.end_headers()
-            self.wfile.write(json.dumps(feed(list(self.server.events.values()))).encode())
+            self.wfile.write(data)
 
         def log_message(self, *args):
             pass
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server.code = 204
+        server.headers_seen, server.tag, server.override = [], None, None
         server.received, server.fetched, server.events = [], [], {}
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -87,6 +106,111 @@ class WriterTests(unittest.TestCase):
 
     def sync(self):
         return log.sync(self.db, self.config)
+
+    def test_compressed_handoff_and_bodyless_304_preserve_the_log_across_processes(self):
+        self.server.tag = 'W/"one"'
+        log.start(self.db, self.task, "First task", "Agent A")
+        self.assertIsNone(self.sync())
+        note, = self.folder.glob("*.md")
+        previous = note.read_bytes()
+        self.db.execute("UPDATE feed SET problem='offline', read_at='2025-01-01T00:00:00Z'")
+        with closing(log.open_db(self.state)) as peer:
+            with patch.object(log, "save_feed", side_effect=AssertionError("unexpected body")):
+                self.assertIsNone(log.sync(peer, self.config))
+            self.assertEqual(previous, note.read_bytes())
+            self.assertIsNone(peer.execute("SELECT problem FROM feed").fetchone()[0])
+            self.assertEqual(self.server.headers_seen, [(None, "gzip"), ('W/"one"', "gzip")])
+            log.transition(peer, self.task, "update", "Ready now", "Agent B")
+            self.server.tag = 'W/"two"'
+            self.assertIsNone(log.sync(peer, self.config))
+        self.assertIn("Ready now", note.read_text(encoding="utf-8"))
+        self.assertEqual(self.db.execute("SELECT etag FROM feed_validator").fetchone()[0], 'W/"two"')
+        self.db.execute("UPDATE feed_validator SET day='1999-12-31'")
+        self.assertIsNone(self.sync())
+        self.assertEqual(self.server.headers_seen[-1], (None, "gzip"))
+
+    def test_corrupt_or_oversized_gzip_and_bad_snapshots_cannot_advance_validator(self):
+        self.server.tag = '"good"'
+        self.assertIsNone(self.sync())
+        self.server.tag = '"bad"'
+        for data in (b"not gzip", gzip.compress(b"{}")[:-3], gzip.compress(b"x" * (log.MAX_FEED + 1)),
+                     gzip.compress(b'{"events":[],"tasks":[{}],"day":"x"}'), gzip.compress(b'null')):
+            self.server.override = data
+            self.assertIsNotNone(self.sync())
+            self.assertEqual(self.db.execute("SELECT etag FROM feed_validator").fetchone()[0], '"good"')
+
+    def test_watch_receives_a_remote_change_without_waiting_for_the_timer(self):
+        self.assertEqual(list(log.notifications(self.config)), [True, False, True])
+        class StopWatch(Exception):
+            pass
+
+        def changes(config):
+            self.server.tag = '"initial"'
+            yield True
+            yield False
+            self.assertEqual(len(self.server.fetched), 1)
+            event = dict(eventId=str(uuid4()), taskId=self.task, title="Remote task", agent="Dashboard",
+                         status="started", ticket=None, note="See this now", occurredAt=log.timestamp())
+            self.server.events[event["eventId"]] = event
+            self.server.tag = '"changed"'
+            yield True
+            note, = self.folder.glob("*.md")
+            self.assertIn("See this now", note.read_text(encoding="utf-8"))
+            self.assertEqual(self.server.headers_seen[-1], ('"initial"', "gzip"))
+            raise StopWatch
+        with patch.object(log, "notifications", changes), self.assertRaises(StopWatch):
+            log.watch(self.db, self.config)
+
+    def test_watch_heartbeats_do_not_poll_the_feed_until_ten_minutes(self):
+        def heartbeats(config):
+            yield True
+            clock.return_value += 599
+            yield False
+            self.assertEqual(len(self.server.fetched), 1)
+            clock.return_value += 1
+            yield False
+            self.assertEqual(len(self.server.fetched), 2)
+            raise KeyboardInterrupt
+        with patch.object(log.time, "monotonic", return_value=0) as clock, \
+                patch.object(log, "notifications", heartbeats), self.assertRaises(KeyboardInterrupt):
+            log.watch(self.db, self.config)
+
+    def test_watch_rechecks_on_reconnect_and_backs_off_on_legacy_servers(self):
+        def disconnected(config):
+            yield True
+            raise ConnectionResetError
+        def reconnected(config):
+            yield True
+            raise log.NotificationsUnsupported
+        def wait(seconds):
+            if seconds == 600:
+                raise KeyboardInterrupt
+        with patch.object(log, "notifications", side_effect=[disconnected(self.config), reconnected(self.config)]), \
+                patch.object(log.time, "sleep", side_effect=wait) as sleep, self.assertRaises(KeyboardInterrupt):
+            log.watch(self.db, self.config)
+        self.assertEqual(len(self.server.fetched), 2)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 600])
+
+    def test_racing_writer_renders_before_lock_and_delivers_after_peer_releases(self):
+        waiting = threading.Event()
+        real_lock = log.sync_lock
+        def observe_lock(folder):
+            waiting.set()
+            return real_lock(folder)
+        def write():
+            with closing(log.open_db(self.state)) as other:
+                log.start(other, self.task, "See live handoff", "Second agent")
+                return log.sync(other, self.config)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with real_lock(self.state) as acquired, patch.object(log, "sync_lock", observe_lock):
+                self.assertTrue(acquired)
+                result = pool.submit(write)
+                self.assertTrue(waiting.wait(5))
+                note, = self.folder.glob("*.md")
+                self.assertIn("See live handoff", note.read_text(encoding="utf-8"))
+                self.assertFalse(self.server.received)
+            self.assertIsNone(result.result(timeout=5))
+        self.assertEqual(len(self.server.received), 1)
 
     def test_offline_start_update_finish_preserve_human_text_and_retry_stable_events(self):
         self.server.code = 503
@@ -258,7 +382,7 @@ class WriterTests(unittest.TestCase):
         log.start(self.db,self.task,"Conflicting task","Codex")
         second = str(uuid4())
         log.start(self.db,second,"Separate task","Codex")
-        with patch.object(log,"api",side_effect=[log.NetworkFailure("HTTP 409"),None,feed([])]):
+        with patch.object(log,"api",side_effect=[log.NetworkFailure("HTTP 409"),None,(feed([]), None)]):
             self.assertIn("HTTP 409",self.sync())
         unsent=self.db.execute("SELECT task_id FROM pending WHERE sent=0").fetchall()
         self.assertEqual([r[0] for r in unsent],[self.task])

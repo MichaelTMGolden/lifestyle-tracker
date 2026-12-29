@@ -3,7 +3,10 @@ import argparse
 import calendar
 import contextlib
 import ctypes
+import gzip
 import hashlib
+import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -12,7 +15,9 @@ import secrets
 import sqlite3
 import sys
 import tempfile
+import time
 import unicodedata
+import zlib
 from datetime import datetime, timedelta, timezone
 from urllib import error, parse, request
 from uuid import UUID, uuid4
@@ -114,6 +119,9 @@ def open_db(folder):
         );
         CREATE TABLE IF NOT EXISTS feed (
             id INTEGER PRIMARY KEY CHECK(id=1), read_at TEXT NOT NULL, truncated INTEGER NOT NULL, problem TEXT
+        );
+        CREATE TABLE IF NOT EXISTS feed_validator (
+            id INTEGER PRIMARY KEY CHECK(id=1), day TEXT NOT NULL, etag TEXT NOT NULL
         );
     """)
     if db.execute("PRAGMA user_version").fetchone()[0] == 0:
@@ -315,29 +323,57 @@ class NetworkFailure(Exception):
     pass
 
 
-def api(origin, token, payload=None):
+class NotificationsUnsupported(NetworkFailure):
+    pass
+
+
+MAX_FEED = 2_000_000
+
+
+def api(origin, token, payload=None, etag=None):
     url = origin + "/api/ingest/agent-log" + ("/today" if payload is None else "")
     req = request.Request(url, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
     if payload is not None:
         req.add_header("Content-Type", "application/json")
         req.data = json.dumps(payload).encode()
+    else:
+        req.add_header("Accept-Encoding", "gzip")
+        if etag:
+            req.add_header("If-None-Match", etag)
     try:
         with request.build_opener(NoRedirect()).open(req, timeout=8) as response:
             if payload is not None and response.status == 204:
                 return None
             if payload is None and response.status == 200:
-                data = response.read(2_000_001)
-                if len(data) <= 2_000_000:
-                    return json.loads(data)
+                data = response.read(MAX_FEED + 1)
+                if len(data) > MAX_FEED:
+                    raise NetworkFailure("oversized dashboard response")
+                encoding = response.headers.get("Content-Encoding", "identity").lower()
+                if encoding == "gzip":
+                    with gzip.GzipFile(fileobj=io.BytesIO(data)) as decoded:
+                        data = decoded.read(MAX_FEED + 1)
+                elif encoding != "identity":
+                    raise NetworkFailure("unexpected dashboard encoding")
+                if len(data) > MAX_FEED:
+                    raise NetworkFailure("oversized dashboard response")
+                snapshot = json.loads(data)
+                if not isinstance(snapshot, dict):
+                    raise NetworkFailure("invalid dashboard response")
+                tag = response.headers.get("ETag", "")
+                return snapshot, tag if re.fullmatch(r'(?:W/)?"[!#-~]{1,128}"', tag) else None
             raise NetworkFailure(f"unexpected HTTP {response.status} or response size")
     except error.HTTPError as ex:
         ex.close()
+        if ex.code == 304 and payload is None and etag:
+            return None, etag
         raise NetworkFailure(f"HTTP {ex.code}") from None
-    except (OSError, error.URLError):
+    except (gzip.BadGzipFile, EOFError, zlib.error):
+        raise NetworkFailure("invalid compressed dashboard response") from None
+    except (OSError, http.client.HTTPException):
         raise NetworkFailure("network unavailable") from None
 
 
-def save_feed(db, response):
+def save_feed(db, response, etag=None):
     tasks = response["tasks"]
     events = response["events"]
     if not isinstance(tasks, list) or not isinstance(events, list) or len(tasks) > 250 or len(events) > 500:
@@ -389,6 +425,10 @@ def save_feed(db, response):
                     db.execute("DELETE FROM pending WHERE task_id=?", (row["id"],))
                     db.execute("DELETE FROM tasks WHERE id=?", (row["id"],))
         db.execute("INSERT OR REPLACE INTO feed VALUES(1,?,?,NULL)", (now, bool(response["truncated"])))
+        # A validator is usable only after the matching snapshot was fully applied.
+        db.execute("DELETE FROM feed_validator")
+        if etag and response["day"] == day:
+            db.execute("INSERT INTO feed_validator VALUES(1,?,?)", (day, etag))
 
 
 def prune(db, day):
@@ -402,10 +442,10 @@ def prune(db, day):
 
 
 @contextlib.contextmanager
-def sync_lock(folder):
+def try_lock(folder, name):
     # Process-owned OS locks release on crash. The lock protects only network
     # exchanges; start/finish can still record and render while a peer uploads.
-    with (folder / "sync.lock").open("a+b") as lock:
+    with (folder / name).open("a+b") as lock:
         if os.name == "nt":
             import msvcrt
             if lock.seek(0, os.SEEK_END) == 0:
@@ -425,6 +465,22 @@ def sync_lock(folder):
                 yield False
                 return
         yield True
+
+
+@contextlib.contextmanager
+def sync_lock(folder, timeout=15):
+    # A peer may already have read its outgoing queue before we appended to it.
+    # Wait outside any SQLite transaction, after publishing to the local note.
+    until = time.monotonic() + timeout
+    while True:
+        with try_lock(folder, "sync.lock") as acquired:
+            if acquired:
+                yield True
+                return
+        if time.monotonic() >= until:
+            yield False
+            return
+        time.sleep(0.1)
 
 
 def sync(db, config):
@@ -462,7 +518,14 @@ def sync(db, config):
             else:
                 db.execute("UPDATE pending SET sent=1 WHERE event_id=?", (row["event_id"],))
         try:
-            save_feed(db, api(config["origin"], token))
+            day = dublin(datetime.now(timezone.utc)).date().isoformat()
+            cached = db.execute("""SELECT etag FROM feed_validator JOIN feed USING(id)
+                WHERE day=?""", (day,)).fetchone()
+            snapshot, etag = api(config["origin"], token, etag=cached["etag"] if cached else None)
+            if snapshot is None:
+                db.execute("UPDATE feed SET read_at=?,problem=NULL", (timestamp(),))
+            else:
+                save_feed(db, snapshot, etag)
         except NetworkFailure as exc:
             problem = problem or str(exc)
         except (KeyError, TypeError, ValueError):
@@ -471,6 +534,69 @@ def sync(db, config):
             db.execute("UPDATE feed SET problem=?", (problem,))
         note_error = update_note()
     return problem or note_error
+
+
+def notifications(config):
+    """Receive change hints only. Reconcile from the authenticated feed on connect."""
+    token = protect(config["credential"], decrypt=True).decode("ascii")
+    req = request.Request(config["origin"] + "/api/ingest/agent-log/today",
+                          headers={"Authorization": "Bearer " + token, "Accept": "text/event-stream"})
+    with request.build_opener(NoRedirect()).open(req, timeout=45) as response:
+        if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
+            raise NotificationsUnsupported("dashboard notifications unsupported")
+        # The server sends a heartbeat every 20s. A stalled stream times out
+        # without holding either the database or the writers' network lock.
+        while True:
+            line = response.readline(1025)
+            if not line:
+                return
+            if len(line) > 1024:
+                raise NetworkFailure("invalid notification")
+            line = line.strip()
+            if line:
+                yield line in (b"data: ready", b"data: changed")
+
+
+def watch(db, config):
+    """One listener per machine. Explicit sync and local writes never wait on this timer."""
+    with try_lock(state_path(), "watch.lock") as acquired:
+        if not acquired:
+            return
+        due, last_day, backoff = 0, None, 1
+
+        def refresh(changed):
+            nonlocal due, last_day
+            day = dublin(datetime.now(timezone.utc)).date()
+            if changed or day != last_day or time.monotonic() >= due:
+                problem = sync(db, config)
+                last_day = day
+                due = time.monotonic() + (20 if problem else 600)
+                if problem:
+                    report(f"Sync pending ({problem}).", sys.stderr)
+
+        while True:
+            connected = time.monotonic()
+            try:
+                with contextlib.closing(notifications(config)) as stream:
+                    for changed in stream:
+                        refresh(changed)
+            except NotificationsUnsupported:
+                # An older server may return a full snapshot for the stream
+                # request. Avoid a tight reconnect loop during a rollback.
+                refresh(False)
+                time.sleep(600)
+                continue
+            except error.HTTPError as ex:
+                ex.close()
+            except (NetworkFailure, OSError, http.client.HTTPException):
+                pass
+            # Also run the fallback if the stream is unavailable. Reconnecting
+            # includes a fresh read to cover any changes made while disconnected.
+            refresh(False)
+            if time.monotonic() - connected >= 30:
+                backoff = 1
+            time.sleep(backoff)
+            backoff = min(backoff * 2, 60)
 
 
 def main():
@@ -491,6 +617,7 @@ def main():
         sub.add_argument("--note", required=action == "update")
         sub.add_argument("--actor", help="Agent recording this change (defaults to the original owner)")
     commands.add_parser("sync", help="Send queued events, fetch the shared log, and roll over the daily file")
+    commands.add_parser("watch", help="Listen for committed changes with a 10-minute fallback sync")
     args = parser.parse_args()
     with contextlib.closing(open_db(state_path())) as db:
         if args.command == "init":
@@ -499,6 +626,9 @@ def main():
         config = db.execute("SELECT * FROM config").fetchone()
         if not config:
             raise ValueError("Run init to configure this writer first.")
+        if args.command == "watch":
+            watch(db, config)
+            return 0
         if args.command == "start":
             task = str(args.task_id or uuid4())
             start(db, task, args.title, args.agent, args.ticket, args.note)

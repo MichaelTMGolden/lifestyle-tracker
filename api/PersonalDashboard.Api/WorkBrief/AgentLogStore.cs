@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Net.Http.Headers;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.Domain;
 
@@ -33,12 +34,28 @@ internal static class AgentLogStore
     internal static void MapIngest(WebApplication app)
     {
         app.MapPost(IngestPath, Ingest);
-        app.MapGet(TodayPath, async (HttpRequest req, IConfiguration config, AppDbContext db, CancellationToken ct) =>
-        {
-            req.HttpContext.Response.Headers.CacheControl = "private, no-store";
-            return Authorized(req.Headers.Authorization.ToString(), config["AGENT_LOG_KEY_SHA256"])
-                ? Results.Ok(await TodayAsync(db, ct)) : Results.Unauthorized();
-        });
+        app.MapGet(TodayPath, ReadToday);
+    }
+
+    internal static async Task<IResult> ReadToday(HttpRequest req, IConfiguration config, AppDbContext db,
+        CancellationToken ct)
+    {
+        var response = req.HttpContext.Response;
+        response.Headers.CacheControl = "private, no-store";
+        if (!Authorized(req.Headers.Authorization.ToString(), config["AGENT_LOG_KEY_SHA256"]))
+            return Results.Unauthorized();
+        if (req.Headers.Accept.ToString() == "text/event-stream")
+            return await AgentLogNotifications.StreamAsync(req.HttpContext, db, ct);
+
+        // Hash the snapshot we actually send, including its Dublin date. A weak tag
+        // lets compressed and uncompressed clients validate the same content.
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(await TodayAsync(db, ct), Json);
+        var tag = new EntityTagHeaderValue($"\"{Convert.ToHexStringLower(SHA256.HashData(bytes))}\"", isWeak: true);
+        response.GetTypedHeaders().ETag = tag;
+        if (req.GetTypedHeaders().IfNoneMatch?.Any(candidate =>
+                candidate.Equals(EntityTagHeaderValue.Any) || candidate.Compare(tag, useStrongComparison: false)) == true)
+            return Results.StatusCode(StatusCodes.Status304NotModified);
+        return Results.Text(bytes, "application/json; charset=utf-8");
     }
 
     internal static Task<int> RevisionAsync(AppDbContext db, CancellationToken ct) => db.AgentLogEvents.CountAsync(ct);
@@ -162,6 +179,9 @@ internal static class AgentLogStore
         task.Note = handoff?.Note;
         task.Actor = handoff?.Actor ?? latest.Actor;
         await db.SaveChangesAsync(ct);
+        // PostgreSQL sends the notification only after the enclosing transaction commits.
+        if (db.Database.IsNpgsql())
+            await db.Database.ExecuteSqlRawAsync("NOTIFY agent_log_changed", ct);
         if (tx != null) await tx.CommitAsync(ct);
         return new(204);
     }

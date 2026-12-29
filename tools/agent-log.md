@@ -25,7 +25,15 @@ python $writer finish $taskId --actor Codex --note 'Parser checks passed.'
 
 A title and agent identify a task. Omit `--ticket` for work without a Jira issue. Start and finish also accept a short optional `--note`. The original owner stays attached when another agent updates the task. Use its UUID from the current daily file or the UUID printed by `start`. If an agent already has a stable UUID, it can pass `--task-id <uuid>` when starting. Retrying that start or finishing the same task twice is safe while the task is retained.
 
-`sync` sends pending events and reads the hosted daily feed. Every start, update and finish runs it. Schedule `pythonw.exe <writer-path> sync` on a Windows machine, or `python3 <writer-path> sync` on another host, to pick up changes made in dashboard chat while Obsidian is closed. No OpenAI request is made by this writer.
+`sync` sends pending events and checks the hosted daily feed immediately. Every start, update and finish first saves the change locally, publishes the shared note and then tries to deliver it to the dashboard. Writers on the same machine share this note and the delivery queue. A conditional read returns no body when the saved log is current. The writer requests gzip for changed snapshots. No OpenAI request is made by this writer.
+
+## Live updates from other machines and dashboard chat
+
+Run `pythonw.exe <writer-path> watch` on Windows or `python3 <writer-path> watch` on another host. Use one listener per machine with the same account and state directory as the writer. On Windows, set the scheduled task to run at sign-in, repeat every 10 minutes for recovery, ignore new instances while running and allow the listener to run without a time limit. Replace the old minute-by-minute sync task. Agents should continue to run `sync` before reading the note.
+
+The listener uses the same credentials as the writer. It subscribes to an event stream, checks the log on connection, and refreshes it when PostgreSQL signals a committed change. The stream carries no task details. Its keepalives check the connection and the Dublin date without downloading the log. During quiet periods the writer rechecks the feed every 10 minutes. A lost connection triggers a reconnect with backoff and a fresh check for missed events. The server permits eight simultaneous listeners per service instance, each using one database connection. When notifications are unavailable, manual sync, immediate local writes and periodic checks still work.
+
+To upgrade, deploy the dashboard first, replace the writer script, and restart the listener. Keep the existing private state directory and credentials. A one-shot `sync` works with older servers that lack conditional reads.
 
 ## Daily rollover and delivery
 

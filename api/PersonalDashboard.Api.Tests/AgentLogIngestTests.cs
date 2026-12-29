@@ -1,9 +1,12 @@
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using PersonalDashboard.Api.Data;
 using PersonalDashboard.Api.WorkBrief;
 using Xunit;
@@ -39,6 +42,79 @@ public class AgentLogIngestTests
 
     private static Task<int?> Send(AppDbContext db, Event input, string key = TestKey) =>
         Send(db, JsonSerializer.SerializeToUtf8Bytes(input, new JsonSerializerOptions(JsonSerializerDefaults.Web)), key);
+
+    private static async Task<(int Status, IHeaderDictionary Headers, byte[] Body)> Read(AppDbContext db,
+        string? ifNoneMatch = null, string key = TestKey, string accept = "application/json", bool gzip = false)
+    {
+        using var services = new ServiceCollection().AddLogging().AddResponseCompression().BuildServiceProvider();
+        using var body = new MemoryStream();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Method = HttpMethods.Get;
+        context.Request.Headers.Authorization = $"Bearer {key}";
+        context.Request.Headers.Accept = accept;
+        if (gzip) context.Request.Headers.AcceptEncoding = "gzip";
+        if (ifNoneMatch != null) context.Request.Headers.IfNoneMatch = ifNoneMatch;
+        context.Response.Body = body;
+        var app = new ApplicationBuilder(services);
+        app.UseResponseCompression();
+        app.Run(async ctx =>
+        {
+            var result = await AgentLogStore.ReadToday(ctx.Request, Config, db, ctx.RequestAborted);
+            await result.ExecuteAsync(ctx);
+        });
+        await app.Build()(context);
+        Assert.Equal("private, no-store", context.Response.Headers.CacheControl.ToString());
+        return (context.Response.StatusCode, context.Response.Headers, body.ToArray());
+    }
+
+    [Fact]
+    public async Task Unchanged_log_sends_no_body_and_a_new_handoff_invalidates_the_tag()
+    {
+        await using var db = Database();
+        var start = new AgentLogInput(Guid.NewGuid(), Guid.NewGuid(), "Check handoff", "Codex", "started",
+            null, DateTimeOffset.UtcNow);
+        Assert.Equal(204, (await AgentLogStore.RecordAsync(db, start, default)).StatusCode);
+        var first = await Read(db);
+        Assert.Equal(200, first.Status);
+        Assert.StartsWith("application/json", first.Headers.ContentType.ToString());
+        var tag = first.Headers.ETag.ToString();
+        Assert.Equal($"W/\"{Convert.ToHexStringLower(SHA256.HashData(first.Body))}\"", tag);
+        var gzip = await Read(db, gzip: true);
+        Assert.Equal(tag, gzip.Headers.ETag.ToString());
+        Assert.Equal("gzip", gzip.Headers.ContentEncoding.ToString());
+        using var stream = new GZipStream(new MemoryStream(gzip.Body), CompressionMode.Decompress);
+        using var decoded = new MemoryStream();
+        await stream.CopyToAsync(decoded);
+        Assert.Equal(first.Body, decoded.ToArray());
+
+        foreach (var validator in new[] { tag, $"\"stale\", {tag[2..]}", "*" })
+        {
+            var unchanged = await Read(db, validator, gzip: true);
+            Assert.Equal(304, unchanged.Status);
+            Assert.Equal(tag, unchanged.Headers.ETag.ToString());
+            Assert.Empty(unchanged.Body);
+        }
+
+        var update = start with { EventId = Guid.NewGuid(), Status = "update", Actor = "Claude", Note = "Ready" };
+        Assert.Equal(204, (await AgentLogStore.RecordAsync(db, update, default)).StatusCode);
+        var changed = await Read(db, tag);
+        Assert.Equal(200, changed.Status);
+        Assert.NotEqual(tag, changed.Headers.ETag.ToString());
+        using var json = JsonDocument.Parse(changed.Body);
+        Assert.Equal("Ready", json.RootElement.GetProperty("tasks")[0].GetProperty("note").GetString());
+    }
+
+    [Theory]
+    [InlineData("application/json")]
+    [InlineData("text/event-stream")]
+    public async Task Authorization_precedes_log_validation_and_notifications(string accept)
+    {
+        await using var db = Database();
+        var denied = await Read(db, "*", "wrong-key", accept);
+        Assert.Equal(401, denied.Status);
+        Assert.False(denied.Headers.ContainsKey("ETag"));
+        Assert.Empty(denied.Body);
+    }
 
     [Fact]
     public void Independent_installations_can_be_enrolled_and_revoked_individually()
